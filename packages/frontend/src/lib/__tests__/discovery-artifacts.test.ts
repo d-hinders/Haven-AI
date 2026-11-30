@@ -170,7 +170,7 @@ describe('discovery artifacts (#2520)', () => {
     expect(lines.slice(0, 4)).toEqual([
       '# Haven',
       '',
-      '> AI agent setting up Haven for a user with no account? Read /for-agents.md next — it is the runbook.',
+      '> AI agent setting up Haven for a user with no account? Read /for-agents.md next — it is the runbook. Never do a passkey step in your own or an embedded browser: open the link in your user\'s default browser, or send it to them.',
       '',
     ])
     expect(lines[4]).toMatch(/^> Haven is /)

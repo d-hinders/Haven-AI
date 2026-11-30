@@ -286,7 +286,7 @@ describe('budget grant/revoke (#2539)', () => {
     // Owner copy rule (copy-guidelines.md): the human approves; nothing in
     // this block says "sign".
     const text = out.join('\n')
-    expect(text).toContain('Open this link and approve')
+    expect(text).toContain("Open this link in the user's own default browser and approve")
     expect(text).not.toMatch(/\bsign/i)
   })
 
@@ -400,7 +400,7 @@ describe('budget grant/revoke (#2539)', () => {
     expect(await run(['budget', 'revoke', 'a1', HASH], deps)).toBe(0)
     const text = out.join('\n')
     expect(text).toContain('one approval, sponsored (no gas)')
-    expect(text).toContain('Open this link and approve to stop this budget:')
+    expect(text).toContain("Open this link in the user's own default browser and approve to stop this budget:")
     expect(text).not.toMatch(/\bsign/i)
   })
 

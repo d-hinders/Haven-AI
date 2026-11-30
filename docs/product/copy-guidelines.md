@@ -237,7 +237,7 @@ card's “Add a backup passkey” button carries no subtext since #4474:
 
 - Button “Add a backup passkey”
 - “Create account with a passkey”
-- “Waiting for your passkey…” / “The passkey prompt was cancelled.”
+- “Waiting for your passkey…” / “The passkey prompt was cancelled. If it did not appear, this browser may not support passkeys.”
 
 Avoid — a platform or biometric name in any position (copy lint enforces the
 three platform names in product copy):
@@ -509,8 +509,8 @@ destination.
 Preferred:
 
 ```text
-This browser can't create a passkey, and Haven needs one. Open Haven in Safari,
-Chrome, or Edge on a device with a screen lock.
+This browser can't create a passkey, and Haven needs one. Open this link in your
+default browser, or on your phone, and finish there.
 ```
 
 Avoid:
@@ -531,8 +531,9 @@ Preferred:
 
 ```text
 Setting up for someone else, or an AI agent? Your user creates the account and
-its passkey themselves — send them this link: <url>. Agents: read
-/for-agents.md first.
+its passkey themselves. Never do that step in your own or an embedded browser:
+if you have a shell on their machine, open this link in their default browser;
+otherwise send it to them: <url>. Agents: read /for-agents.md first.
 ```
 
 Avoid:
@@ -546,6 +547,13 @@ will act on the sentence:
 
 - **Never imply the agent can do the human's part.** No "enter their password",
   no "create a passkey for them". The whole point of the line is that it cannot.
+- **Never let the agent do a passkey step in a browser it drives.** A desktop
+  app's embedded browser pane often has no passkey support, and the ceremony
+  then fails with a `NotAllowedError` that reads as a cancellation. Say to open
+  the link in the user's **default** browser — `open "<url>"` on macOS,
+  `xdg-open "<url>"` on Linux, `start "" "<url>"` on Windows, quoted because the
+  signup link carries `&` — or to send the link when there is no shell on the
+  user's machine.
 - **Only claim "this browser cannot" when it cannot.** A known agent user agent
   on a browser that *does* have WebAuthn gets the hand-off as advice above a
   working button, not a wall — see `AgentPasskeyHandoff`'s two variants.

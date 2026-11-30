@@ -250,7 +250,9 @@ describe('OnboardingClient (#1162)', () => {
 
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toContain("can't create a passkey")
-    expect(alert.textContent).toMatch(/Safari, Chrome, or Edge/)
+    // #5109: the way forward is the link in the person's own default browser
+    // or on their phone, not a named desktop browser.
+    expect(alert.textContent).toMatch(/default browser, or on your phone/)
     expect(alert.textContent).not.toMatch(/wallet/i)
     expect(screen.queryByText(/connect a wallet/i)).toBeNull()
   })

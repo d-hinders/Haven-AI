@@ -90,6 +90,20 @@ covers:
 last-verified: "2026-11-26"
 ---
 
+> **No contract change (#5109, 2026-11-30): the runbook sends every passkey
+> step to the user's default browser.** `packages/sdk/src/agent-guidance.ts` is
+> on this contract's cover list. § The sequence gains one rule — never do a
+> passkey step in your own or an embedded browser; open the link in the user's
+> default browser (`open "<url>"`, `xdg-open "<url>"`, `start "" "<url>"`,
+> quoted because the signup link carries `&`) when you have a shell on their
+> machine, otherwise send the link — and § If you cannot open a browser now says
+> it is for an agent with no browser at all, so it no longer reads as permission
+> for one that has a browser. No tool name, argument, input schema, strict-input
+> list, expected-context version, consent hash, `tools-list.snapshot.json` entry
+> or `next-arguments-corpus.json` row changes: the runbook is prose, and no
+> command, flag, runtime-detection rule or upgrade hint moves. `last-verified`
+> is not re-stamped: this block is the scope.
+
 > **Contract change (#4808, 2026-11-11): the local MCP's settlement-evidence
 > message.** `packages/mcp/src/tools.ts` is on this contract's cover list.
 >

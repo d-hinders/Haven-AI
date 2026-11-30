@@ -131,14 +131,22 @@ describe('HybridEnrollFlow (#886)', () => {
     expect(mockCreatePasskey).toHaveBeenCalledTimes(1)
   })
 
-  it('maps a cancelled passkey prompt to friendly copy and resets', async () => {
+  it('maps a cancelled passkey prompt to neutral copy, shows the hand-off, and resets (#5109)', async () => {
     mockCreatePasskey.mockRejectedValue(new PasskeyCancelledError('cancelled'))
     const { onComplete, onError } = renderFlow()
 
     fireEvent.click(screen.getByRole('button', { name: /passkey/i }))
-    await waitFor(() => expect(onError).toHaveBeenCalledWith('The passkey prompt was cancelled.'))
+    await waitFor(() =>
+      expect(onError).toHaveBeenCalledWith(
+        'The passkey prompt was cancelled. If it did not appear, this browser may not support passkeys.',
+      ),
+    )
     expect(onComplete).not.toHaveBeenCalled()
-    // Back to idle — the button is clickable again:
+    // #5109: a `NotAllowedError` is also what an embedded browser pane with no
+    // passkey support returns, so the advisory hand-off puts the link on
+    // screen — and the button still works for a human who really did cancel.
+    const handoff = await screen.findByTestId('agent-passkey-handoff')
+    expect(handoff.textContent).toContain('open this link in their default browser')
     expect(screen.getByRole('button', { name: /passkey/i })).toBeTruthy()
   })
 

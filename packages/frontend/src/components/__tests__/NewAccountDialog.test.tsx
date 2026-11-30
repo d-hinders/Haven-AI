@@ -292,7 +292,9 @@ describe('NewAccountDialog — nothing is sent without a name or a passkey', () 
     setup()
     typeName('Reserve')
     await submit()
-    expect(screen.getByRole('alert')).toHaveTextContent('This browser can’t use a passkey.')
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'This browser can’t use a passkey. Open Haven in your default browser, or on your phone, and try again.',
+    )
     expect(createAccount).not.toHaveBeenCalled()
   })
 

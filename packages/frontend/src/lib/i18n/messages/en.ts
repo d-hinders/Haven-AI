@@ -815,7 +815,7 @@ export const en = {
           key_not_on_source:
             'That passkey isn’t one of that account’s. Try again and pick a passkey saved for it.',
           passkey_unsupported:
-            'This browser can’t use a passkey. Open Haven in Safari, Chrome, or Edge on the device that holds your passkey.',
+            'This browser can’t use a passkey. Open Haven in your default browser, or on your phone, and try again.',
           passkey_failed: 'Your passkey couldn’t be read. Try again.',
           cap_reached: (cap: number | null, network: string) =>
             cap !== null

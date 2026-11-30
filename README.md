@@ -21,7 +21,7 @@ covers:
   - packages/paywall-proxy/package.json
   - .github/workflows/publish.yml
   - scripts/release-bump.mjs
-last-verified: "2026-10-26"
+last-verified: "2026-11-30"
 ---
 
 # Haven
@@ -445,7 +445,7 @@ Response on success:
 | `npm run test` | Run workspace tests where configured |
 | `npm run typecheck` | Run workspace type checks |
 | `npm run preflight` | **Run the gates CI will run on your diff**, derived from the workflow files (#3150). Start here before pushing. `preflight:all` ignores the diff and runs every gate; `preflight:list` prints the plan without running it |
-| `npm run quality` | Typecheck and unit tests across workspaces, then the root build chain. Despite the name this is **not** the pre-push gate list — it covers none of the ratchets (`lint:*`, `check:*`, the coupling gates), and the root build omits two packages. Use `preflight` |
+| `npm run quality` | Typecheck and unit tests across workspaces, then the root build chain. Despite the name this is **not** the pre-push gate list — it covers none of the ratchets (`lint:*`, `check:*`, the coupling gates), and the root build omits four packages (`demo-merchant-mcp`, `merchant-payments`, `paywall-proxy` and `qa-agent`). Use `preflight` |
 | `npm run docker:up` | Start PostgreSQL container |
 | `npm run docker:down` | Stop PostgreSQL container |
 | `npm run docker:logs` | Tail PostgreSQL logs |
@@ -469,6 +469,8 @@ Haven-AI/
 |   |-- signer/                # Local edge signer paired with hosted MCP
 |   |-- cli/                   # @haven_ai/cli terminal parallel to the dashboard
 |   |-- demo-merchant-mcp/     # Internal x402 merchant MCP demo
+|   |-- merchant-payments/     # Shared merchant payment core (private): receipt, Coinbase settlement, consumed-payment store
+|   |-- paywall-proxy/         # Merchant kit paywall proxy (private): x402 in front of any HTTP API
 |   `-- qa-agent/              # Internal QA harness (not published)
 |-- .env.example               # Environment variable template
 `-- docker-compose.yml         # PostgreSQL for local dev

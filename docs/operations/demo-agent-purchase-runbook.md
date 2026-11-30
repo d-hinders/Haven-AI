@@ -7,7 +7,7 @@ covers:
   - packages/frontend/src/app/demo/page.tsx
   - packages/frontend/src/lib/demo-md-content.ts
   - packages/frontend/src/lib/demo-gate.ts
-last-verified: "2026-11-17"
+last-verified: "2026-11-30"
 ---
 
 # Demo Runbook — Agent Purchase, End to End (incl. Fortnox/SIE)

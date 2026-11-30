@@ -492,7 +492,16 @@ export const GOVERNED_PACKAGE_DOCS = [
     // #4754: the paid-MCP sequence's tools/call line re-read against the SDK's
     // `deliverPayment` → `x402PaymentHeaderNamesFor` (v2 → PAYMENT-SIGNATURE
     // alone; v1 → both). Scope: that line; the rest of the README was NOT re-verified.
-    'last-verified': '2026-11-09',
+    // #5111 (weekly staleness audit, 2026-11-30, at dev `842ac5a3e`):
+    // re-verified, no edit. The table's 20 rows plus the nine named omissions
+    // still add up to the 29 tools pinned in src/tools-list.snapshot.json; the
+    // #5096 X-PAYMENT-as-v1-only wording matches the sequence diagram's
+    // "PAYMENT-SIGNATURE; X-PAYMENT too only for an x402 v1 payload"; the
+    // #5089 Accept-on-every-MCP-request and #5086 stored-endpoint binding
+    // changed the transport, not a claim here; `createHostedHavenClient` still
+    // throws on a delegate key; Run's endpoints are as written (POST /v1
+    // Bearer-authenticated, GET /healthz unauthenticated, http.ts).
+    'last-verified': '2026-11-30',
   },
   {
     // The private operations console (#3515). Its README documents the env
@@ -569,7 +578,16 @@ export const GOVERNED_PACKAGE_DOCS = [
     // over-budget legs' 403/remaining/control assertions, revert-reason.ts
     // deleted, the seed's routes, reuse statuses, SEED_* defaults and output
     // block, the 410 on POST /user/safes, the balances faucet and cron.
-    'last-verified': '2026-10-24',
+    // #5111 (weekly staleness audit, 2026-11-30, at dev `842ac5a3e`):
+    // re-verified, no edit. SCENARIOS still opens with the three direct legs
+    // plus the erc7710 sibling and then the delegation-rail legs (src/run.ts);
+    // the three budget-authority legs still exist by name
+    // (src/scenarios/{task-budget-lifecycle,sub-budget-redemption,merchant-locked-budget}.ts);
+    // loadQaConfig still requires exactly QA_HAVEN_API_URL and QA_PAYMENT_TO;
+    // qa-dev.yml still passes QA_REQUIRE_ALL_LEGS from the repo variable;
+    // qa:balances, src/balances-cli.ts and the 0.004 ETH merchant target are
+    // unchanged; the seed's SEED_* table and the 410 on POST /user/safes hold.
+    'last-verified': '2026-11-30',
   },
   {
     doc: 'packages/demo-merchant-mcp/README.md',
@@ -662,7 +680,18 @@ export const GOVERNED_PACKAGE_DOCS = [
     // not a repository measurement; the rest was verified against
     // src/stripe.ts, src/invoice.ts, src/stripe-reconcile.ts and src/http.ts.
     // Nothing else re-verified in this pass.
-    'last-verified': '2026-11-17',
+    // #5111 (weekly staleness audit, 2026-11-30, at dev `842ac5a3e`):
+    // re-verified, no edit. The Sales-account section's three states, the
+    // half-set table and the report/retry rules match src/sales.ts and
+    // src/http.ts; #5093 moved the "appears on the Sales account" decision
+    // into `salesAccountRoute` (src/products.ts) without changing which
+    // products the committed fixture offers, so the "Field Notes and, with
+    // Stripe recording on, the joke" sentence still holds; #5101's
+    // buyer-other-than-the-owner paragraph matches the same rule; the
+    // #5069/#5075 payment-gate section matches src/http.ts and
+    // src/products.ts; the discovery document at /.well-known/x402 is
+    // src/kit-discovery.ts as written.
+    'last-verified': '2026-11-30',
   },
   {
     // The merchant kit's paywall proxy (#4891). Its README is the merchant's

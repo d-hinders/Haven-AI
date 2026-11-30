@@ -7,7 +7,7 @@ covers:
   - packages/mcp/**
   - packages/connect/**
   - packages/cli/**
-last-verified: "2026-11-10"
+last-verified: "2026-11-30"
 ---
 
 # SDK / API / credentials playbook
@@ -31,7 +31,7 @@ Run the package `typecheck` (`tsc --noEmit`) as the **final** gate step, after e
 
 - **OpenAPI drift** — keep `packages/backend/src/openapi/spec.test.ts` green; a documented agent-payment route must be in the spec or the `because:` allowlist.
 - **Install-path** — `connect`/`mcp`/`sdk` changes run the install smoke (`npm run smoke:pack -w packages/connect`); don't break the packed tarball resolution.
-- **Versioning** — never hand-edit version fields or cross-package dep pins; `scripts/release-bump.mjs` is the single source of truth. The internal-pin rule runs in **both directions** (#1526): wildcard pins are forbidden in the five **published** packages (sdk/signer/mcp/connect/cli), while **private workspace consumers** (`private: true` — today backend, frontend, ops, qa-agent and mcp-server) MUST pin `"*"` so npm always links the workspace. `npm run lint:workspace-pins` enforces both on every PR; the dividing line and its rationale live in CLAUDE.md § *Releasing & publishing packages*.
+- **Versioning** — never hand-edit version fields or cross-package dep pins; `scripts/release-bump.mjs` is the single source of truth. The internal-pin rule runs in **both directions** (#1526): wildcard pins are forbidden in the five **published** packages (sdk/signer/mcp/connect/cli), while **private workspace consumers** (`private: true` — every package that is not one of the five published ones) MUST pin `"*"` so npm always links the workspace. `npm run lint:workspace-pins` enforces both on every PR and derives the classification from each package's own `private` field, so a new package is covered the moment it exists; the dividing line and its rationale live in CLAUDE.md § *Releasing & publishing packages*.
 
 ## 5. Merge
 

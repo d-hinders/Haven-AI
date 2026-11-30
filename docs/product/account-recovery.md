@@ -12,7 +12,7 @@ covers:
   - packages/frontend/src/app/(authenticated)/accounts/[accountId]/AccountDetailClient.tsx
   - packages/backend/src/routes/passkeys.ts
   - packages/frontend/src/components/NewAccountDialog.tsx
-last-verified: "2026-10-25"
+last-verified: "2026-11-30"
 ---
 
 # Account recovery (delegation-rail accounts)
@@ -119,6 +119,13 @@ already has (#4024). Ways to approve belong to **one account each**:
 - **Losing a shared passkey affects every account it approves.** Accounts
   created from the same passkey share it. Recover each one from its own
   **Security & details** tab, with a backup enrolled on that account.
+- **Turning on Sales creates one more account, with the same single passkey.**
+  Settings → Business → Sales provisions a dedicated **Sales account** through
+  the same create-additional path the New account dialog uses: its owner is the
+  passkey you approved with, alone — no backup, no wallet (#4895). It appears on
+  your Accounts screen like any other account (it cannot be made your default,
+  and it cannot be unlinked while it holds the Sales marker), so it needs its
+  own backup like any other, and losing that passkey affects it too.
 - **Settings → Passkeys and wallets** (the Security tab, #4358) lists each
   passkey and wallet once, with every account it approves, so you can check
   which accounts a backup actually covers.

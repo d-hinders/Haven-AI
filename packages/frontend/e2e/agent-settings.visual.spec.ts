@@ -39,6 +39,31 @@ const SNAPSHOT_OPTIONS = {
 } as const
 
 /**
+ * The capture includes the Agent Passport's `Requested` line, which renders
+ * `timeAgo(passport.requested_at)` — a RELATIVE string, so it is a function of
+ * `Date.now()` and nothing else (#5114). The fixture's `requested_at` is fixed
+ * (`2026-06-02T10:05:00.000Z`), so the literal read `5mo ago` when the baseline
+ * was captured and `6mo ago` a month later: the baseline went red on its own,
+ * on every PR, for a reason no diff caused.
+ *
+ * Freezing the page clock is the house answer for a time-dependent capture
+ * (`balance-freshness`, `currency-preference`, `agent-panel-states` and a dozen
+ * more do the same): `Date.now()` is pinned, so the literal is stable forever
+ * rather than stable until the next bucket boundary.
+ *
+ * The instant is 165 days after `requested_at` — well inside the `5mo` bucket
+ * (150–179 days: 15 days above its lower edge, 14 below its upper) — and it
+ * renders the SAME literal the committed baseline already carries, so the fix
+ * needs no baseline re-bless. `openSettingsTab` asserts that literal before the
+ * screenshot, so a dropped freeze or a moved fixture date fails with a readable
+ * message instead of a 308-pixel diff on a line nobody touched.
+ */
+const FROZEN_NOW = new Date('2026-11-14T12:00:00.000Z')
+
+/** What `timeAgo('2026-06-02T10:05:00.000Z')` renders at `FROZEN_NOW`. */
+const FROZEN_REQUESTED_AGO = '5mo ago'
+
+/**
  * The section is taller than the committed viewport: six rows, two
  * closed-by-default disclosures and the account-level card below. Playwright's
  * element screenshot only paints the part of the element inside the viewport,
@@ -132,6 +157,12 @@ async function openSettingsTab(page: Page) {
   await expect(section.getByTestId('tax-declaration-row')).toHaveCount(1)
   await expect(section.getByTestId('checkout-details-sharing-row')).toHaveCount(1)
   await expect(section.getByTestId('checkout-details-sharing-row').getByRole('checkbox')).toBeChecked()
+  // The passport's `Requested` line is the one relative string in this
+  // capture. Assert the frozen literal BEFORE the screenshot (#5114): if the
+  // clock freeze is ever dropped, or the fixture's `requested_at` moves, this
+  // fails with a readable message instead of a pixel diff on a line nobody
+  // changed.
+  await expect(section.getByText(FROZEN_REQUESTED_AGO, { exact: true })).toHaveCount(1)
   // Scroll the section to the TOP of the scroll area, so the fixed mobile tab
   // bar never paints over its bottom edge.
   await section.evaluate((el) => el.scrollIntoView({ block: 'start' }))
@@ -145,6 +176,9 @@ test.describe('agent settings tab', () => {
     testInfo.project.name === 'chromium-desktop-dark' ? 'dark' : 'light'
 
   test.beforeEach(async ({ page }, testInfo) => {
+    // BEFORE `goto`: the page reads `Date.now()` during its first render, and
+    // the passport's `Requested` line is rendered from it (#5114).
+    await page.clock.setFixedTime(FROZEN_NOW)
     await mockHavenApi(page)
     await seedAuthenticatedSession(page)
     if (schemeOf(testInfo) === 'dark') {

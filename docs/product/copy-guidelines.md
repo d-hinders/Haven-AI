@@ -519,6 +519,21 @@ Avoid:
 This browser does not support passkeys. Connect a wallet instead.
 ```
 
+The same rule holds wherever a passkey step fails because the browser cannot use
+one: the new-account dialog and the Sales dialog, which have no hand-off link to
+point at. There the sentence names the destination without "this link":
+
+```text
+This browser can't use a passkey. Open Haven in your default browser, or on your
+phone, and try again.
+```
+
+Never name a desktop browser (Safari, Chrome, Edge). The person may be in an
+embedded pane that cannot create a passkey at all, and the default browser or
+their phone is the destination that works. The copy lint does not catch browser
+names (its three platform names are Face ID, Touch ID and Windows Hello), so
+this one is review-enforced.
+
 ### Speaking to an agent that cannot finish the step ([#2524](https://github.com/d-hinders/Haven-AI/issues/2524))
 
 Signup, login and the passkey step are where an AI agent driving a browser

@@ -15,6 +15,10 @@ required") is refused — reword to "no update needed", or quote it in a code sp
 
 ## Unreleased
 
+### Changed
+
+- **The approval lines say to open the link in the user's own default browser (#5109).** `haven budget grant`, `haven budget revoke` and `haven agents connect` print the same URLs; the sentence above each now says to open it in the user's own default browser, because a browser an agent drives may not support a passkey. `haven guide`'s runbook copy is regenerated from the SDK runbook. Wording only; no update needed.
+
 ## 0.15.0-alpha.0 — 2026-11-26
 
 ### Changed

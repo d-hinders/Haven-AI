@@ -243,7 +243,17 @@ describe('/for-agents.md (#2523)', () => {
     // with "Client out of date? What changed: [/releases](/releases)." instead
     // of ending on the pointer (+20 bytes). Under the ceiling, so the bound is
     // unchanged.
-    expect(Buffer.byteLength(served, 'utf8')).toBeLessThan(12400)
+    //
+    // 12400 -> 13200 for #5109 (2026-11-30; the page is 12975 bytes at this
+    // commit, 12260 before it): § The sequence gains the passkey-browser rule
+    // — never do a passkey step in your own or an embedded browser; open the
+    // link in the user's default browser with `open "<url>"` / `xdg-open
+    // "<url>"` / `start "" "<url>"`, quoted because the signup link carries
+    // `&`; otherwise send the link (+~470 bytes) — and § If you cannot open a
+    // browser now says it is for an agent with no browser at all, so it no
+    // longer reads as permission for an agent that has one (+~245 bytes).
+    // Nothing unrelated was trimmed to fit.
+    expect(Buffer.byteLength(served, 'utf8')).toBeLessThan(13200)
   })
 
   it('treats chains.default as expected only and confirms funding after login', () => {
@@ -301,6 +311,29 @@ describe('/for-agents.md (#2523)', () => {
     }
     // Conditional, not universal, in the other direction too.
     expect(served).toContain('Step 5 is a link only when your run reported one')
+  })
+
+  it('sends every passkey step to the user\'s default browser, never the agent\'s (#5109)', () => {
+    // The rule lives in § The sequence — not the preamble (which becomes
+    // `what-haven-is.md`) and not a hand-off blockquote (which is sent to the
+    // human word for word). It names the passkey steps, never "every human
+    // step": funding is not one.
+    const sequence = served.slice(
+      served.indexOf('## The sequence'),
+      served.indexOf('## Budget changes later'),
+    )
+    expect(sequence).toContain('Never do a passkey step in your own or an embedded browser.')
+    expect(sequence).toContain('open the link in their default browser')
+    expect(sequence).toContain('Otherwise send them the link.')
+    // The commands are quoted, because the signup link carries `&` and
+    // Windows `start` reads a quoted first argument as the window title.
+    expect(sequence).toContain('`open "<url>"` on macOS')
+    expect(sequence).toContain('`xdg-open "<url>"` on Linux')
+    expect(sequence).toContain('`start "" "<url>"` on Windows')
+    expect(sequence).toContain('pass it quoted')
+    // The no-browser section is now scoped to an agent with no browser at all,
+    // so it cannot read as permission for one that has a browser.
+    expect(served).toContain('This section is for an agent with no way to open a browser at all.')
   })
 
   it('tags every step with the actor who performs it', () => {

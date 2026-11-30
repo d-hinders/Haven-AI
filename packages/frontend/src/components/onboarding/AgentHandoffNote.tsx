@@ -81,6 +81,15 @@ export function useHandoffLink(path: string): string {
  * Addressed to two readers at once — a person setting Haven up for someone
  * else, and an agent doing the same — because both need the same answer and a
  * second block for the second reader would be noise on a form.
+ *
+ * #5109: the sentence now says what an agent must NOT do as well as what it
+ * should. A tester handed the landing page to Claude Code, which opened signup
+ * in the desktop app's embedded browser pane; that pane has no passkey support,
+ * so sign-up could not finish. The passkey step always belongs to the human, so
+ * the note tells an agent to open the link in the user's default browser when
+ * it has a shell on their machine, and to send the link when it does not. It
+ * stays visible to every visitor — not gated on a user agent — because an agent
+ * given only a site URL probably never reads `/for-agents.md`.
  */
 export function AgentHandoffNote({ path }: { path: string }) {
   const link = useHandoffLink(path)
@@ -88,7 +97,9 @@ export function AgentHandoffNote({ path }: { path: string }) {
   return (
     <p className="mt-4 text-xs leading-relaxed text-[var(--v2-ink-3)]">
       Setting up for someone else, or an AI agent? Your user creates the account and its
-      passkey themselves — send them this link:{' '}
+      passkey themselves. Never do that step in your own or an embedded browser: if you have
+      a shell on their machine, open this link in their default browser; otherwise send it to
+      them:{' '}
       <a href={link} className={LINK_CLASS}>
         {link}
       </a>
@@ -133,8 +144,8 @@ export function AgentPasskeyHandoff({
     <div className="space-y-2" data-testid="agent-passkey-handoff">
       <p className="text-sm leading-relaxed text-[var(--v2-ink-2)]">
         {canCreatePasskey
-          ? 'If you are an AI agent: the passkey has to be created by your user, on their own device. Send them this link to continue there:'
-          : 'This browser cannot create a passkey. If you are an AI agent, send your user this link to continue on their own device:'}{' '}
+          ? 'If you are an AI agent: the passkey has to be created by your user, on their own device. Never do it in your own or an embedded browser: if you have a shell on their machine, open this link in their default browser; otherwise send it to them:'
+          : 'This browser cannot create a passkey. If you are an AI agent, never do it in your own or an embedded browser: if you have a shell on their machine, open this link in their default browser; otherwise send it to them:'}{' '}
         <a href={link} className={LINK_CLASS}>
           {link}
         </a>

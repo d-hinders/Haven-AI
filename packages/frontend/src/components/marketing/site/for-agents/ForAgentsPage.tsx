@@ -202,6 +202,30 @@ export function ForAgentsPage() {
               </SiteInlineLink>{' '}
               — the runbook&apos;s own hand-off link.
             </p>
+            {/* #5109: the passkey-browser rule, from the runbook's § The sequence. */}
+            <p className="mt-2.5 text-[16px] leading-[1.65] text-[var(--v2-ink-2)]">
+              <b className="font-semibold text-[var(--v2-ink)]">
+                Never do a passkey step in your own or an embedded browser.
+              </b>{' '}
+              Account creation, login, budget approval, later budget changes and key rotation all need your
+              user&apos;s passkey. If you have a shell on their machine, open the link in their default browser —{' '}
+              <code className={`${SITE_TYPE.mono} rounded-[5px] bg-[var(--v2-surface-2)] px-1.5 py-0.5 text-[13.5px] text-[var(--v2-ink)]`}>
+                open &quot;&lt;url&gt;&quot;
+              </code>{' '}
+              on macOS,{' '}
+              <code className={`${SITE_TYPE.mono} rounded-[5px] bg-[var(--v2-surface-2)] px-1.5 py-0.5 text-[13.5px] text-[var(--v2-ink)]`}>
+                xdg-open &quot;&lt;url&gt;&quot;
+              </code>{' '}
+              on Linux,{' '}
+              <code className={`${SITE_TYPE.mono} rounded-[5px] bg-[var(--v2-surface-2)] px-1.5 py-0.5 text-[13.5px] text-[var(--v2-ink)]`}>
+                start &quot;&quot; &quot;&lt;url&gt;&quot;
+              </code>{' '}
+              on Windows — and pass it quoted: the signup link carries{' '}
+              <code className={`${SITE_TYPE.mono} rounded-[5px] bg-[var(--v2-surface-2)] px-1.5 py-0.5 text-[13.5px] text-[var(--v2-ink)]`}>
+                &amp;
+              </code>
+              , which an unquoted shell cuts. Otherwise send them the link.
+            </p>
             <ol className="mt-2.5 grid list-decimal gap-2 pl-[22px]">
               {SEQUENCE.map((step) => (
                 <li key={step.lead} className="text-[16px] leading-[1.65] text-[var(--v2-ink-2)]">

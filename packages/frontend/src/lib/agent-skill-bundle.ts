@@ -126,7 +126,10 @@ Two of those steps you can do yourself, from the shell with \`@haven_ai/cli\`
 
 **Four steps are your user's, and each one needs a human:** create the account
 and its passkey, fund the wallet, approve every agent's budget, and rotate a
-credential. You can compose the funding message for them with
+credential. Never do a passkey step in your own or an embedded browser: if you
+have a shell on their machine, open the link in their default browser
+(\`open "<url>"\`, \`xdg-open "<url>"\`, \`start "" "<url>"\`); otherwise send
+them the link. You can compose the funding message for them with
 \`haven wallets funding\`, but you cannot send the money — that transfer is
 theirs, from a wallet you have no access to.
 

@@ -134,8 +134,14 @@ describe('haven guide text (#2525)', () => {
     // "What changed: [/releases](/releases)." (all ASCII), so a summarising
     // fetch that keeps only the paragraph's opening keeps the pointer.
     // Lands at 12260/12157.
-    expect(Buffer.byteLength(HAVEN_AGENT_RUNBOOK_MD, 'utf8')).toBe(12260)
-    expect(HAVEN_AGENT_RUNBOOK_MD.length).toBe(12157)
+    // #5109: +715 bytes / +711 units — § The sequence gains the passkey-browser
+    // rule (never your own or an embedded browser; `open "<url>"` /
+    // `xdg-open "<url>"` / `start "" "<url>"`, quoted because the signup link
+    // carries `&`; otherwise send the link) and § If you cannot open a browser
+    // is scoped to an agent with no browser at all. Four em dashes account for
+    // the 4-byte gap. Lands at 12975/12868.
+    expect(Buffer.byteLength(HAVEN_AGENT_RUNBOOK_MD, 'utf8')).toBe(12975)
+    expect(HAVEN_AGENT_RUNBOOK_MD.length).toBe(12868)
   })
 
   it('names the command that actually prints the revoke hash (#3892)', () => {

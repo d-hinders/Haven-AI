@@ -17,7 +17,7 @@ covers:
   - packages/frontend/src/components/sales/SalesSetupTab.tsx
   - packages/mcp-server/src/tools/support/resource-address.ts
   - packages/backend/src/modules/catalog/merchant-products.ts
-last-verified: "2026-11-26"
+last-verified: "2026-12-02"
 ---
 
 # Selling with your own server
@@ -247,7 +247,8 @@ the result for you.
    (`packages/sdk/src/client.ts`).
 2. **Set `resource.url` to your MCP endpoint**, the https address buyers call,
    for example `https://mcp.example.com/mcp`. If you leave it out, `@x402/mcp`
-   fills in an `mcp://tool/…` address. Haven's paid-MCP tools
+   2.32.0 fills in `mcp://tool/paid_tool`, not your tool's name; to name the
+   tool, set `mcp://tool/<name>` yourself. Haven's paid-MCP tools
    (`haven_pay_mcp_tool` or `haven_prepare_catalog_purchase`, then
    `haven_settle_mcp_tool`) accept that too since #5086: they deliver the
    payment to the endpoint they called when they quoted, whatever the
@@ -312,13 +313,16 @@ sales still show the `product_name` your record sends.
 ### The example server
 
 One free tool (`ping`) and one paid tool (`haiku`, 0.001 USDC). Save it as
-`server.mjs` next to a `package.json` with `"type": "module"`, set the
-environment variables below, and run `node server.mjs` (it was run on
-Node.js 24). Buyers call `$PUBLIC_URL/mcp`, so it must be a public https
+`server.mjs` next to a `package.json` with `"type": "module"`, put the
+environment variables below in a `.env` file (one `NAME=value` per line, kept
+out of any repository), and run `node --env-file=.env server.mjs` (it was run
+on Node.js 24). Buyers call `$PUBLIC_URL/mcp`, so it must be a public https
 address. On your own machine a tunnel (for example
 `cloudflared tunnel --url http://localhost:4402`) gives you one. A new tunnel
 address can take a few minutes before Haven can reach it; until then a
-quote fails with the session message from rule 1, and nothing is paid.
+quote fails with the session message from rule 1, and nothing is paid. Check
+it first: a `curl -X POST https://<your tunnel address>/mcp` that says it
+cannot resolve the host means the tunnel is not ready yet.
 
 | Variable | What it is |
 |---|---|
@@ -326,7 +330,7 @@ quote fails with the session message from rule 1, and nothing is paid.
 | `SALES_ADDRESS` | Your Sales account's address, the `payTo`. |
 | `CDP_API_KEY_ID`, `CDP_API_KEY_SECRET` | Your own Coinbase developer key. |
 | `HAVEN_SALES_URL` | Haven's API origin, from the setup prompt. |
-| `HAVEN_MERCHANT_KEY` | Your Sales key. Keep it in the environment, never in the file. |
+| `HAVEN_MERCHANT_KEY` | Your Sales key. Keep it in `.env` or the environment, never in `server.mjs` or a repository. |
 
 ```js
 // A paid MCP server on Base Sepolia: one free tool, one paid tool.
@@ -457,7 +461,7 @@ function buildServer() {
   return mcp;
 }
 
-// Streamable HTTP with sessions. Since #5089 a stateless server works with Haven's buyer too; this example keeps sessions.
+// Streamable HTTP with sessions. For a stateless server, see "Without sessions" below.
 const sessions = new Map();
 const app = express();
 app.use(express.json({ limit: "64kb" }));
@@ -499,6 +503,33 @@ app.get("/.well-known/x402", (_req, res) => res.json({
 
 app.listen(PORT, () => console.log(`listening on ${PORT}; buyers call ${ENDPOINT}`));
 ```
+
+#### Without sessions
+
+A stateless server (rule 1) replaces everything from `const sessions` down to
+`app.delete` with a new server and transport for each request, and issues no
+`Mcp-Session-Id`; `randomUUID` is then no longer needed. This variant was paid
+by a Haven agent through the hosted tools on 2026-12-02 (#5087), with
+`resource.url` set to `mcp://tool/haiku`. The transport and `resource.url` are
+separate choices: the endpoint is still the value rule 2 recommends.
+
+```js
+const app = express();
+app.use(express.json({ limit: "64kb" }));
+
+app.post("/mcp", async (req, res) => {
+  const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+  const server = buildServer();
+  res.on("close", () => { transport.close(); server.close(); });
+  await server.connect(transport);
+  await transport.handleRequest(req, res, req.body);
+});
+app.get("/mcp", (_req, res) => res.status(405).set("Allow", "POST").end());
+app.delete("/mcp", (_req, res) => res.status(405).set("Allow", "POST").end());
+```
+
+The consumed-payment record stays outside the handler, as above: it is shared
+by every request, not kept per request.
 
 What to expect when a Haven agent buys `haiku`: the agent's first call gets
 the challenge; its second carries the payment; the tool's answer comes back

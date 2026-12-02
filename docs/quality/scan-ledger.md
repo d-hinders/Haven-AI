@@ -3798,7 +3798,7 @@ USDC mode): any remainder shows 4" — inside the JSDoc block that records
 #5088's owner decision 3, added by `351ec4350` (#5088 → PR #5104). The
 instrument reproduces both recorded readings exactly (44 at `682c5fc3e`, 45 at
 `842ac5a3e`), and the only `as any` cast in the set is the pre-existing
-`mcp/src/server.ts:33`. Verdict: prose, not a type-safety regression.
+`mcp/src/server.ts:152`. Verdict: prose, not a type-safety regression.
 No code change.
 
 **Controls.** All six controls passed at `afadae8d0`: the front-matter selector

@@ -321,8 +321,8 @@ address. On your own machine a tunnel (for example
 `cloudflared tunnel --url http://localhost:4402`) gives you one. A new tunnel
 address can take a few minutes before Haven can reach it; until then a
 quote fails with the session message from rule 1, and nothing is paid. Check
-it first: a `curl -X POST "$PUBLIC_URL/mcp"` that says it cannot resolve the
-host means the tunnel is not ready yet.
+it first: a `curl -X POST https://<your tunnel address>/mcp` that says it
+cannot resolve the host means the tunnel is not ready yet.
 
 | Variable | What it is |
 |---|---|
@@ -330,7 +330,7 @@ host means the tunnel is not ready yet.
 | `SALES_ADDRESS` | Your Sales account's address, the `payTo`. |
 | `CDP_API_KEY_ID`, `CDP_API_KEY_SECRET` | Your own Coinbase developer key. |
 | `HAVEN_SALES_URL` | Haven's API origin, from the setup prompt. |
-| `HAVEN_MERCHANT_KEY` | Your Sales key. Keep it in the environment, never in the file. |
+| `HAVEN_MERCHANT_KEY` | Your Sales key. Keep it in `.env` or the environment, never in `server.mjs` or a repository. |
 
 ```js
 // A paid MCP server on Base Sepolia: one free tool, one paid tool.
@@ -508,8 +508,10 @@ app.listen(PORT, () => console.log(`listening on ${PORT}; buyers call ${ENDPOINT
 
 A stateless server (rule 1) replaces everything from `const sessions` down to
 `app.delete` with a new server and transport for each request, and issues no
-`Mcp-Session-Id`. This variant, with `resource.url` set to `mcp://tool/haiku`,
-was paid by a Haven agent through the hosted tools on 2026-12-02 (#5087):
+`Mcp-Session-Id`; `randomUUID` is then no longer needed. This variant was paid
+by a Haven agent through the hosted tools on 2026-12-02 (#5087), with
+`resource.url` set to `mcp://tool/haiku`. The transport and `resource.url` are
+separate choices: the endpoint is still the value rule 2 recommends.
 
 ```js
 const app = express();

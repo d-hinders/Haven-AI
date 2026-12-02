@@ -2126,6 +2126,43 @@ describe('selectStandardPaymentOption — characterization before #1453', () => 
   })
 
   /**
+   * Circle Gateway's batched entries look like plain Base USDC `exact`
+   * entries (no `assetTransferMethod`), but their signature is verified by
+   * the Gateway wallet, named in `extra.verifyingContract`. Haven signs
+   * against the token's own domain, so such an entry is not payable here.
+   */
+  describe('an entry verified by a contract other than its asset', () => {
+    const gateway = opt({
+      payTo: '0x1111111111111111111111111111111111111111',
+      extra: {
+        name: 'GatewayWalletBatched',
+        version: '1',
+        verifyingContract: '0x77777777dcc4d5a8b6e418fd04d8997ef11000ee',
+      },
+    })
+
+    it('is skipped for a plain entry listed after it', () => {
+      const plain = opt({ payTo: '0x2222222222222222222222222222222222222222' })
+      expect(selectStandardPaymentOption([gateway, plain])).toBe(plain)
+      expect(selectX402SettlementScheme([gateway, plain], { delegationRail: true })?.option).toBe(plain)
+    })
+
+    it('leaves a Gateway-only challenge with nothing payable', () => {
+      expect(selectStandardPaymentOption([gateway])).toBeNull()
+      expect(selectX402SettlementScheme([gateway], { delegationRail: true })).toBeNull()
+    })
+
+    it('accepts a verifyingContract that IS the asset, in any case', () => {
+      const own = opt({ extra: { verifyingContract: '0x833589FCD6EDB6E08F4C7C32D4F71B54BDA02913' } })
+      expect(selectStandardPaymentOption([own])).toBe(own)
+    })
+
+    it('reads a non-string verifyingContract as foreign', () => {
+      expect(selectStandardPaymentOption([opt({ extra: { verifyingContract: 42 } })])).toBeNull()
+    })
+  })
+
+  /**
    * #3116 — unsupported transfer methods and payment flows are refused.
    *
    * The characterization block that preceded the fix pinned the defect

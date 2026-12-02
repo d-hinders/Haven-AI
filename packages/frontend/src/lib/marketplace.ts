@@ -107,6 +107,52 @@ export function listsTestnet(merchants: ReadonlyArray<Pick<Merchant, 'networks'>
 }
 
 /**
+ * The public x402 indexes Haven's discovery reads (`Merchant.listed_on`,
+ * migration 136): the name a buyer knows each one by, and where it lists its
+ * services. Every listing from an index credits it and links back, by name
+ * only: no index's logo or branding, and no suggestion of a partnership.
+ */
+export const LISTING_INDEXES: Record<string, { name: string; url: string }> = {
+  circle: { name: 'Circle Agent Marketplace', url: 'https://agents.circle.com/services' },
+  x402_bazaar: { name: 'x402 Bazaar', url: 'https://docs.cdp.coinbase.com/x402/bazaar' },
+}
+
+/** The indexes a merchant was listed on, known ones only, in a stable order. */
+export function merchantListingIndexes(
+  merchant: Pick<Merchant, 'listed_on'>,
+): Array<{ id: string; name: string; url: string }> {
+  return (merchant.listed_on ?? [])
+    .filter((id) => LISTING_INDEXES[id] !== undefined)
+    .map((id) => ({ id, ...LISTING_INDEXES[id] }))
+}
+
+/** "Circle Agent Marketplace", or "Circle Agent Marketplace and x402 Bazaar". */
+export function listingIndexNames(indexes: ReadonlyArray<{ name: string }>): string {
+  const names = indexes.map((i) => i.name)
+  if (names.length <= 1) return names[0] ?? ''
+  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
+}
+
+/**
+ * The marketplace's size line: how many real merchants, and how many services
+ * they sell, that a buyer can browse here. Test merchants and prospects are
+ * left out, because neither is a selection a buyer is choosing from. Null
+ * when there is nothing to count.
+ */
+export function marketplaceSelectionSummary(
+  merchants: ReadonlyArray<Pick<Merchant, 'is_test_merchant' | 'listing_status' | 'offer_count' | 'listed_on'>>,
+): { providers: number; services: number; indexes: Array<{ id: string; name: string; url: string }> } | null {
+  const real = merchants.filter((m) => !m.is_test_merchant && m.listing_status === 'live' && m.offer_count > 0)
+  if (real.length === 0) return null
+  const services = real.reduce((sum, m) => sum + m.offer_count, 0)
+  const ids = new Set<string>(real.flatMap((m) => m.listed_on ?? []))
+  const indexes = Object.keys(LISTING_INDEXES)
+    .filter((id) => ids.has(id))
+    .map((id) => ({ id, ...LISTING_INDEXES[id] }))
+  return { providers: real.length, services, indexes }
+}
+
+/**
  * Whether an offer's instruction carries a placeholder the user must replace
  * before an agent can act on it — exactly the branch of `agentInstruction`
  * that writes `<what you want>` (#3998). The merchant page keeps such an

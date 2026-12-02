@@ -4540,6 +4540,8 @@ export type components = {
             verified_payable: boolean;
             /** @description The lowest price among the merchant's counted offers, in USDC atomic units (6 decimals), null when no counted offer prices in USDC. Counted offers are the same set `offer_count` aggregates (non-delisted, on the listed chains); an offer counts when its `price_atomic` is a digit string and its `asset` is USDC — the symbol or Circle's canonical contract address (the seed data carries both). A client renders "From <price> USDC" (price scaled by 10^-6) with the offer count after it when there is more than one. */
             lowest_price_atomic: string | null;
+            /** @description The public x402 indexes the merchant's counted offers were listed on (`CatalogEntry.listed_on`), sorted, without repeats. Empty for a merchant none of whose offers discovery wrote. A client credits each index and links back to it. */
+            listed_on: ("x402_bazaar" | "circle")[];
         };
         CatalogEntry: {
             /** Format: uuid */
@@ -4581,10 +4583,12 @@ export type components = {
             status: "active" | "degraded" | "delisted";
             verified_at: string | null;
             /**
-             * @description Where the entry came from. `operator` = curated in migrations/scripts (the operator vouches for the listing; no domain-ownership proof runs). `ingestion` = self-submitted through the Verified Payable Directory (epic #1717) and passed domain-ownership proof plus the read-only quote probe. `bazaar` = written by the x402 Bazaar discovery cron (#4245, only when the deployment enables discovery): the seller chose the name and description and no operator reviewed them; no domain-ownership proof runs.
+             * @description Where the entry came from. `operator` = curated in migrations/scripts (the operator vouches for the listing; no domain-ownership proof runs). `ingestion` = self-submitted through the Verified Payable Directory (epic #1717) and passed domain-ownership proof plus the read-only quote probe. `bazaar` = written by the discovery cron from a public x402 index — the Coinbase x402 Bazaar (#4245) or Circle Agent Marketplace, named in `listed_on` — only when the deployment enables discovery: the seller chose the name and description and no operator reviewed them; no domain-ownership proof runs.
              * @enum {string}
              */
             source: "operator" | "ingestion" | "bazaar";
+            /** @description The public x402 index that listed this entry, for attribution: `x402_bazaar` (Coinbase x402 Bazaar) or `circle` (Circle Agent Marketplace). Set only on entries the discovery cron wrote (`source: bazaar`), which every index listing is, whichever index it came from; null otherwise. It names where the listing was found, not who vouches for it: the trust reading is still `source`. */
+            listed_on: ("x402_bazaar" | "circle") | null;
             /** @description True only for `ingestion` entries whose seller proved control of the endpoint domain. Always false for operator-curated rows: no ownership proof ever runs for them, and this field must not claim one. */
             domain_verified: boolean;
             /** @description True when Haven watched this endpoint answer a real x402 (or MPP) quote in its periodic probe: for `ingestion` rows that is the SSRF-hardened directory probe; for `operator` rows it is the catalog refresh probe (`status === active && verified_at` set) — same observation, no domain-ownership claim attached. False for a degraded row, or an operator row with no `verified_at` (migration 058 seeds its demo rows with one, so on a fresh database those carry the badge before the first refresh tick). Never treat this badge as proof of merchant honesty, quality, or settlement reliability. */

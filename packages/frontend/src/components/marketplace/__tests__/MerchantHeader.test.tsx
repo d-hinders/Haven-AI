@@ -20,6 +20,7 @@ function merchant(overrides: Partial<Merchant> = {}): Merchant {
     networks: ['eip155:8453', 'eip155:84532'],
     verified_payable: true,
     lowest_price_atomic: '1000',
+    listed_on: [],
     ...overrides,
   }
 }
@@ -94,5 +95,24 @@ describe('MerchantHeader', () => {
     render(<MerchantHeader merchant={merchant({ logo_url: 'https://cdn.example/logo.png' })} />)
     expect(screen.queryByText('AA')).toBeNull()
     expect(document.querySelector('img')?.getAttribute('src')).toBe('https://cdn.example/logo.png')
+  })
+
+  it('credits the index a discovered merchant was listed on, with a link back, and says whose words the description is', () => {
+    render(<MerchantHeader merchant={merchant({ listed_on: ['circle', 'x402_bazaar'] })} />)
+    const line = screen.getByTestId('merchant-listed-on')
+    expect(line.textContent).toBe(
+      "Listed on Circle Agent Marketplace and x402 Bazaar. The description is the seller's own. Haven checked that its offers accept payment.",
+    )
+    const circle = within(line).getByRole('link', { name: 'Circle Agent Marketplace' })
+    expect(circle.getAttribute('href')).toBe('https://agents.circle.com/services')
+    expect(circle.getAttribute('rel')).toBe('noopener noreferrer')
+  })
+
+  it('says nothing about an index for a merchant discovery did not write, or an index it does not know', () => {
+    const { unmount } = render(<MerchantHeader merchant={merchant()} />)
+    expect(screen.queryByTestId('merchant-listed-on')).toBeNull()
+    unmount()
+    render(<MerchantHeader merchant={merchant({ listed_on: ['aws' as never] })} />)
+    expect(screen.queryByTestId('merchant-listed-on')).toBeNull()
   })
 })

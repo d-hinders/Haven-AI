@@ -21,7 +21,7 @@
  * Nothing here creates payments, signatures, or any state change.
  */
 import { FastifyInstance } from 'fastify'
-import { marketplaceChainIds, prospectsVisibleTo, type CatalogRow } from '../modules/catalog/index.js'
+import { catalogListedOn, marketplaceChainIds, prospectsVisibleTo, type CatalogRow } from '../modules/catalog/index.js'
 import {
   getMerchantBySlug,
   listMerchantFundingTargets,
@@ -58,6 +58,8 @@ export function serializeMerchant(row: MerchantListingRow) {
     networks: row.networks,
     verified_payable: row.verified_payable,
     lowest_price_atomic: row.lowest_price_atomic,
+    // Migration 136: the public indexes this merchant's offers came from.
+    listed_on: (row.listed_on ?? []).filter((v) => catalogListedOn(v) !== null),
   }
 }
 

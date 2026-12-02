@@ -36,6 +36,17 @@ const HOST_PATTERN = '^[A-Za-z][A-Za-z0-9+.-]*://(?:[^/\\\\?#]*@)?([^/:?#\\\\]+)
 /** The SQL expression for the lowercased host of `resource_url`, or NULL. */
 export const HOST_OF_URL_SQL = `lower(substring(resource_url FROM '${HOST_PATTERN}'))`
 
+/**
+ * The same rule over another column, for a column that holds a SITE rather
+ * than a resource (a merchant's `website`), with a leading `www.` dropped so
+ * `https://www.example.com` and `https://example.com` name one site. Used to
+ * group index listings by the site their provider names
+ * (`findDiscoveredMerchantBySite`), never as the host-of-a-resource key.
+ */
+export function siteOfColumnSql(column: string): string {
+  return `regexp_replace(lower(substring(${column} FROM '${HOST_PATTERN}')), '^www[.]', '')`
+}
+
 const HOST_RE = new RegExp(HOST_PATTERN)
 
 /** The lowercased host of a URL by the same rule as the SQL, or null. */
@@ -43,4 +54,12 @@ export function hostOfUrl(url: string): string | null {
   const match = HOST_RE.exec(url)
   if (!match || !match[1]) return null
   return match[1].toLowerCase()
+}
+
+/** The site a URL names by the same rule as `siteOfColumnSql`, or null. */
+export function siteOfUrl(url: string): string | null {
+  const host = hostOfUrl(url)
+  if (host === null) return null
+  const site = host.replace(/^www\./, '')
+  return site || null
 }

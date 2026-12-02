@@ -392,6 +392,17 @@ last-verified: "2026-11-26"
 > `runtime-status-copy.test.ts` is untouched. `last-verified` is not
 > re-stamped: this block is the scope.
 
+> **No contract change (2026-12-02): a Circle Gateway batched option is not
+> an EIP-3009 option.** `packages/sdk/src/x402.ts` is on this contract's cover
+> list. `selectStandardPaymentOption` now skips an `accepts[]` entry whose
+> `extra.verifyingContract` is present and is not its own `asset`, so a
+> Gateway-only challenge is refused before funding, the same way a permit2-only
+> one is (#3116). No tool name, argument, input schema, strict-input list,
+> expected-context version, consent hash, `tools-list.snapshot.json` entry or
+> `next-arguments-corpus.json` row changes, and nothing a signer signs for a
+> payable option moves. `last-verified` is not re-stamped: this block is the
+> scope.
+
 > **No contract change (#4675, 2026-11-05): the agent runbook says signup is
 > passkey-only.** `packages/sdk/src/agent-guidance.ts` is on this contract's
 > cover list. Its account step and signup hand-off script said signup offers

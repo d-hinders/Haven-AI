@@ -27,6 +27,7 @@ export const ampersendDemoApi: Merchant = {
   networks: ['eip155:84532', 'eip155:8453'],
   verified_payable: true,
   lowest_price_atomic: '1000',
+  listed_on: [],
 }
 
 export const ampersendOffers: CatalogEntry[] = [
@@ -59,6 +60,7 @@ export const ampersendOffers: CatalogEntry[] = [
     status: 'active',
     verified_at: '2026-09-15T12:00:00.000Z',
     source: 'operator',
+    listed_on: null,
     domain_verified: false,
     verified_payable: true,
   },
@@ -91,6 +93,7 @@ export const ampersendOffers: CatalogEntry[] = [
     status: 'active',
     verified_at: '2026-09-15T12:00:00.000Z',
     source: 'operator',
+    listed_on: null,
     domain_verified: false,
     verified_payable: true,
   },
@@ -123,6 +126,7 @@ export const ampersendOffers: CatalogEntry[] = [
     status: 'active',
     verified_at: '2026-09-15T12:00:00.000Z',
     source: 'operator',
+    listed_on: null,
     domain_verified: false,
     verified_payable: true,
   },
@@ -143,6 +147,7 @@ export const havenDemoStore: Merchant = {
   networks: ['eip155:84532'],
   verified_payable: true,
   lowest_price_atomic: '50000',
+  listed_on: [],
 }
 
 export const havenDemoStoreOffers: CatalogEntry[] = [
@@ -175,6 +180,7 @@ export const havenDemoStoreOffers: CatalogEntry[] = [
     status: 'active',
     verified_at: '2026-09-15T12:00:00.000Z',
     source: 'operator',
+    listed_on: null,
     domain_verified: false,
     verified_payable: true,
   },
@@ -195,6 +201,7 @@ export const bergetAi: Merchant = {
   networks: [],
   verified_payable: false,
   lowest_price_atomic: null,
+  listed_on: [],
 }
 
 export const marketplaceMerchants: Merchant[] = [ampersendDemoApi, havenDemoStore, bergetAi]

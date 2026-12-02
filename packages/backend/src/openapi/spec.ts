@@ -11128,7 +11128,7 @@ export const openapiSpec = {
         required: [
           'id', 'slug', 'name', 'description', 'website', 'logo_url', 'category', 'country',
           'listing_status', 'is_test_merchant', 'offer_count', 'networks', 'verified_payable',
-          'lowest_price_atomic',
+          'lowest_price_atomic', 'listed_on',
         ],
         properties: {
           id: { type: 'string', format: 'uuid' },
@@ -11171,6 +11171,12 @@ export const openapiSpec = {
               'is a digit string and its `asset` is USDC — the symbol or Circle\'s canonical contract address (the seed data carries both). ' +
               'A client renders "From <price> USDC" (price scaled by 10^-6) with the offer count after it when there is more than one.',
           },
+          listed_on: {
+            type: 'array',
+            items: { type: 'string', enum: ['x402_bazaar', 'circle'] },
+            description:
+              'The public x402 indexes the merchant\'s counted offers were listed on (`CatalogEntry.listed_on`), sorted, without repeats. Empty for a merchant none of whose offers discovery wrote. A client credits each index and links back to it.',
+          },
         },
       },
       CatalogEntry: {
@@ -11185,7 +11191,7 @@ export const openapiSpec = {
           'id', 'name', 'description', 'category', 'resource_url', 'rail', 'protocol', 'status',
           'tool_name', 'tool_arguments', 'tool_arguments_schema', 'http_method', 'body_type',
           'body_example', 'price_display', 'price_atomic', 'asset', 'network',
-          'asset_transfer_methods', 'verified_at', 'source', 'domain_verified', 'verified_payable',
+          'asset_transfer_methods', 'verified_at', 'source', 'listed_on', 'domain_verified', 'verified_payable',
           'merchant',
         ],
         properties: {
@@ -11244,7 +11250,12 @@ export const openapiSpec = {
             type: 'string',
             enum: ['operator', 'ingestion', 'bazaar'],
             description:
-              'Where the entry came from. `operator` = curated in migrations/scripts (the operator vouches for the listing; no domain-ownership proof runs). `ingestion` = self-submitted through the Verified Payable Directory (epic #1717) and passed domain-ownership proof plus the read-only quote probe. `bazaar` = written by the x402 Bazaar discovery cron (#4245, only when the deployment enables discovery): the seller chose the name and description and no operator reviewed them; no domain-ownership proof runs.',
+              'Where the entry came from. `operator` = curated in migrations/scripts (the operator vouches for the listing; no domain-ownership proof runs). `ingestion` = self-submitted through the Verified Payable Directory (epic #1717) and passed domain-ownership proof plus the read-only quote probe. `bazaar` = written by the discovery cron from a public x402 index — the Coinbase x402 Bazaar (#4245) or Circle Agent Marketplace, named in `listed_on` — only when the deployment enables discovery: the seller chose the name and description and no operator reviewed them; no domain-ownership proof runs.',
+          },
+          listed_on: {
+            anyOf: [{ type: 'string', enum: ['x402_bazaar', 'circle'] }, { type: 'null' }],
+            description:
+              'The public x402 index that listed this entry, for attribution: `x402_bazaar` (Coinbase x402 Bazaar) or `circle` (Circle Agent Marketplace). Set only on entries the discovery cron wrote (`source: bazaar`), which every index listing is, whichever index it came from; null otherwise. It names where the listing was found, not who vouches for it: the trust reading is still `source`.',
           },
           domain_verified: {
             type: 'boolean',

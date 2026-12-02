@@ -18,6 +18,8 @@ import {
   type AgentsThatCanPayInput,
   type BudgetAgent,
   type BudgetAgentAnswer,
+  listingIndexNames,
+  marketplaceSelectionSummary,
 } from '@/lib/marketplace'
 // #3839: the SDK's discovery hint, by relative path — the frontend keeps no
 // @haven_ai/* runtime dependency (standalone Vercel deploys), the same pattern
@@ -57,6 +59,7 @@ function entry(overrides: Partial<CatalogEntry> = {}): CatalogEntry {
     status: 'active',
     verified_at: new Date().toISOString(),
     source: 'operator',
+    listed_on: null,
     domain_verified: false,
     verified_payable: false,
     ...overrides,
@@ -765,5 +768,45 @@ describe('openBudgetCoversOffers (#4015 owner decision (a))', () => {
 
   it('is false for a paused agent, however large its budget', () => {
     expect(run({ agents: [agent({ status: 'paused' })] })).toBe(false)
+  })
+})
+
+describe('marketplaceSelectionSummary', () => {
+  type Row = Parameters<typeof marketplaceSelectionSummary>[0][number]
+  const row = (over: Partial<Row> = {}): Row => ({
+    is_test_merchant: false,
+    listing_status: 'live',
+    offer_count: 3,
+    listed_on: [],
+    ...over,
+  })
+
+  it('counts real, live merchants and their offers, leaving test merchants and prospects out', () => {
+    expect(
+      marketplaceSelectionSummary([
+        row({ offer_count: 4, listed_on: ['circle'] }),
+        row({ offer_count: 2, listed_on: ['x402_bazaar', 'circle'] }),
+        row({ offer_count: 9, is_test_merchant: true, listed_on: ['circle'] }),
+        row({ offer_count: 0, listing_status: 'coming_soon' }),
+      ]),
+    ).toEqual({
+      providers: 2,
+      services: 6,
+      indexes: [
+        { id: 'circle', name: 'Circle Agent Marketplace', url: 'https://agents.circle.com/services' },
+        { id: 'x402_bazaar', name: 'x402 Bazaar', url: 'https://docs.cdp.coinbase.com/x402/bazaar' },
+      ],
+    })
+  })
+
+  it('is null when there is nothing real to count', () => {
+    expect(marketplaceSelectionSummary([])).toBeNull()
+    expect(marketplaceSelectionSummary([row({ is_test_merchant: true })])).toBeNull()
+  })
+
+  it('names one index plainly and several with "and"', () => {
+    expect(listingIndexNames([{ name: 'A' }])).toBe('A')
+    expect(listingIndexNames([{ name: 'A' }, { name: 'B' }])).toBe('A and B')
+    expect(listingIndexNames([{ name: 'A' }, { name: 'B' }, { name: 'C' }])).toBe('A, B and C')
   })
 })

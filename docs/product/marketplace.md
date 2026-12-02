@@ -87,6 +87,34 @@ Sepolia sandbox host and on the Base host, 0.001 USDC per call) is seeded by
 088 as one merchant with six offers, `verified_at NULL`: the catalog probe is
 what vouches for them, not the seed.
 
+## Where discovered listings come from
+
+With discovery on, offers also arrive from two public x402 indexes: the
+Coinbase x402 Bazaar and Circle Agent Marketplace
+([`catalog-ingestion.md`](../operations/catalog-ingestion.md), *Two
+indexes*). Only what Haven can pay is listed: every offer passed the same
+402 probe as a curated one, on a chain this deployment lists, and a seller
+that accepts only Circle's Gateway-batched payments is never listed. Each
+such offer carries `listed_on` (`x402_bazaar` or `circle`, migration 136), and
+each merchant the indexes it was listed on (`Merchant.listed_on`).
+
+The screens credit the index by name and link back to it, with no index's
+logo or branding and nothing that suggests a partnership:
+
+- the grid card says "Listed on Circle Agent Marketplace" in plain text (the
+  card is already a link);
+- the merchant page says the same with a link to the index, and says the
+  description is the seller's own and that Haven checked its offers accept
+  payment;
+- the grid opens with a size line: how many real merchants and services a
+  buyer can pay for here (test merchants and prospects are not counted), and
+  which indexes some of them came from (`marketplaceSelectionSummary`,
+  `lib/marketplace.ts`).
+
+Most index listings are paid through the EIP-3009 bridge, so they take an
+open budget: a merchant-locked budget needs every offer to be ERC-7710
+(*Merchant-locked budgets*, below), which no Circle seller offers today.
+
 ## What a reader sees, and on which chains
 
 `GET /merchants` lists every live merchant with at least one non-delisted

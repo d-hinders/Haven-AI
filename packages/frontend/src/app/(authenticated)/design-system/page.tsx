@@ -5674,6 +5674,7 @@ export default function DesignSystemPage() {
               networks: ['eip155:84532', 'eip155:8453'],
               verified_payable: true,
               lowest_price_atomic: '1000',
+              listed_on: [],
             }}
           />
           <MerchantCard
@@ -5692,6 +5693,7 @@ export default function DesignSystemPage() {
               networks: ['eip155:84532'],
               verified_payable: true,
               lowest_price_atomic: '50000',
+              listed_on: [],
             }}
           />
         </div>
@@ -5718,6 +5720,7 @@ export default function DesignSystemPage() {
               networks: [],
               verified_payable: false,
               lowest_price_atomic: null,
+              listed_on: [],
             },
             {
               id: 'ds-merchant-coming-soon-2',
@@ -5734,6 +5737,7 @@ export default function DesignSystemPage() {
               networks: [],
               verified_payable: false,
               lowest_price_atomic: null,
+              listed_on: [],
             },
           ]}
         />

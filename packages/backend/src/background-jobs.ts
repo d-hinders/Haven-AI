@@ -42,7 +42,7 @@ import { startRetrySweep } from './modules/accounting/index.js'
 import {
   createCatalogIngestMonitor,
   deliverCatalogAlerts,
-  ingestDiscoveredCatalog,
+  ingestConfiguredDiscoverySources,
   MERCHANT_CATALOGUE_REFRESH_INTERVAL_MS,
   refreshAllMerchantCatalogues,
   refreshCatalog,
@@ -182,8 +182,12 @@ export function createBackgroundJobs(deps: BackgroundJobsDeps): BackgroundJobRow
         // the refresh of already-listed entries.
         if (config.catalogDiscoveryEnabled) {
           try {
-            const discovery = await ingestDiscoveredCatalog(pool)
-            log.info(discovery, 'Merchant catalog discovery complete')
+            // Every configured index in turn (CATALOG_DISCOVERY_SOURCES); one
+            // failing index is reported and the next still runs.
+            for (const report of await ingestConfiguredDiscoverySources(pool)) {
+              if (report.error) log.warn({ index: report.index, err: report.error }, 'Merchant catalog discovery failed')
+              else log.info({ index: report.index, ...report.result }, 'Merchant catalog discovery complete')
+            }
           } catch (err) {
             log.warn({ err }, 'Merchant catalog discovery failed')
           }

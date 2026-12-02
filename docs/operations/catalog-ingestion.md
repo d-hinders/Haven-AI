@@ -90,6 +90,27 @@ the page does not pretend otherwise. The Bazaar discovery cron
 operator reviewed and which have no ownership proof. `GET /catalog` sorts them
 after operator and ingestion rows. Every other writer gets the column's `'operator'` default.
 
+**Two indexes.** Discovery reads the indexes named in
+`CATALOG_DISCOVERY_SOURCES`: the Coinbase x402 Bazaar (`x402_bazaar`, the
+default) and Circle's Agent Marketplace Discovery API (`circle`,
+`api.circle.com/v2/x402/discovery/resources`, public and keyless). Both answer
+the same `{ items, pagination }` shape and go through the same verdict, probe
+and insert; one index failing never stops the next. Rows from either are
+`source = 'bazaar'` (seller-asserted), and migration 136's
+`merchant_catalog.listed_on` records which index it was (`x402_bazaar` or
+`circle`), so the marketplace can credit it. Circle is read with
+`supportsVanillax402=true`: its Gateway-batched entries (`extra.name:
+'GatewayWalletBatched'`, verified by the Gateway wallet rather than the token)
+cannot be paid with Haven's EIP-3009 payload, and the SDK's selector skips
+them in any case, so a seller that offers only those is never listed. A Circle
+listing names its offer by the endpoint's description and its merchant by the
+provider's record (name, description, website, category). The merchant is
+found by host first, as for every writer; failing that, a Circle listing
+joins an existing Circle-founded merchant with the same website, so one
+provider spread over several hosts is one merchant
+(`findOrCreateDiscoveredMerchant`). That website match never reaches a
+merchant that holds an operator row or a self-submission.
+
 Since #4389, the hourly refresh and discovery judge a `merchant_catalog`
 row's 402 the way the pay path does (`selectCatalogPaymentOption` in
 `modules/catalog/merchant-catalog.ts`). The verdict keeps the `accepts[]`
@@ -129,12 +150,13 @@ TTL.
   15 s budget still fits. A row it does not reach is left untouched. That
   means no miss and no step toward `degraded`. The row comes first next run,
   and the run logs how many rows it deferred.
-- **Discovery:** 2 min for candidate probes (`DISCOVERY_RUN_BUDGET_MS`). A
-  candidate it does not reach is not inserted, so the next run considers it
-  again.
-- **Bazaar index read:** keeps the caller's `fetch` (its URL is the
-  operator's `CATALOG_DISCOVERY_URL`). It reads at most 5 pages a run, each
-  within 15 s and 2 MiB.
+- **Discovery:** 2 min for candidate probes (`DISCOVERY_RUN_BUDGET_MS`), per
+  index. A candidate it does not reach is not inserted, so the next run
+  considers it again.
+- **Index read:** keeps the caller's `fetch` (its URL is the operator's
+  `CATALOG_DISCOVERY_URL`, or `CATALOG_DISCOVERY_CIRCLE_URL` for Circle). It
+  reads at most 5 pages a run, each within 15 s and 2 MiB, and at most
+  `CATALOG_DISCOVERY_MAX_ITEMS` resources (default 50).
 
 ## Cadences and thresholds (module constants)
 

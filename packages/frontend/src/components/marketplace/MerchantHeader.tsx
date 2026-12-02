@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { Check } from 'lucide-react'
 import { Icon } from '@/components/ui/Icon'
 import { Monogram } from '@/components/ui/Monogram'
-import { categoryLabel, chainName, networkToChainId, verifiedMeaning } from '@/lib/marketplace'
+import { categoryLabel, chainName, merchantListingIndexes, networkToChainId, verifiedMeaning } from '@/lib/marketplace'
 import type { Merchant } from '@/hooks/useCatalog'
 
 export const TEST_MERCHANT_NOTE =
@@ -34,6 +34,7 @@ export function MerchantHeader({ merchant, actions }: { merchant: Merchant; acti
   const networks = merchant.networks
     .map((n) => networkToChainId(n))
     .filter((id): id is number => id !== undefined)
+  const indexes = merchantListingIndexes(merchant)
 
   return (
     <div className="flex flex-col gap-4 xl:flex-row xl:items-start xl:justify-between">
@@ -70,6 +71,27 @@ export function MerchantHeader({ merchant, actions }: { merchant: Merchant; acti
           {merchant.verified_payable && (
             <p className="mt-2 max-w-2xl v2-text-meta text-[var(--v2-ink-3)]" data-testid="verified-meaning">
               {verifiedMeaning(merchant.name)}
+            </p>
+          )}
+          {indexes.length > 0 && (
+            // Credit the public index this merchant was found on, by name,
+            // with a link back. Its listing text is the seller's own words.
+            <p className="mt-2 max-w-2xl v2-text-meta text-[var(--v2-ink-3)]" data-testid="merchant-listed-on">
+              Listed on{' '}
+              {indexes.map((index, i) => (
+                <span key={index.id}>
+                  {i > 0 && (i === indexes.length - 1 ? ' and ' : ', ')}
+                  <a
+                    href={index.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-medium text-[var(--v2-brand)] hover:underline"
+                  >
+                    {index.name}
+                  </a>
+                </span>
+              ))}
+              . The description is the seller&apos;s own. Haven checked that its offers accept payment.
             </p>
           )}
           <div className="mt-2 flex flex-wrap items-center gap-2">

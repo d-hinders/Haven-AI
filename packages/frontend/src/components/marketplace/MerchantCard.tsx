@@ -4,7 +4,14 @@ import { Monogram } from '@/components/ui/Monogram'
 import { Icon } from '@/components/ui/Icon'
 import { StatusBadge } from '@/components/ui/StatusBadge'
 import { entityCardClassName } from '@/components/ui/entityCardStyles'
-import { categoryLabel, chainName, networkToChainId, verifiedMeaning } from '@/lib/marketplace'
+import {
+  categoryLabel,
+  chainName,
+  listingIndexNames,
+  merchantListingIndexes,
+  networkToChainId,
+  verifiedMeaning,
+} from '@/lib/marketplace'
 import type { Merchant } from '@/hooks/useCatalog'
 
 /** USDC is 6 decimals on every chain core registers (`packages/core/src/chains.ts`). */
@@ -85,6 +92,7 @@ export function MerchantCard({ merchant }: { merchant: Merchant }) {
   const networks = merchant.networks
     .map((n) => networkToChainId(n))
     .filter((id): id is number => id !== undefined)
+  const indexes = merchantListingIndexes(merchant)
 
   return (
     <Link
@@ -128,6 +136,14 @@ export function MerchantCard({ merchant }: { merchant: Merchant }) {
       </div>
 
       <p className="line-clamp-2 text-xs text-[var(--v2-ink-3)]">{merchant.description}</p>
+
+      {/* Where a discovered merchant was listed: a credit in plain text, not a
+          link (the whole card is already one). The merchant page links back. */}
+      {indexes.length > 0 && (
+        <p className="text-xs text-[var(--v2-ink-3)]" data-testid="card-listed-on">
+          Listed on {listingIndexNames(indexes)}
+        </p>
+      )}
 
       {networks.length > 0 && (
         <div className="flex flex-wrap gap-1.5">

@@ -36,6 +36,7 @@ function merchant(overrides: Partial<Merchant> = {}): Merchant {
     networks: ['eip155:8453'],
     verified_payable: false,
     lowest_price_atomic: '1000',
+    listed_on: [],
     ...overrides,
   }
 }
@@ -134,6 +135,23 @@ describe('MerchantGrid', () => {
     // Two offers: the lowest USDC price leads ("From 0.001 USDC" — 1000
     // atomic, 6 decimals), the offer count follows it.
     expectFooter(screen.getByTestId('merchant-card-merchant-one'), '0.001', '2 offers')
+  })
+
+  it('credits the index a discovered merchant came from in plain text, never as a link inside the card link', () => {
+    const { container } = render(
+      <MerchantGrid
+        merchants={[merchant({ listed_on: ['circle'] }), merchant({ id: 'm-2', slug: 'merchant-two', name: 'Merchant Two' })]}
+        loading={false}
+        error={null}
+        onSubmit={() => {}}
+      />,
+    )
+    expect(cardSlugs(container)).toEqual(['merchant-one', 'merchant-two'])
+    const card = screen.getByTestId('merchant-card-merchant-one')
+    const credit = within(card).getByTestId('card-listed-on')
+    expect(credit.textContent).toBe('Listed on Circle Agent Marketplace')
+    expect(credit.querySelector('a')).toBeNull()
+    expect(within(screen.getByTestId('merchant-card-merchant-two')).queryByTestId('card-listed-on')).toBeNull()
   })
 
   it('#4052: one offer prices alone — the whole footer is the ink price', () => {

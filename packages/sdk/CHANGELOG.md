@@ -15,6 +15,10 @@ required") is refused — reword to "no update needed", or quote it in a code sp
 
 ## Unreleased
 
+### Fixed
+
+- **A Circle Gateway batched entry is no longer read as a plain EIP-3009 entry.** Circle's `GatewayWalletBatched` entries are `scheme: 'exact'` with Base USDC as `asset` and no `assetTransferMethod`, so `selectStandardPaymentOption` (and through it `selectX402SettlementScheme` and `selectPaymentOption`) accepted them, and a Gateway-only seller would have been sent an EIP-3009 signature over the token's domain that its verifier refuses, after the bridge's funding leg had moved funds. An entry whose `extra.verifyingContract` names a contract other than its own `asset` (or is not a string) is now skipped like any other entry Haven cannot construct a payload for; a seller that also lists a plain entry is paid through that one. No update needed.
+
 ### Changed
 
 - **The agent runbook sends every passkey step to the user's default browser (#5109).** § The sequence now says never to do a passkey step in your own or an embedded browser: open the link in the user's default browser (`open "<url>"` on macOS, `xdg-open "<url>"` on Linux, `start "" "<url>"` on Windows, quoted because the signup link carries `&`) when you have a shell on their machine, otherwise send them the link. It names the passkey steps — account creation, login, budget approval, later budget changes, key rotation — rather than every human step, because funding is not one. § If you cannot open a browser is now scoped to an agent with no browser at all. The haven-pay skill carries the same rule in one sentence. Wording only; no update needed.

@@ -695,6 +695,9 @@ function isEip3009ConstructibleOption(option: X402PaymentOption): boolean {
  * above.
  */
 function namesForeignVerifyingContract(option: X402PaymentOption): boolean {
+  // Defence in depth: a Gateway entry that omits `verifyingContract` is
+  // still named.
+  if (option.extra?.name === 'GatewayWalletBatched') return true
   const raw = option.extra?.verifyingContract
   if (raw === undefined) return false
   if (typeof raw !== 'string' || typeof option.asset !== 'string') return true

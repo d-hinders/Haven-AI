@@ -11175,7 +11175,7 @@ export const openapiSpec = {
             type: 'array',
             items: { type: 'string', enum: ['x402_bazaar', 'circle'] },
             description:
-              'The public x402 indexes the merchant\'s counted offers were listed on (`CatalogEntry.listed_on`), sorted, without repeats. Empty for a merchant none of whose offers discovery wrote. A client credits each index and links back to it.',
+              'The public x402 indexes the merchant\'s counted offers were listed on (`CatalogEntry.listed_on`), sorted, without repeats. Empty unless every counted offer is an index listing (`source` `bazaar`): a curated or self-submitted merchant that an index listing joined by host is not credited, since its description is not the seller\'s own. A client credits each index and links back to it.',
           },
         },
       },

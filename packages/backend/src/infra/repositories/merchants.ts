@@ -123,8 +123,11 @@ export interface MerchantListingRow extends MerchantRow {
   lowest_price_atomic: string | null
   /**
    * The public indexes those offers were listed on (migration 136), sorted —
-   * the marketplace's "Listed on Circle Agent Marketplace" credit. Empty for
-   * a merchant whose offers discovery did not write.
+   * the marketplace's "Listed on Circle Agent Marketplace" credit. Empty
+   * unless EVERY counted offer is an index listing (`source = 'bazaar'`, no
+   * verified submission): the credit comes with "the description is the
+   * seller's own", which is false for a curated merchant an index row joined
+   * by host.
    */
   listed_on: string[]
 }
@@ -189,6 +192,7 @@ const OFFER_AGGREGATES_SQL = `
            count(*)::int AS n,
            array_remove(array_agg(DISTINCT network), NULL) AS networks,
            array_remove(array_agg(DISTINCT listed_on ORDER BY listed_on), NULL) AS listed_on,
+           bool_and(source = 'bazaar') AS index_only,
            bool_or(status = 'active' AND verified_at IS NOT NULL) AS any_verified,
            (array_agg(price_atomic ORDER BY price_atomic::numeric ASC) FILTER (
               WHERE price_atomic IS NOT NULL
@@ -212,7 +216,7 @@ const LIST_MERCHANTS_SQL = `
   SELECT ${MERCHANT_COLUMNS},
          (COALESCE(o.n, 0) + COALESCE(i.n, 0)) AS offer_count,
          COALESCE(o.networks, ARRAY[]::text[]) AS networks,
-         COALESCE(o.listed_on, ARRAY[]::text[]) AS listed_on,
+         CASE WHEN o.index_only AND i.n IS NULL THEN o.listed_on ELSE ARRAY[]::text[] END AS listed_on,
          (COALESCE(o.any_verified, false) OR COALESCE(i.n, 0) > 0) AS verified_payable,
          o.lowest_price_atomic
   FROM merchants m
@@ -227,7 +231,7 @@ const GET_MERCHANT_BY_SLUG_SQL = `
   SELECT ${MERCHANT_COLUMNS},
          (COALESCE(o.n, 0) + COALESCE(i.n, 0)) AS offer_count,
          COALESCE(o.networks, ARRAY[]::text[]) AS networks,
-         COALESCE(o.listed_on, ARRAY[]::text[]) AS listed_on,
+         CASE WHEN o.index_only AND i.n IS NULL THEN o.listed_on ELSE ARRAY[]::text[] END AS listed_on,
          (COALESCE(o.any_verified, false) OR COALESCE(i.n, 0) > 0) AS verified_payable,
          o.lowest_price_atomic
   FROM merchants m
@@ -419,8 +423,9 @@ export async function findOrCreateMerchantByHost(
  * Why: Circle lists a provider once and its endpoints on several hosts
  * (`aero.` and `africa.lonestaroracle.xyz`, `arc.` and `nano.blockrun.ai`).
  * Keyed by host alone, each host would found its own merchant under the same
- * provider name. Circle curates its provider records, so their website is a
- * reasonable grouping key AMONG CIRCLE-FOUNDED MERCHANTS. It is never a key
+ * provider name. The website is the provider's own claim, so it is a grouping
+ * key only when the listing's host is that site or under it, and only AMONG
+ * CIRCLE-FOUNDED MERCHANTS. It is never a key
  * into an operator-curated or self-submitted merchant: a listing that only
  * claims a curated merchant's website must not list under that merchant's
  * name (the #3078 rule the host key already keeps).
@@ -456,13 +461,19 @@ export async function findOrCreateDiscoveredMerchant(
     await assertMerchantAcceptsOffers(byHost.rows[0].id, db)
     return byHost.rows[0]
   }
-  const site = seed.website ? siteOfUrl(seed.website) : null
-  if (site) {
-    const bySite = await db.query<MerchantRow>(FIND_DISCOVERED_MERCHANT_BY_SITE_SQL, [site])
-    if (bySite.rows[0]) {
-      await assertMerchantAcceptsOffers(bySite.rows[0].id, db)
-      return bySite.rows[0]
-    }
+  // The provider's website is the provider's own claim. It is a grouping key
+  // only when the listing is served from that site (the host is the site or
+  // under it), so a seller cannot list under another provider's name by
+  // naming its website. A claim the host does not back is dropped from the
+  // seed too: kept, it would make the claimant's merchant the one the real
+  // provider's later hosts group into.
+  const claimed = seed.website ? siteOfUrl(seed.website) : null
+  const site = claimed && (key === claimed || key.endsWith(`.${claimed}`)) ? claimed : null
+  if (!site) return findOrCreateMerchantByHost(key, { ...seed, website: null }, db)
+  const bySite = await db.query<MerchantRow>(FIND_DISCOVERED_MERCHANT_BY_SITE_SQL, [site])
+  if (bySite.rows[0]) {
+    await assertMerchantAcceptsOffers(bySite.rows[0].id, db)
+    return bySite.rows[0]
   }
   return findOrCreateMerchantByHost(key, seed, db)
 }

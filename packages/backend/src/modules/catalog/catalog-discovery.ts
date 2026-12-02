@@ -292,7 +292,10 @@ function httpUrl(value: unknown): string | null {
   if (!raw) return null
   try {
     const url = new URL(raw)
-    return url.protocol === 'https:' || url.protocol === 'http:' ? url.toString() : null
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return null
+    // Credentials in a displayed link are never the provider's website.
+    if (url.username || url.password) return null
+    return url.toString()
   } catch {
     return null
   }

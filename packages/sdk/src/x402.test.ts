@@ -2160,6 +2160,19 @@ describe('selectStandardPaymentOption — characterization before #1453', () => 
     it('reads a non-string verifyingContract as foreign', () => {
       expect(selectStandardPaymentOption([opt({ extra: { verifyingContract: 42 } })])).toBeNull()
     })
+
+    it('reads a null verifyingContract as foreign', () => {
+      expect(selectStandardPaymentOption([opt({ extra: { verifyingContract: null } })])).toBeNull()
+    })
+
+    it('skips a GatewayWalletBatched entry that omits verifyingContract', () => {
+      expect(selectStandardPaymentOption([opt({ extra: { name: 'GatewayWalletBatched', version: '1' } })])).toBeNull()
+    })
+
+    it('still prefers an erc7710 entry listed after a Gateway entry', () => {
+      const delegated = opt({ extra: { assetTransferMethod: 'erc7710' } })
+      expect(selectX402SettlementScheme([gateway, delegated], { delegationRail: true })?.option).toBe(delegated)
+    })
   })
 
   /**

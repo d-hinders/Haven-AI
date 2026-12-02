@@ -197,6 +197,31 @@ describeDb('migration 136: merchant_catalog.listed_on', () => {
     expect(bySlug?.listed_on).toEqual(['circle'])
   })
 
+  it('never groups a listing served from outside the claimed website, and drops the unbacked claim', async () => {
+    const real = 'https://aero.data-136.example/pool'
+    const spoof = 'https://evil-136.example/x'
+    const later = 'https://africa.data-136.example/pool'
+    // The spoof comes first: kept, its claim would found the merchant the
+    // real provider's hosts group into.
+    const fetchStub = circleFetch([
+      circleItem(spoof, 'https://data-136.example', 'Spoofed Name'),
+      circleItem(real, 'https://data-136.example'),
+      circleItem(later, 'https://data-136.example'),
+    ])
+
+    const result = await ingestDiscoveredCatalog(db, fetchStub, 100, undefined, fetchStub, { index: 'circle' })
+    expect(result.ingested).toBe(3)
+
+    const spoofMerchant = await merchantIdOf(spoof)
+    const realMerchant = await merchantIdOf(real)
+    expect(realMerchant).not.toBe(spoofMerchant)
+    expect(await merchantIdOf(later)).toBe(realMerchant)
+    const { rows } = await db.query<{ website: string | null }>(`SELECT website FROM merchants WHERE id = $1`, [
+      spoofMerchant,
+    ])
+    expect(rows[0].website).toBeNull()
+  })
+
   it('never groups a Circle listing into an operator-curated merchant that shares the website', async () => {
     const curatedId = await seedMerchant('m136-curated', 'https://www.data-136.example')
     await seedRow(curatedId, 'https://api.data-136.example/curated', 'operator')
@@ -223,6 +248,12 @@ describeDb('migration 136: merchant_catalog.listed_on', () => {
     await ingestDiscoveredCatalog(db, fetchStub, 100, undefined, fetchStub, { index: 'circle' })
     expect(await merchantIdOf(onHost)).toBe(curatedId)
     expect(await merchantIdOf(elsewhere)).not.toBe(curatedId)
+
+    // The curated merchant is not credited to the index: its description is
+    // the operator's, not the seller's.
+    const curated = (await listMerchants({ chainIds: [8453], includeProspects: false })).find((m) => m.id === curatedId)
+    expect(curated?.offer_count).toBe(2)
+    expect(curated?.listed_on).toEqual([])
   })
 
   it('never groups into a merchant only the Bazaar founded, even with the same website', async () => {

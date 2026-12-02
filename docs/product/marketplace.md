@@ -96,7 +96,10 @@ indexes*). Only what Haven can pay is listed: every offer passed the same
 402 probe as a curated one, on a chain this deployment lists, and a seller
 that accepts only Circle's Gateway-batched payments is never listed. Each
 such offer carries `listed_on` (`x402_bazaar` or `circle`, migration 136), and
-each merchant the indexes it was listed on (`Merchant.listed_on`).
+each merchant the indexes it was listed on (`Merchant.listed_on`), but only
+when every counted offer is an index listing: a curated merchant that an index
+row joined by host is not credited, because its description is the
+operator's, not the seller's.
 
 The screens credit the index by name and link back to it, with no index's
 logo or branding and nothing that suggests a partnership:
@@ -106,7 +109,8 @@ logo or branding and nothing that suggests a partnership:
 - the merchant page says the same with a link to the index, and says the
   description is the seller's own;
 - the grid's list summary line carries the offer total of the merchants
-  shown ("12 offers") in the toolbar's `summary` slot, beside the merchant
+  shown ("12 offers", the sum of the cards' offer counts, so a degraded
+  offer that is still listed counts) in the toolbar's `summary` slot, beside the merchant
   count, and a hedge under it names the indexes some of them came from and
   that Haven checks each one accepts payment before listing it
   (`marketplaceOfferSummary`, `lib/marketplace.ts`). Both follow search and

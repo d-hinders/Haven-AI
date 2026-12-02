@@ -4540,7 +4540,7 @@ export type components = {
             verified_payable: boolean;
             /** @description The lowest price among the merchant's counted offers, in USDC atomic units (6 decimals), null when no counted offer prices in USDC. Counted offers are the same set `offer_count` aggregates (non-delisted, on the listed chains); an offer counts when its `price_atomic` is a digit string and its `asset` is USDC — the symbol or Circle's canonical contract address (the seed data carries both). A client renders "From <price> USDC" (price scaled by 10^-6) with the offer count after it when there is more than one. */
             lowest_price_atomic: string | null;
-            /** @description The public x402 indexes the merchant's counted offers were listed on (`CatalogEntry.listed_on`), sorted, without repeats. Empty for a merchant none of whose offers discovery wrote. A client credits each index and links back to it. */
+            /** @description The public x402 indexes the merchant's counted offers were listed on (`CatalogEntry.listed_on`), sorted, without repeats. Empty unless every counted offer is an index listing (`source` `bazaar`): a curated or self-submitted merchant that an index listing joined by host is not credited, since its description is not the seller's own. A client credits each index and links back to it. */
             listed_on: ("x402_bazaar" | "circle")[];
         };
         CatalogEntry: {

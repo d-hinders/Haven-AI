@@ -108,8 +108,12 @@ provider's record (name, description, website, category). The merchant is
 found by host first, as for every writer; failing that, a Circle listing
 joins an existing Circle-founded merchant with the same website, so one
 provider spread over several hosts is one merchant
-(`findOrCreateDiscoveredMerchant`). That website match never reaches a
-merchant that holds an operator row or a self-submission.
+(`findOrCreateDiscoveredMerchant`). The website is the provider's own claim,
+so it counts only when the listing's host is that site or under it
+(`aero.example.xyz` for `example.xyz`); a claim the host does not back is
+dropped, and the listing founds its own merchant with no website. That
+website match never reaches a merchant that holds an operator row or a
+self-submission.
 
 Since #4389, the hourly refresh and discovery judge a `merchant_catalog`
 row's 402 the way the pay path does (`selectCatalogPaymentOption` in

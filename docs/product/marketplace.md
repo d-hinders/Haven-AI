@@ -115,7 +115,8 @@ logo or branding and nothing that suggests a partnership:
   that Haven checks each one accepts payment before listing it
   (`marketplaceOfferSummary`, `lib/marketplace.ts`). Both follow search and
   filters, like the count;
-- the Verified meaning of a merchant with any index listing claims only that
+- the Verified meaning of a merchant credited to an index (every offer an
+  index listing, so `listed_on` is non-empty) claims only that
   its offers accept payment, never that it controls a website: no ownership
   proof runs for an index listing (`verifiedMeaning`).
 

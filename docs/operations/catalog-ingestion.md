@@ -155,8 +155,10 @@ TTL.
   means no miss and no step toward `degraded`. The row comes first next run,
   and the run logs how many rows it deferred.
 - **Discovery:** 2 min for candidate probes (`DISCOVERY_RUN_BUDGET_MS`), per
-  index. A candidate it does not reach is not inserted, so the next run
-  considers it again.
+  index. The indexes run one after the other before the refresh, so enabling
+  both roughly doubles discovery's share of the hourly job (up to about 3.25
+  min each with the index read). A candidate it does not reach is not
+  inserted, so the next run considers it again.
 - **Index read:** keeps the caller's `fetch` (its URL is the operator's
   `CATALOG_DISCOVERY_URL`, or `CATALOG_DISCOVERY_CIRCLE_URL` for Circle). It
   reads at most 5 pages a run, each within 15 s and 2 MiB, and at most

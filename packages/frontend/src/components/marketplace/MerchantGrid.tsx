@@ -373,7 +373,7 @@ export function MerchantGrid({
       {/* The hedge under the summary line (design-system List controls): it
           qualifies where some of the counted offers came from. */}
       {offerSummary.indexes.length > 0 && (
-        <p className="mt-2 v2-text-meta text-[var(--v2-ink-3)]" data-testid="marketplace-listed-on">
+        <p className="mt-1 px-0.5 v2-text-meta text-[var(--v2-ink-3)]" data-testid="marketplace-listed-on">
           Includes offers listed on {listingIndexNames(offerSummary.indexes)}. Haven checks that each one accepts
           payment before listing it.
         </p>

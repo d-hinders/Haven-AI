@@ -951,7 +951,8 @@ export function toStandardPaymentRequirements(
     throw new Error(
       'Unsupported x402 payment requirements: this SDK constructs EIP-3009 ' +
         'authorization payments only. The merchant advertised a different ' +
-        'extra.assetTransferMethod or an unrecognized extra.paymentFlow.',
+        'extra.assetTransferMethod, an unrecognized extra.paymentFlow, or an ' +
+        'entry verified by a contract other than its asset (e.g. Circle Gateway).',
     )
   }
 

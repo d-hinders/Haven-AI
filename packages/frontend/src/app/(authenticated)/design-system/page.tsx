@@ -5701,7 +5701,7 @@ export default function DesignSystemPage() {
               id: 'ds-merchant-discovered',
               slug: 'ds-merchant-discovered',
               name: 'Example Data Co',
-              description: 'Market and risk data per call, found through a public x402 index and probed by Haven.',
+              description: 'Market and risk data, priced per call.',
               website: 'https://data.example',
               logo_url: null,
               category: 'data',

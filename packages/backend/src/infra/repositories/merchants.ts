@@ -124,8 +124,8 @@ export interface MerchantListingRow extends MerchantRow {
   /**
    * The public indexes those offers were listed on (migration 136), sorted —
    * the marketplace's "Listed on Circle Agent Marketplace" credit. Empty
-   * unless EVERY counted offer is an index listing (`source = 'bazaar'`, no
-   * verified submission): the credit comes with "the description is the
+   * unless every catalog row the merchant has, on any chain and in any status,
+   * is an index listing (`source = 'bazaar'`) and it has no submission: the credit comes with "the description is the
    * seller's own", which is false for a curated merchant an index row joined
    * by host.
    */
@@ -192,7 +192,6 @@ const OFFER_AGGREGATES_SQL = `
            count(*)::int AS n,
            array_remove(array_agg(DISTINCT network), NULL) AS networks,
            array_remove(array_agg(DISTINCT listed_on ORDER BY listed_on), NULL) AS listed_on,
-           bool_and(source = 'bazaar') AS index_only,
            bool_or(status = 'active' AND verified_at IS NOT NULL) AS any_verified,
            (array_agg(price_atomic ORDER BY price_atomic::numeric ASC) FILTER (
               WHERE price_atomic IS NOT NULL
@@ -216,7 +215,9 @@ const LIST_MERCHANTS_SQL = `
   SELECT ${MERCHANT_COLUMNS},
          (COALESCE(o.n, 0) + COALESCE(i.n, 0)) AS offer_count,
          COALESCE(o.networks, ARRAY[]::text[]) AS networks,
-         CASE WHEN o.index_only AND i.n IS NULL THEN o.listed_on ELSE ARRAY[]::text[] END AS listed_on,
+         CASE WHEN NOT EXISTS (SELECT 1 FROM merchant_catalog c WHERE c.merchant_id = m.id AND c.source <> 'bazaar')
+               AND NOT EXISTS (SELECT 1 FROM catalog_submissions s WHERE s.merchant_id = m.id)
+              THEN COALESCE(o.listed_on, ARRAY[]::text[]) ELSE ARRAY[]::text[] END AS listed_on,
          (COALESCE(o.any_verified, false) OR COALESCE(i.n, 0) > 0) AS verified_payable,
          o.lowest_price_atomic
   FROM merchants m
@@ -231,7 +232,9 @@ const GET_MERCHANT_BY_SLUG_SQL = `
   SELECT ${MERCHANT_COLUMNS},
          (COALESCE(o.n, 0) + COALESCE(i.n, 0)) AS offer_count,
          COALESCE(o.networks, ARRAY[]::text[]) AS networks,
-         CASE WHEN o.index_only AND i.n IS NULL THEN o.listed_on ELSE ARRAY[]::text[] END AS listed_on,
+         CASE WHEN NOT EXISTS (SELECT 1 FROM merchant_catalog c WHERE c.merchant_id = m.id AND c.source <> 'bazaar')
+               AND NOT EXISTS (SELECT 1 FROM catalog_submissions s WHERE s.merchant_id = m.id)
+              THEN COALESCE(o.listed_on, ARRAY[]::text[]) ELSE ARRAY[]::text[] END AS listed_on,
          (COALESCE(o.any_verified, false) OR COALESCE(i.n, 0) > 0) AS verified_payable,
          o.lowest_price_atomic
   FROM merchants m

@@ -395,7 +395,8 @@ last-verified: "2026-11-26"
 > **No contract change (2026-12-02): a Circle Gateway batched option is not
 > an EIP-3009 option.** `packages/sdk/src/x402.ts` is on this contract's cover
 > list. `selectStandardPaymentOption` now skips an `accepts[]` entry whose
-> `extra.verifyingContract` is present and is not its own `asset`, so a
+> `extra.verifyingContract` is present and is not its own `asset`, or whose
+> `extra.name` is `GatewayWalletBatched`, so a
 > Gateway-only challenge is refused before funding, the same way a permit2-only
 > one is (#3116). No tool name, argument, input schema, strict-input list,
 > expected-context version, consent hash, `tools-list.snapshot.json` entry or

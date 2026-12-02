@@ -21,7 +21,10 @@
   seller through the bridge would have funded its delegate EOA and then had
   its header refused: a stranded balance for the sweep. The selector now skips
   an entry whose `extra.verifyingContract` is present and is not its `asset`
-  (non-string reads as foreign, fail closed).
+  (non-string reads as foreign, fail closed), or whose `extra.name` is
+  `GatewayWalletBatched`.
+  `Merchant.listed_on` is decided over every catalog row and submission
+  the merchant has, in any status and on any chain.
   Perimeter. No payment, signature, settlement, custody or authority change:
   discovery is read-only, the catalog is a discovery surface, and the SDK
   change only narrows which options are ever signed. Enforcement stays the
@@ -33,5 +36,4 @@
   `down()`), Circle discovery end to end through `serialize` and
   `listMerchants`, the website grouping's four refusals including a host
   outside the claimed site (mutations on
-  each SQL guard fail a test, except the self-submission clause, which no
-  test covers yet).
+  each SQL guard fail a test, the self-submission clause included).

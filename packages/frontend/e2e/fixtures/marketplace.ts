@@ -204,4 +204,28 @@ export const bergetAi: Merchant = {
   listed_on: [],
 }
 
-export const marketplaceMerchants: Merchant[] = [ampersendDemoApi, havenDemoStore, bergetAi]
+/**
+ * A merchant whose offers all came from a public x402 index (migration 136):
+ * the grid card credits the index and the list summary carries the hedge
+ * naming it. No website, the production shape of an index listing whose
+ * provider website its host does not back.
+ */
+export const exampleDataCo: Merchant = {
+  id: 'merchant-example-data-co',
+  slug: 'example-data-co',
+  name: 'Example Data Co',
+  description: 'Market and risk data, priced per call.',
+  website: null,
+  logo_url: null,
+  category: 'data',
+  country: null,
+  listing_status: 'live',
+  is_test_merchant: false,
+  offer_count: 2,
+  networks: ['eip155:84532'],
+  verified_payable: true,
+  lowest_price_atomic: '10000',
+  listed_on: ['circle'],
+}
+
+export const marketplaceMerchants: Merchant[] = [ampersendDemoApi, exampleDataCo, havenDemoStore, bergetAi]

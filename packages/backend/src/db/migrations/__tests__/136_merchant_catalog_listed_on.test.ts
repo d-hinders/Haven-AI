@@ -256,6 +256,47 @@ describeDb('migration 136: merchant_catalog.listed_on', () => {
     expect(curated?.listed_on).toEqual([])
   })
 
+  it('never credits a curated merchant whose operator rows are delisted or on a chain not listed', async () => {
+    const delistedId = await seedMerchant('m136-delisted')
+    const op = await seedRow(delistedId, 'https://dl-136.example/curated', 'operator')
+    await db.query(`UPDATE merchant_catalog SET status = 'delisted' WHERE id = $1`, [op])
+    const otherChainId = await seedMerchant('m136-otherchain')
+    const op2 = await seedRow(otherChainId, 'https://oc-136.example/curated', 'operator')
+    await db.query(`UPDATE merchant_catalog SET network = 'eip155:84532' WHERE id = $1`, [op2])
+    const fetchStub = circleFetch([
+      circleItem('https://dl-136.example/listed', 'https://dl-136.example'),
+      circleItem('https://oc-136.example/listed', 'https://oc-136.example'),
+    ])
+
+    await ingestDiscoveredCatalog(db, fetchStub, 100, undefined, fetchStub, { index: 'circle' })
+    expect(await merchantIdOf('https://dl-136.example/listed')).toBe(delistedId)
+    expect(await merchantIdOf('https://oc-136.example/listed')).toBe(otherChainId)
+    const listed = await listMerchants({ chainIds: [8453], includeProspects: false })
+    for (const id of [delistedId, otherChainId]) {
+      const m = listed.find((row) => row.id === id)
+      expect(m?.offer_count).toBe(1)
+      expect(m?.listed_on).toEqual([])
+    }
+  })
+
+  it('never groups into, or credits, a self-submitted merchant that shares the website', async () => {
+    const submittedId = await seedMerchant('m136-submitted', 'https://data-136.example')
+    const circleRow = await seedRow(submittedId, 'https://sub.data-136.example/listed', 'bazaar')
+    await db.query(`UPDATE merchant_catalog SET listed_on = 'circle' WHERE id = $1`, [circleRow])
+    await db.query(
+      `INSERT INTO catalog_submissions (hostname, resource_url, status, submitter_ip, verify_token, merchant_id)
+       VALUES ('sub.data-136.example', 'https://sub.data-136.example/own', 'failed', '127.0.0.1', 'tok-136', $1)`,
+      [submittedId],
+    )
+    const listing = 'https://other.data-136.example/pool'
+    const fetchStub = circleFetch([circleItem(listing, 'https://data-136.example')])
+
+    await ingestDiscoveredCatalog(db, fetchStub, 100, undefined, fetchStub, { index: 'circle' })
+    expect(await merchantIdOf(listing)).not.toBe(submittedId)
+    const m = (await listMerchants({ chainIds: [8453], includeProspects: false })).find((row) => row.id === submittedId)
+    expect(m?.listed_on).toEqual([])
+  })
+
   it('never groups into a merchant only the Bazaar founded, even with the same website', async () => {
     const bazaarId = await seedMerchant('m136-bazaar', 'https://data-136.example')
     const bazaarRow = await seedRow(bazaarId, 'https://bz.data-136.example/paid', 'bazaar')

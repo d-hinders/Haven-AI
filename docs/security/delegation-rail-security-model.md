@@ -1282,7 +1282,8 @@ funding hop has already moved the amount to the delegate EOA (control 2's
 stranded case, by construction rather than by a merchant's failure). The SDK's
 standard selector (`selectStandardPaymentOption`, used by
 `selectX402SettlementScheme`) now skips any option whose
-`extra.verifyingContract` is present and not its `asset`. A merchant that
+`extra.verifyingContract` is present and not its `asset`, or whose
+`extra.name` is `GatewayWalletBatched`. A merchant that
 offers only such options gets the ordinary no-compatible-option refusal
 before intent creation or funding; one that also offers a plain option is
 paid through that one. Selection only: no caveat, authority or custody

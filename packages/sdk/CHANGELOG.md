@@ -17,7 +17,7 @@ required") is refused — reword to "no update needed", or quote it in a code sp
 
 ### Fixed
 
-- **A Circle Gateway batched entry is no longer read as a plain EIP-3009 entry.** Circle's `GatewayWalletBatched` entries are `scheme: 'exact'` with Base USDC as `asset` and no `assetTransferMethod`, so `selectStandardPaymentOption` (and through it `selectX402SettlementScheme` and `selectPaymentOption`) accepted them, and a Gateway-only seller would have been sent an EIP-3009 signature over the token's domain that its verifier refuses, after the bridge's funding leg had moved funds. An entry whose `extra.verifyingContract` names a contract other than its own `asset` (or is not a string) is now skipped like any other entry Haven cannot construct a payload for; a seller that also lists a plain entry is paid through that one. No update needed.
+- **A Circle Gateway batched entry is no longer read as a plain EIP-3009 entry.** Circle's `GatewayWalletBatched` entries are `scheme: 'exact'` with Base USDC as `asset` and no `assetTransferMethod`, so `selectStandardPaymentOption` (and through it `selectX402SettlementScheme`) accepted them, and a Gateway-only seller would have been sent an EIP-3009 signature over the token's domain that its verifier refuses, after the bridge's funding leg had moved funds. An entry whose `extra.verifyingContract` names a contract other than its own `asset` (or is not a string), or whose `extra.name` is `GatewayWalletBatched`, is now skipped by those selectors and refused by `buildPaymentRequirements`, before any funding, like any other entry Haven cannot construct a payload for; a seller that also lists a plain entry is paid through that one. No update needed.
 
 ### Changed
 

@@ -286,7 +286,7 @@ function text(value: unknown, max = 500): string | undefined {
   return trimmed ? trimmed.slice(0, max) : undefined
 }
 
-/** An http(s) URL, or null — a provider's website is shown as a link. */
+/** An http or https URL, or null — a provider's website is shown as a link. */
 function httpUrl(value: unknown): string | null {
   const raw = text(value, 2048)
   if (!raw) return null

@@ -50,7 +50,7 @@ export function MerchantHeader({ merchant, actions }: { merchant: Merchant; acti
               // different-looking claim for the same proof. The visible
               // meaning line below stays; `title` carries it for AT.
               <span
-                title={verifiedMeaning(merchant.name)}
+                title={verifiedMeaning(merchant.name, merchant.listed_on ?? [])}
                 data-testid="verified-marker"
                 className="inline-flex items-center gap-1 text-sm font-medium text-[var(--v2-success)]"
               >
@@ -70,7 +70,7 @@ export function MerchantHeader({ merchant, actions }: { merchant: Merchant; acti
           <p className="mt-2 max-w-2xl v2-text-body text-[var(--v2-ink-2)]">{merchant.description}</p>
           {merchant.verified_payable && (
             <p className="mt-2 max-w-2xl v2-text-meta text-[var(--v2-ink-3)]" data-testid="verified-meaning">
-              {verifiedMeaning(merchant.name)}
+              {verifiedMeaning(merchant.name, merchant.listed_on ?? [])}
             </p>
           )}
           {indexes.length > 0 && (
@@ -91,7 +91,7 @@ export function MerchantHeader({ merchant, actions }: { merchant: Merchant; acti
                   </a>
                 </span>
               ))}
-              . The description is the seller&apos;s own. Haven checked that its offers accept payment.
+              . The description is the seller&apos;s own.
             </p>
           )}
           <div className="mt-2 flex flex-wrap items-center gap-2">

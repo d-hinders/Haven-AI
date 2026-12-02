@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { ingestDiscoveredCatalog } from '../catalog-discovery.js'
 import type { CatalogRow } from '../merchant-catalog.js'
+import type { NewMerchantSeed } from '../../../infra/repositories/merchants.js'
 
 function b64(value: unknown): string {
   return Buffer.from(JSON.stringify(value), 'utf8').toString('base64')
@@ -378,14 +379,14 @@ describe('ingestDiscoveredCatalog — the Circle index', () => {
   }
 
   function circleWriter() {
-    const byHost: Array<{ host: string; seed: Record<string, unknown> }> = []
-    const discovered: Array<{ host: string; seed: Record<string, unknown> }> = []
+    const byHost: Array<{ host: string; seed: NewMerchantSeed }> = []
+    const discovered: Array<{ host: string; seed: NewMerchantSeed }> = []
     const merchants = {
-      findOrCreateMerchantByHost: async (host: string, seed: Record<string, unknown>) => {
+      findOrCreateMerchantByHost: async (host: string, seed: NewMerchantSeed) => {
         byHost.push({ host, seed })
         return { id: 'merchant-by-host' }
       },
-      findOrCreateDiscoveredMerchant: async (host: string, seed: Record<string, unknown>) => {
+      findOrCreateDiscoveredMerchant: async (host: string, seed: NewMerchantSeed) => {
         discovered.push({ host, seed })
         return { id: 'merchant-discovered' }
       },
@@ -533,8 +534,10 @@ describe('ingestDiscoveredCatalog — the Circle index', () => {
 
 describe('ingestConfiguredDiscoverySources', () => {
   it('reads each configured index in turn, and one failing index does not stop the next', async () => {
-    const { config } = await import('../../../config.js')
+    const { config: readOnlyConfig } = await import('../../../config.js')
     const { ingestConfiguredDiscoverySources } = await import('../catalog-discovery.js')
+    // The config object is frozen by type only; the test swaps one key and restores it.
+    const config = readOnlyConfig as { -readonly [K in keyof typeof readOnlyConfig]: (typeof readOnlyConfig)[K] }
     const saved = config.catalogDiscoverySources
     config.catalogDiscoverySources = ['x402_bazaar', 'circle']
     try {

@@ -112,7 +112,7 @@ export function MerchantCard({ merchant }: { merchant: Merchant }) {
                 // opens. The sr-only text is SHORT — the whole sentence would
                 // become part of the card link's accessible name.
                 <span
-                  title={verifiedMeaning(merchant.name)}
+                  title={verifiedMeaning(merchant.name, merchant.listed_on ?? [])}
                   className="ml-1 inline-flex items-center align-[-2px] text-[var(--v2-success)]"
                 >
                   <Icon icon={Check} className="h-3.5 w-3.5" />
@@ -137,16 +137,8 @@ export function MerchantCard({ merchant }: { merchant: Merchant }) {
 
       <p className="line-clamp-2 text-xs text-[var(--v2-ink-3)]">{merchant.description}</p>
 
-      {/* Where a discovered merchant was listed: a credit in plain text, not a
-          link (the whole card is already one). The merchant page links back. */}
-      {indexes.length > 0 && (
-        <p className="text-xs text-[var(--v2-ink-3)]" data-testid="card-listed-on">
-          Listed on {listingIndexNames(indexes)}
-        </p>
-      )}
-
-      {networks.length > 0 && (
-        <div className="flex flex-wrap gap-1.5">
+      {(networks.length > 0 || indexes.length > 0) && (
+        <div className="flex flex-wrap items-center gap-1.5">
           {networks.map((id) => (
             <span
               key={id}
@@ -155,6 +147,14 @@ export function MerchantCard({ merchant }: { merchant: Merchant }) {
               {chainName(id)}
             </span>
           ))}
+          {/* Where a discovered merchant was listed: metadata in the chip row,
+              apart from the seller's description, and plain text rather than a
+              link (the whole card is already one). The merchant page links back. */}
+          {indexes.length > 0 && (
+            <span className="text-xs text-[var(--v2-ink-3)]" data-testid="card-listed-on">
+              Listed on {listingIndexNames(indexes)}
+            </span>
+          )}
         </div>
       )}
 

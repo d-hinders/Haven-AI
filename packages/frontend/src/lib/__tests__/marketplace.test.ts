@@ -19,7 +19,7 @@ import {
   type BudgetAgent,
   type BudgetAgentAnswer,
   listingIndexNames,
-  marketplaceSelectionSummary,
+  marketplaceOfferSummary,
 } from '@/lib/marketplace'
 // #3839: the SDK's discovery hint, by relative path — the frontend keeps no
 // @haven_ai/* runtime dependency (standalone Vercel deploys), the same pattern
@@ -771,27 +771,19 @@ describe('openBudgetCoversOffers (#4015 owner decision (a))', () => {
   })
 })
 
-describe('marketplaceSelectionSummary', () => {
-  type Row = Parameters<typeof marketplaceSelectionSummary>[0][number]
-  const row = (over: Partial<Row> = {}): Row => ({
-    is_test_merchant: false,
-    listing_status: 'live',
-    offer_count: 3,
-    listed_on: [],
-    ...over,
-  })
+describe('marketplaceOfferSummary', () => {
+  type Row = Parameters<typeof marketplaceOfferSummary>[0][number]
+  const row = (over: Partial<Row> = {}): Row => ({ listing_status: 'live', offer_count: 3, listed_on: [], ...over })
 
-  it('counts real, live merchants and their offers, leaving test merchants and prospects out', () => {
+  it('totals the offers of the merchants it is given, leaving prospects out, and names their indexes in a stable order', () => {
     expect(
-      marketplaceSelectionSummary([
+      marketplaceOfferSummary([
         row({ offer_count: 4, listed_on: ['circle'] }),
         row({ offer_count: 2, listed_on: ['x402_bazaar', 'circle'] }),
-        row({ offer_count: 9, is_test_merchant: true, listed_on: ['circle'] }),
-        row({ offer_count: 0, listing_status: 'coming_soon' }),
+        row({ offer_count: 0, listing_status: 'coming_soon', listed_on: ['x402_bazaar'] }),
       ]),
     ).toEqual({
-      providers: 2,
-      services: 6,
+      offers: 6,
       indexes: [
         { id: 'circle', name: 'Circle Agent Marketplace', url: 'https://agents.circle.com/services' },
         { id: 'x402_bazaar', name: 'x402 Bazaar', url: 'https://docs.cdp.coinbase.com/x402/bazaar' },
@@ -799,9 +791,8 @@ describe('marketplaceSelectionSummary', () => {
     })
   })
 
-  it('is null when there is nothing real to count', () => {
-    expect(marketplaceSelectionSummary([])).toBeNull()
-    expect(marketplaceSelectionSummary([row({ is_test_merchant: true })])).toBeNull()
+  it('is zero offers and no indexes for an empty set', () => {
+    expect(marketplaceOfferSummary([])).toEqual({ offers: 0, indexes: [] })
   })
 
   it('names one index plainly and several with "and"', () => {

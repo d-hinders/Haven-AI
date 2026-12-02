@@ -154,6 +154,30 @@ describe('MerchantGrid', () => {
     expect(within(screen.getByTestId('merchant-card-merchant-two')).queryByTestId('card-listed-on')).toBeNull()
   })
 
+  it('puts the offer total on the list summary line and the index hedge under it, both following the filters', () => {
+    seedUrl('')
+    render(
+      <MerchantGrid
+        merchants={[
+          merchant({ offer_count: 4, listed_on: ['circle'] }),
+          merchant({ id: 'm-2', slug: 'merchant-two', name: 'Merchant Two', offer_count: 2 }),
+        ]}
+        loading={false}
+        error={null}
+        onSubmit={() => {}}
+      />,
+    )
+    const line = screen.getByTestId('list-summary')
+    expect(within(line).getByTestId('marketplace-offer-total').textContent).toBe('6 offers')
+    expect(screen.getByTestId('marketplace-listed-on').textContent).toBe(
+      'Includes offers listed on Circle Agent Marketplace. Haven checks that each one accepts payment before listing it.',
+    )
+
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Merchant Two' } })
+    expect(within(screen.getByTestId('list-summary')).getByTestId('marketplace-offer-total').textContent).toBe('2 offers')
+    expect(screen.queryByTestId('marketplace-listed-on')).toBeNull()
+  })
+
   it('#4052: one offer prices alone — the whole footer is the ink price', () => {
     render(<MerchantGrid merchants={[merchant({ offer_count: 1 })]} loading={false} error={null} onSubmit={vi.fn()} />)
     expectFooter(screen.getByTestId('merchant-card-merchant-one'), '0.001', null)
@@ -189,7 +213,7 @@ describe('MerchantGrid', () => {
         onSubmit={vi.fn()}
       />,
     )
-    const count = screen.getByText('2 offers')
+    const count = within(screen.getByTestId('merchant-card-merchant-one')).getByText('2 offers')
     expect(count.className).toContain('text-[var(--v2-ink-3)]')
     expect(screen.queryByText(/From /)).toBeNull()
   })

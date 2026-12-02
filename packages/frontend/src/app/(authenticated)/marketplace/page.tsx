@@ -1,13 +1,12 @@
 'use client'
 
-import { Suspense, useMemo, useState } from 'react'
+import { Suspense, useState } from 'react'
 import { PageHeader } from '@/components/ui/PageHeader'
 import { MerchantGrid } from '@/components/marketplace/MerchantGrid'
 import CatalogSubmitModal from '@/components/CatalogSubmitModal'
 import { useMerchants } from '@/hooks/useCatalog'
 import { useAuth } from '@/context/AuthContext'
 import { resolveDefaultAccount } from '@/lib/default-account'
-import { listingIndexNames, marketplaceSelectionSummary } from '@/lib/marketplace'
 
 /**
  * The grid half of `/marketplace` (#3079, epic #3077). Rendered inside
@@ -24,21 +23,9 @@ function MarketplaceContent() {
   // #3979: the grid's network facet starts on the user's own network.
   const { user } = useAuth()
   const defaultChainId = resolveDefaultAccount(user?.accounts)?.chain_id ?? null
-  const summary = useMemo(() => marketplaceSelectionSummary(merchants), [merchants])
 
   return (
     <>
-      {!loading && !error && summary && (
-        <p className="mb-4 v2-text-meta text-[var(--v2-ink-3)]" data-testid="marketplace-summary">
-          <span className="font-semibold text-[var(--v2-ink)]">
-            {summary.providers === 1 ? '1 provider' : `${summary.providers} providers`} ·{' '}
-            {summary.services === 1 ? '1 service' : `${summary.services} services`}
-          </span>{' '}
-          your agents can pay for.
-          {summary.indexes.length > 0 &&
-            ` Includes services listed on ${listingIndexNames(summary.indexes)}, each checked by Haven before it is shown here.`}
-        </p>
-      )}
       <MerchantGrid
         merchants={merchants}
         loading={loading}

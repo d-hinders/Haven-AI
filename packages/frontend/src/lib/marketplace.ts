@@ -64,7 +64,12 @@ export const ANY_RECIPIENT_BUDGET_TAG = 'any-recipient budget'
  * #4003: the sentence names the merchant, so the meaning is a function of
  * the merchant's name, not a constant.
  */
-export function verifiedMeaning(merchantName: string): string {
+export function verifiedMeaning(merchantName: string, listedOn: ReadonlyArray<string> = []): string {
+  // A merchant found through a public index (`listed_on`) proved no control
+  // of any website: Haven only probed its offers. Say only that.
+  if (listedOn.length > 0) {
+    return `Verified: Haven checked that ${merchantName}'s offers accept payment. It doesn't vouch for quality.`
+  }
   return `Verified: Haven checked that ${merchantName} controls this website and that its offers accept payment. It doesn't vouch for quality.`
 }
 
@@ -134,22 +139,22 @@ export function listingIndexNames(indexes: ReadonlyArray<{ name: string }>): str
 }
 
 /**
- * The marketplace's size line: how many real merchants, and how many services
- * they sell, that a buyer can browse here. Test merchants and prospects are
- * left out, because neither is a selection a buyer is choosing from. Null
- * when there is nothing to count.
+ * What the marketplace's list summary line adds to the merchant count, over
+ * the merchants the grid shows right now (so it follows search and filters):
+ * how many offers they sell, and which public indexes some of them were
+ * listed on, in a stable order. Coming-soon prospects sell nothing and are
+ * left out.
  */
-export function marketplaceSelectionSummary(
-  merchants: ReadonlyArray<Pick<Merchant, 'is_test_merchant' | 'listing_status' | 'offer_count' | 'listed_on'>>,
-): { providers: number; services: number; indexes: Array<{ id: string; name: string; url: string }> } | null {
-  const real = merchants.filter((m) => !m.is_test_merchant && m.listing_status === 'live' && m.offer_count > 0)
-  if (real.length === 0) return null
-  const services = real.reduce((sum, m) => sum + m.offer_count, 0)
-  const ids = new Set<string>(real.flatMap((m) => m.listed_on ?? []))
+export function marketplaceOfferSummary(
+  merchants: ReadonlyArray<Pick<Merchant, 'listing_status' | 'offer_count' | 'listed_on'>>,
+): { offers: number; indexes: Array<{ id: string; name: string; url: string }> } {
+  const live = merchants.filter((m) => m.listing_status !== 'coming_soon')
+  const offers = live.reduce((sum, m) => sum + m.offer_count, 0)
+  const ids = new Set<string>(live.flatMap((m) => m.listed_on ?? []))
   const indexes = Object.keys(LISTING_INDEXES)
     .filter((id) => ids.has(id))
     .map((id) => ({ id, ...LISTING_INDEXES[id] }))
-  return { providers: real.length, services, indexes }
+  return { offers, indexes }
 }
 
 /**

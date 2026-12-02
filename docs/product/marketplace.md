@@ -101,15 +101,19 @@ each merchant the indexes it was listed on (`Merchant.listed_on`).
 The screens credit the index by name and link back to it, with no index's
 logo or branding and nothing that suggests a partnership:
 
-- the grid card says "Listed on Circle Agent Marketplace" in plain text (the
-  card is already a link);
+- the grid card says "Listed on Circle Agent Marketplace" in plain ink-3
+  text at the end of its chip row (the card is already a link);
 - the merchant page says the same with a link to the index, and says the
-  description is the seller's own and that Haven checked its offers accept
-  payment;
-- the grid opens with a size line: how many real merchants and services a
-  buyer can pay for here (test merchants and prospects are not counted), and
-  which indexes some of them came from (`marketplaceSelectionSummary`,
-  `lib/marketplace.ts`).
+  description is the seller's own;
+- the grid's list summary line carries the offer total of the merchants
+  shown ("12 offers") in the toolbar's `summary` slot, beside the merchant
+  count, and a hedge under it names the indexes some of them came from and
+  that Haven checks each one accepts payment before listing it
+  (`marketplaceOfferSummary`, `lib/marketplace.ts`). Both follow search and
+  filters, like the count;
+- the Verified meaning of a merchant with any index listing claims only that
+  its offers accept payment, never that it controls a website: no ownership
+  proof runs for an index listing (`verifiedMeaning`).
 
 Most index listings are paid through the EIP-3009 bridge, so they take an
 open budget: a merchant-locked budget needs every offer to be ERC-7710

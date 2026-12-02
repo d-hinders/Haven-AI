@@ -101,7 +101,7 @@ describe('MerchantHeader', () => {
     render(<MerchantHeader merchant={merchant({ listed_on: ['circle', 'x402_bazaar'] })} />)
     const line = screen.getByTestId('merchant-listed-on')
     expect(line.textContent).toBe(
-      "Listed on Circle Agent Marketplace and x402 Bazaar. The description is the seller's own. Haven checked that its offers accept payment.",
+      "Listed on Circle Agent Marketplace and x402 Bazaar. The description is the seller's own.",
     )
     const circle = within(line).getByRole('link', { name: 'Circle Agent Marketplace' })
     expect(circle.getAttribute('href')).toBe('https://agents.circle.com/services')
@@ -114,5 +114,12 @@ describe('MerchantHeader', () => {
     unmount()
     render(<MerchantHeader merchant={merchant({ listed_on: ['aws' as never] })} />)
     expect(screen.queryByTestId('merchant-listed-on')).toBeNull()
+  })
+
+  it('claims only the payment probe, not website control, for a merchant found through an index', () => {
+    render(<MerchantHeader merchant={merchant({ listed_on: ['circle'] })} />)
+    const meaning = screen.getByTestId('verified-meaning').textContent ?? ''
+    expect(meaning).toBe("Verified: Haven checked that Ampersend Demo API's offers accept payment. It doesn't vouch for quality.")
+    expect(meaning).not.toMatch(/controls this website/)
   })
 })

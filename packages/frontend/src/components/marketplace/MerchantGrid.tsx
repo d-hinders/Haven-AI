@@ -11,7 +11,14 @@ import type { ListFacet } from '@/components/ui/FacetMenu'
 import type { ListCount, ListNoun } from '@/components/ui/list-controls-copy'
 import { clearedListState, sameValues, type ListState, type ListUrlSchema } from '@/components/ui/list-url-codec'
 import { useListUrlState } from '@/components/ui/useListUrlState'
-import { categoryLabel, chainName, listsTestnet, networkToChainId } from '@/lib/marketplace'
+import {
+  categoryLabel,
+  chainName,
+  listingIndexNames,
+  listsTestnet,
+  marketplaceOfferSummary,
+  networkToChainId,
+} from '@/lib/marketplace'
 import { MerchantCard } from './MerchantCard'
 import { ComingSoonMerchants } from './ComingSoonMerchants'
 import type { Merchant } from '@/hooks/useCatalog'
@@ -224,6 +231,10 @@ export function MerchantGrid({
   // (agents among them) and must not change.
   const payable = visible.filter((m) => m.listing_status !== 'coming_soon')
   const comingSoon = visible.filter((m) => m.listing_status === 'coming_soon')
+  // The summary line's right side and its hedge: the offers the shown
+  // merchants sell, and the public indexes some of them came from. Read off
+  // the shown set, so both follow search and filters like the count.
+  const offerSummary = marketplaceOfferSummary(visible)
 
   // The facets the toolbar renders. Same ids, values and defaults as the
   // codec schema (one source of truth for chips and Clear filters), plus the
@@ -350,7 +361,23 @@ export function MerchantGrid({
         facets={facets}
         searchDescription="by name or description"
         count={count}
+        summary={
+          offerSummary.offers > 0 ? (
+            <span data-testid="marketplace-offer-total">
+              {offerSummary.offers === 1 ? '1 offer' : `${offerSummary.offers} offers`}
+            </span>
+          ) : undefined
+        }
       />
+
+      {/* The hedge under the summary line (design-system List controls): it
+          qualifies where some of the counted offers came from. */}
+      {offerSummary.indexes.length > 0 && (
+        <p className="mt-2 v2-text-meta text-[var(--v2-ink-3)]" data-testid="marketplace-listed-on">
+          Includes offers listed on {listingIndexNames(offerSummary.indexes)}. Haven checks that each one accepts
+          payment before listing it.
+        </p>
+      )}
 
       {visible.length === 0 ? (
         // The standard no-match state (#4110): it sits where the rows were —

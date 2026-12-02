@@ -5655,7 +5655,7 @@ export default function DesignSystemPage() {
 
       <Section
         title="Merchant card (marketplace)"
-        description="The /marketplace grid's card (#3079, epic #3077; footer and markers per #3980): monogram or logo, name, the category as plain ink-3 text (not a chip — the network chips keep their surface-2 pills), description clamped to two lines, network chips, and a bottom-pinned footer: 'From <price> USDC' on the ONE frontend price format (#4008) — the backend's two-decimal rule, trailing zeros trimmed to at least two decimals ('0.10', '1.00'; '0.001' stays) — the price in ink and semibold, the offer count after it in ink-3 when there is more than one (#4052), the count alone when no counted offer prices in USDC. A test merchant carries a neutral 'Test' StatusBadge in the badge slot — the full 'payments are real, goods are demo' note is the merchant page's (#4052). Only payable merchants get a card: coming-soon ones list below the grid (next entry). Verified is a quiet check after the name — title = the meaning, sr-only 'Verified' — following verified_payable, the wire's own proof (#3078)."
+        description="The /marketplace grid's card (#3079, epic #3077; footer and markers per #3980): monogram or logo, name, the category as plain ink-3 text (not a chip — the network chips keep their surface-2 pills), description clamped to two lines, network chips, and a bottom-pinned footer: 'From <price> USDC' on the ONE frontend price format (#4008) — the backend's two-decimal rule, trailing zeros trimmed to at least two decimals ('0.10', '1.00'; '0.001' stays) — the price in ink and semibold, the offer count after it in ink-3 when there is more than one (#4052), the count alone when no counted offer prices in USDC. A test merchant carries a neutral 'Test' StatusBadge in the badge slot — the full 'payments are real, goods are demo' note is the merchant page's (#4052). Only payable merchants get a card: coming-soon ones list below the grid (next entry). Verified is a quiet check after the name — title = the meaning, sr-only 'Verified' — following verified_payable, the wire's own proof (#3078). A merchant found through a public x402 index (listed_on) says so in plain ink-3 text at the end of the chip row ('Listed on Circle Agent Marketplace'), apart from the seller's description and never a link inside the card link; its Verified meaning claims the payment probe only, not website control."
       >
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <MerchantCard
@@ -5694,6 +5694,25 @@ export default function DesignSystemPage() {
               verified_payable: true,
               lowest_price_atomic: '50000',
               listed_on: [],
+            }}
+          />
+          <MerchantCard
+            merchant={{
+              id: 'ds-merchant-discovered',
+              slug: 'ds-merchant-discovered',
+              name: 'Example Data Co',
+              description: 'Market and risk data per call, found through a public x402 index and probed by Haven.',
+              website: 'https://data.example',
+              logo_url: null,
+              category: 'data',
+              country: null,
+              listing_status: 'live',
+              is_test_merchant: false,
+              offer_count: 12,
+              networks: ['eip155:8453'],
+              verified_payable: true,
+              lowest_price_atomic: '10000',
+              listed_on: ['circle'],
             }}
           />
         </div>

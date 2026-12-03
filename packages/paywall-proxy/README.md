@@ -499,9 +499,12 @@ Rules:
   upstream's key only. The upstream is never read from the request: not from a
   header, the query string or the body. Products on one route are still told
   apart by their `model`, so two models on one route may sit on two upstreams.
-- The upstream's name and host are your private wiring: they appear in no
-  discovery document and no response. The `started` line names the upstreams
+- The upstream's name and host are your private wiring: the proxy puts them in
+  no discovery document and adds them to no response (a delivered upstream
+  response is the upstream's own text). The `started` line names the upstreams
   and prints no key; every upstream's key is removed from every log line.
+- `check` prints one `upstream <name>` line per named upstream. With no default
+  upstream configured there is no plain `upstream` line.
 - The response rules are shared and have no per-upstream form: the status
   classification, the 5 MiB response cap, `UPSTREAM_TIMEOUT_MS`, and the rule
   that an event stream that does not end in `data: [DONE]` is treated as

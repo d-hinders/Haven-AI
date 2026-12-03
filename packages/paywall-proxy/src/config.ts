@@ -394,8 +394,8 @@ export function loadConfig(env: Env): ProxyConfig {
   const paymentsDb = required('PAYMENTS_DB')
   // §3, §12: the `default` upstream is the unprefixed `UPSTREAM_*` settings.
   // With `UPSTREAMS` unset it is always required, as it always was. With
-  // `UPSTREAMS` set it is optional: configured when any of its settings is
-  // present, and a product that names it must find it configured (#5126).
+  // `UPSTREAMS` set it is optional: configured only when `UPSTREAM_BASE_URL`
+  // is set, and a product that names it must find it configured (#5126).
   const upstreamNames = parseUpstreamNames(text('UPSTREAMS'), problems)
   const defaultConfigured = text('UPSTREAMS') === undefined || text('UPSTREAM_BASE_URL') !== undefined
   if (!defaultConfigured) {

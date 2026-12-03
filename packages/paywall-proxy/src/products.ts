@@ -249,8 +249,8 @@ export function loadProductsFile(path: string): Product[] {
 /**
  * #5126: refuse a product that names an upstream the deployment does not
  * configure, naming the product and the upstream. `configured` is the names in
- * `config.upstreams`. A product that names none uses `default`, which is
- * configured only when some product needs it.
+ * `config.upstreams`. A product that names none uses `default`, which
+ * exists when `UPSTREAMS` is unset or `UPSTREAM_BASE_URL` is set.
  */
 export function assertUpstreamsConfigured(products: readonly Product[], configured: Iterable<string>): void {
   const known = new Set(configured)

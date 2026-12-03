@@ -4,7 +4,7 @@
  * acceptance criterion it proves; the first block pins today's single-upstream
  * forward so it must pass before and after the change.
  */
-import { writeFileSync } from 'node:fs'
+import { existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { CdpFacilitator } from '@haven_ai/merchant-payments'
@@ -274,10 +274,14 @@ describe('a product naming an upstream nobody configured', () => {
 
   it('is refused by start, naming the product and the upstream', async () => {
     await withUnknown()
-    const err = await startProxy(h.env).catch((e: unknown) => e)
+    // A store path nothing has opened yet, so its absence afterwards proves the refusal came first.
+    const freshDb = join(h.dir, 'never-opened.sqlite')
+    const err = await startProxy({ ...h.env, PAYMENTS_DB: freshDb }).catch((e: unknown) => e)
     expect(err).toBeInstanceOf(ProductsFileError)
     expect((err as ProductsFileError).problems).toEqual([expect.stringContaining('product "lookup-x"')])
     expect((err as ProductsFileError).problems[0]).toContain('upstream "ghost"')
+    // Refused before the store is opened: no payments database was created.
+    expect(existsSync(freshDb)).toBe(false)
   })
 
   it('is refused by check, as a products failure', async () => {

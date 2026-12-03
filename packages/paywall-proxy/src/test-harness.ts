@@ -268,6 +268,8 @@ export interface ProductFixture {
   input_schema?: unknown
   output_example?: unknown
   output_schema?: unknown
+  /** #5126: the named upstream this product is forwarded to. */
+  upstream?: string
 }
 
 export const CHAT_PRODUCT: ProductFixture = {
@@ -296,6 +298,8 @@ export const OTHER_PRODUCT: ProductFixture = {
 export interface Harness {
   dir: string
   upstream: MockUpstream
+  /** #5126: the second fake upstream, when `second` was asked for. */
+  second?: MockUpstream
   facilitator: FakeFacilitator
   chain: FakeChain
   env: Record<string, string>
@@ -311,11 +315,18 @@ export async function startHarness(options: {
   /** A value of `undefined` removes the variable, so a test can unset one the harness sets. */
   env?: Record<string, string | undefined>
   upstream?: Partial<UpstreamBehaviour>
+  /**
+   * #5126: a second fake upstream, configured as the named upstream `name`
+   * (`UPSTREAMS`, `UPSTREAM_<NAME>_BASE_URL`, `UPSTREAM_<NAME>_API_KEY`). The
+   * default upstream stays configured; `env` can change any of it.
+   */
+  second?: { name: string; key: string; behaviour?: Partial<UpstreamBehaviour> }
   overrides?: StartOverrides
   dir?: string
 } = {}): Promise<Harness> {
   const dir = options.dir ?? mkdtempSync(join(tmpdir(), 'paywall-proxy-'))
   const upstream = await startUpstream(options.upstream)
+  const second = options.second ? await startUpstream(options.second.behaviour) : undefined
   const facilitator = new FakeFacilitator()
   const chain = new FakeChain()
   const productsFile = join(dir, 'products.json')
@@ -335,6 +346,13 @@ export async function startHarness(options: {
     RPC_URL: 'http://127.0.0.1:1',
     PORT: '0',
     HOST: '127.0.0.1',
+    ...(options.second && second
+      ? {
+          UPSTREAMS: options.second.name,
+          [`UPSTREAM_${options.second.name.toUpperCase()}_BASE_URL`]: second.url,
+          [`UPSTREAM_${options.second.name.toUpperCase()}_API_KEY`]: options.second.key,
+        }
+      : {}),
   }
   for (const [key, value] of Object.entries(options.env ?? {})) {
     if (value === undefined) delete env[key]
@@ -344,6 +362,7 @@ export async function startHarness(options: {
   const harness = {
     dir,
     upstream,
+    ...(second ? { second } : {}),
     facilitator,
     chain,
     env,
@@ -372,6 +391,7 @@ export async function startHarness(options: {
   harness.stop = async () => {
     await harness.proxy.close().catch(() => undefined)
     await upstream.close()
+    await second?.close()
     rmSync(dir, { recursive: true, force: true })
   }
   return harness

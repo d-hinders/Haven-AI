@@ -4,7 +4,7 @@
  * means"). Called only after settlement is confirmed; it is the only place the
  * upstream key is ever put on a request.
  */
-import type { ProxyConfig } from './config.js'
+import type { UpstreamConfig } from './config.js'
 
 /** Request headers removed before forwarding (§7). Compared lower-case. */
 export const STRIPPED_REQUEST_HEADERS: ReadonlySet<string> = new Set(
@@ -70,7 +70,7 @@ export type UpstreamResult =
 /** The headers the upstream call carries: the buyer's, minus the stripped ones, plus the merchant's key. */
 export function buildUpstreamHeaders(
   incoming: Readonly<Record<string, string | string[] | undefined>>,
-  upstream: ProxyConfig['upstream'],
+  upstream: UpstreamConfig,
 ): Headers {
   const headers = new Headers()
   // Hop-by-hop headers the buyer named in `Connection` are not forwarded either.
@@ -95,8 +95,8 @@ export function buildUpstreamHeaders(
   return headers
 }
 
-export function upstreamUrl(config: ProxyConfig, subPath: string, search: string): URL {
-  const url = new URL(config.upstream.baseUrl.href)
+export function upstreamUrl(upstream: UpstreamConfig, subPath: string, search: string): URL {
+  const url = new URL(upstream.baseUrl.href)
   url.pathname = `${url.pathname.replace(/\/+$/, '')}${subPath === '/' ? '' : subPath}` || '/'
   url.search = search
   return url
@@ -110,7 +110,8 @@ export function classifyUpstreamStatus(status: number): 'delivered' | 'failed' |
 }
 
 export async function callUpstream(params: {
-  config: ProxyConfig
+  /** The matched product's upstream (`upstreamFor`), never one chosen by the request (#5126). */
+  upstream: UpstreamConfig
   method: string
   subPath: string
   search: string
@@ -121,16 +122,15 @@ export async function callUpstream(params: {
   abortReason: () => 'timeout' | 'buyer_disconnected' | undefined
   fetchImpl: typeof fetch
 }): Promise<UpstreamResult> {
-  const { config } = params
   const failedByAbort = (): UpstreamResult => ({
     kind: 'failed',
     reason: params.abortReason() === 'buyer_disconnected' ? 'buyer_disconnected' : 'upstream_timeout',
   })
   let response: Response
   try {
-    response = await params.fetchImpl(upstreamUrl(config, params.subPath, params.search), {
+    response = await params.fetchImpl(upstreamUrl(params.upstream, params.subPath, params.search), {
       method: params.method,
-      headers: buildUpstreamHeaders(params.incomingHeaders, config.upstream),
+      headers: buildUpstreamHeaders(params.incomingHeaders, params.upstream),
       ...(params.body && params.method !== 'GET' && params.method !== 'HEAD' ? { body: new Uint8Array(params.body) } : {}),
       // A 3xx is not followed (§6).
       redirect: 'manual',

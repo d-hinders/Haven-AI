@@ -30,7 +30,7 @@ import {
   type VatTreatment,
 } from '@haven_ai/merchant-payments'
 import { ConfigError, loadConfig, type ProxyConfig } from './config.js'
-import { loadProductsFile, ProductsFileError, type Product } from './products.js'
+import { assertUpstreamsConfigured, loadProductsFile, ProductsFileError, type Product } from './products.js'
 import { buildReceiptForPayment } from './receipt.js'
 import { saleRecordFor } from './sales.js'
 import { openSqliteConsumedPaymentStore, StoreLockedError, StorePermissionError } from './sqlite-store.js'
@@ -189,6 +189,7 @@ export async function runReportSaleCommand(
     const options = parseReportSaleArgs(args)
     const config = loadConfig(env)
     const products = loadProductsFile(config.productsFile)
+    assertUpstreamsConfigured(products, Object.keys(config.upstreams))
     const { outcome, record } = await reportSaleAgain(config, products, options)
     console.log(
       JSON.stringify({

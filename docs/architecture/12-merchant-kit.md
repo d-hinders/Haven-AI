@@ -36,7 +36,7 @@ covers:
   - packages/backend/src/modules/mpp/merchant-receipt.ts
   - packages/sdk/src/x402.ts
   - packages/signer/src/siwx.ts
-last-verified: "2026-11-28"
+last-verified: "2026-12-03"
 ---
 
 # Merchant kit: design
@@ -403,8 +403,10 @@ machine-readable code plus one sentence, and says only what the handler does:
   one; the statement says the merchant published none when it did not).
 
 `terms` says nothing about retries or the payer-signed `SIGN-IN-WITH-X` proof:
-that recourse policy is an open owner question on the epic (#4884, owner
-decision 2, 2026-11-19). A test asserts the absence.
+they stayed out until the recourse policy was decided (#4884, owner decision
+2, 2026-11-19). A test asserts the absence. The policy was decided for the
+pilot on 2026-12-03 (section 13): the merchant refunds by hand. Whether
+`terms` should now state it has not been decided.
 
 ### How to pay
 
@@ -1216,8 +1218,8 @@ taken from the core's constants: the 10 s chain read before verify, verify at
 290 s, which leaves 10 s of Haven's hosted 300 s delivery wait for transit. That keeps the ordinary case
 well inside Haven's deadline; it does not make a timeout impossible. When
 every step runs to its limit Haven can still time out first, and records the
-payment as funded but undelivered, which is the open owner question in
-section 13. A call **failed** when any of these is true:
+payment as funded but undelivered, which is the loss path the pilot accepts
+(section 13). A call **failed** when any of these is true:
 
 - the deadline passed before the response was complete;
 - the connection was refused, reset, or the DNS lookup failed;
@@ -1613,9 +1615,10 @@ retry for it, and `resumeX402Payment` (local signer path only) re-signs the
 same nonce but refuses once the delegate's funds are gone, which after
 settlement they are. Until a Haven-side retry path exists, a Haven buyer
 whose call failed after settlement has paid for nothing, and the merchant's
-log (`upstream_failed_after_settlement`) is where the merchant sees it. **This
-is an open owner question** (section 13): whether the pilot accepts that loss
-path, or a Haven-side retry is built first.
+log (`upstream_failed_after_settlement`) is where the merchant sees it. **The
+pilot accepts that loss path** (section 13, owner decision 2026-12-03): the
+merchant refunds by hand from its log, and a Haven-side retry is later work
+in #4887.
 
 ## 9. The limits Haven's hosted path puts on a response
 
@@ -1899,7 +1902,7 @@ merchant key takes effect on the next sales report.
 - The licence and the distribution decision come after the pilot (owner decision on [#4884](https://github.com/d-hinders/Haven-AI/issues/4884)).
 - Listing a deployment in Coinbase's directory, and any other directory, is outside the kit epic (#4884) and parked in #4887; section 4 names the fields and keeps them off by default.
 - **Open question (owner):** per-IP limits cannot tell hosted Haven buyers apart, because they all reach a merchant from Haven's servers (section 7). Does the pilot accept the shared throttle, with Haven limiting failed relays per agent, or does the kit exempt or separately limit a known Haven address?
-- **Open question (owner):** a Haven buyer has paid for nothing, until a Haven-side retry path exists, whenever its payment needs any forward other than the reserving request's first, because that forward needs a `SIGN-IN-WITH-X` proof the SDK does not send yet (section 6). The cases: its call fails after settlement (section 8); its settle outcome is unknown, the proxy answers 503 `settlement_unknown`, and the settle lands later; the proxy restarts mid-settle, or the holder passes `RESERVATION_DEADLINE_MS`, and the settle had landed; the proxy crashes mid-forward; and Haven's own 300 s deadline passes first when every step runs to its limit (all section 6). Does the pilot accept that, with the merchant refunding by hand from its log, or is a Haven-side retry (which would present the payment again with a `SIGN-IN-WITH-X` proof) built before the first live payment? Asked on #4884.
+- **Owner decision (2026-12-03):** a Haven buyer has paid for nothing, until a Haven-side retry path exists, whenever its payment needs any forward other than the reserving request's first, because that forward needs a `SIGN-IN-WITH-X` proof the SDK does not send yet (section 6). The cases: its call fails after settlement (section 8); its settle outcome is unknown, the proxy answers 503 `settlement_unknown`, and the settle lands later; the proxy restarts mid-settle, or the holder passes `RESERVATION_DEADLINE_MS`, and the settle had landed; the proxy crashes mid-forward; and Haven's own 300 s deadline passes first when every step runs to its limit (all section 6). **Decided 2026-12-03 (owner, recorded on #4884): the pilot accepts that.** The merchant refunds by hand from its log. A Haven-side retry (which would present the payment again with a `SIGN-IN-WITH-X` proof) is not built before the first live payment and is later work in #4887.
 - A periodic statement that sums a buyer's per-call receipts is later work (section 11).
 - ERC-7710 support, and advertising it when a facilitator supports it, is
   #4887's. The kit advertises EIP-3009 only.

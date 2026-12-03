@@ -839,8 +839,8 @@ If the upstream call fails after settlement, the buyer gets HTTP 200 with
 payment settled, so the answer stays 2xx. Serving the call again needs a
 `SIGN-IN-WITH-X` proof signed by the payer, and a Haven agent cannot send that
 proof yet: a Haven buyer whose call failed after settlement has paid for
-nothing, and your log is where you see it. How a buyer can recover in that case
-is not decided yet.
+nothing, and your log is where you see it. For the pilot you refund that buyer
+by hand; a retry on Haven's side is later work.
 
 A Haven buyer whose agent pays through the EIP-3009 bridge makes two transfers
 for one sale: one from its account to the agent's own address, then the payment
@@ -970,8 +970,9 @@ front, so it is the path a buyer calls.
 | `updated` | The products file's last change, an RFC 3339 timestamp. |
 | `icon_url` | Your `ICON_URL`, when set. |
 
-`terms` says nothing about retries or the payer-signed `SIGN-IN-WITH-X` proof:
-that recourse policy is not decided yet. `on_failure_after_settlement`
+`terms` says nothing about retries or the payer-signed `SIGN-IN-WITH-X` proof.
+For the pilot the recourse is your refund by hand, and `terms` does not state
+it. `on_failure_after_settlement`
 names your `OPERATOR_CONTACT` when you set one, and says you published none when
 you did not.
 

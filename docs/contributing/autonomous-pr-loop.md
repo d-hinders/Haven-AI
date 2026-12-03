@@ -628,9 +628,9 @@ Without this, `ship-next` can open PRs but cannot auto-merge them.
 
    **Actions policy: `pull_request_target` is allowed for five named workflows
    only (applied by the owner on 2026-12-03).** Since 2026-12-02 GitHub blocks
-   `pull_request_target` in every public repository unless an Actions policy
-   allows it. Five workflows here use that trigger, so the judging script is
-   `dev`'s copy and never the PR's:
+   `pull_request_target` in affected public repositories, this one included,
+   unless an Actions policy allows it. Five workflows use that trigger, which
+   runs the default branch's copy of the workflow rather than the PR's:
    `external-intake-gate.yml`, `pr-ownership-gate.yml`,
    `baseline-verdict-gate.yml`, `external-intake-label.yml` and `labeler.yml`.
    A blocked run looks like this: conclusion `startup_failure`, zero jobs, and
@@ -645,13 +645,15 @@ Without this, `ship-next` can open PRs but cannot auto-merge them.
    enforcement **Active**, target workflows = exactly those five paths
    (`.github/workflows/<file>.yml`, with the leading dot), and one
    *Restrict events* rule allowing `pull_request_target` and `issues`.
-   `issues` is there because `external-intake-label.yml` also runs on new
-   issues. GitHub's docs say an event rule controls "which events are
+   `issues` is there because `external-intake-label.yml` also runs on
+   `issues` events. GitHub's docs say an event rule controls "which events are
    permitted", which suggests unlisted events are blocked for the targeted
    workflows, so `issues` is listed to be safe. Policies are the
    owner's to change, like rulesets. **Adding or renaming a
    `pull_request_target` workflow means asking the owner to add its path to
-   this policy**, or it will not start. *Settings → Actions → Policy insights*
+   this policy**, or it will not start. If the reading of the event rule above
+   is right, adding a new trigger event to one of these workflows also needs
+   that event added to the policy. *Settings → Actions → Policy insights*
    lists runs that a policy blocked. Read the live policy with:
 
    ```bash

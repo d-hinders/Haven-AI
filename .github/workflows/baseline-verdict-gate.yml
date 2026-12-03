@@ -64,12 +64,13 @@ name: Baseline change gate
 
 # ## Allowed by an Actions policy (owner, 2026-12-03)
 #
-# GitHub blocks `pull_request_target` in public repositories unless an Actions
-# policy allows it. This file is one of the five paths in the repository policy
-# *Allow pull_request_target for gate workflows* (Settings -> Actions ->
-# Policies). Renaming this file, or adding another `pull_request_target`
-# workflow, needs the owner to add the new path to that policy. Without it the
-# run ends `startup_failure` with no jobs and reports no check. See
+# GitHub blocks `pull_request_target` in affected public repositories, this
+# one included, unless an Actions policy allows it. This file is one of the
+# paths in the repository policy *Allow pull_request_target for gate
+# workflows* (Settings -> Actions -> Policies). Renaming this file, adding
+# another `pull_request_target` workflow, or adding a trigger event here needs
+# the owner to update that policy. Without it the run ends `startup_failure`
+# with no jobs and reports no check. See
 # docs/contributing/autonomous-pr-loop.md, One-time GitHub setup.
 
 on:

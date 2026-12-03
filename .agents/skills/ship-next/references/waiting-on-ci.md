@@ -50,6 +50,10 @@ Do not burn fixed-timeout `sleep` loops against `gh pr checks`.
   `money-path` — let its run finish, then re-add it. `External intake gate`
   (since #4524), `PR ownership gate` and `Baseline change gate` (both since
   #4580) have no concurrency group, so they should not get stuck this way.
+  One exception: if that newest run concluded `startup_failure` with no jobs,
+  an Actions policy blocked the trigger and no re-run will clear it. See
+  `docs/contributing/autonomous-pr-loop.md` § One-time GitHub setup (Actions
+  policy for `pull_request_target`); the fix is the owner's.
 - **Known infra flakes:** a required check failing with a known infrastructure
   signature gets **one rerun before any diagnosis** (`gh run rerun <id> --failed`).
   The signature list lives in

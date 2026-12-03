@@ -41,13 +41,13 @@ import {
   type InvoiceJson,
 } from '@haven_ai/merchant-payments'
 import { buildChallenge, refusalWithChallenge } from './challenge.js'
-import { secretValues, type ProxyConfig } from './config.js'
+import { secretValues, upstreamFor, type ProxyConfig } from './config.js'
 import { DISCOVERY_PATH, buildDiscoveryDocument } from './discovery.js'
 import { applyOutputTokenCap, callUpstream, type UpstreamFailureReason } from './forward.js'
 import { DEFAULT_LIMITS, Gate, IpLimiter, type LimitSettings, type Permit } from './limits.js'
 import { redactor, type LogFn } from './log.js'
 import { inputValidatorFor, isJsonContentType, type InputSchemaError } from './input-schema.js'
-import { indexProducts, type Product } from './products.js'
+import { assertUpstreamsConfigured, indexProducts, type Product } from './products.js'
 import { buildReceiptForPayment, encodeReceiptHeader } from './receipt.js'
 import type { SalesReporter } from './sales.js'
 import { buildSiwxChallenge, checkSiwxProof, siwxBinding, type SiwxChallenge } from './siwx.js'
@@ -169,6 +169,8 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
   const settleResolveMs = deps.settleResolveMs ?? SETTLE_RESOLVE_MS
   const settlePollMs = deps.settlePollMs ?? 2_000
   const reservationDeadlineMs = deps.reservationDeadlineMs ?? config.reservationDeadlineMs
+  // #5126: a product on an upstream nobody configured never reaches a settle.
+  assertUpstreamsConfigured(deps.products, Object.keys(config.upstreams))
   const byRoute = indexProducts(deps.products)
   /** #4989: the products on a path, whatever their method, so a wrong method is a 405 and not an unknown route. */
   const byPath = new Map<string, Product[]>()
@@ -1094,7 +1096,8 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
     let result: Awaited<ReturnType<typeof callUpstream>>
     try {
       result = await callUpstream({
-        config,
+        // The matched product's own upstream and no other: nothing from the request picks it (#5126).
+        upstream: upstreamFor(config, product),
         method: req.method ?? 'POST',
         subPath: ctx.subPath,
         search: ctx.url.search,

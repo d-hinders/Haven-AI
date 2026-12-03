@@ -22,7 +22,7 @@ import { ConfigError, loadConfig, secretValues, type ProxyConfig } from './confi
 import { createProxyHandler } from './handler.js'
 import type { LimitSettings } from './limits.js'
 import { createLogger, installConsoleRedaction, type LogFn } from './log.js'
-import { loadProductsFile, type Product } from './products.js'
+import { assertUpstreamsConfigured, loadProductsFile, type Product } from './products.js'
 import { createSalesReporter, type SalesReporter } from './sales.js'
 import { openSalesOutbox, type SalesOutbox } from './sales-outbox.js'
 import { openSqliteConsumedPaymentStore, type SqliteConsumedPaymentStore } from './sqlite-store.js'
@@ -58,6 +58,20 @@ export interface StartOverrides {
   salesOutboxReplayMs?: number
 }
 
+/**
+ * The startup line's upstream fields. `upstream_auth` is the default upstream's
+ * auth mode, as it always was, and is omitted when `UPSTREAMS` is set and no
+ * default is configured. `upstreams` is the list of `UPSTREAMS` names, only when
+ * `UPSTREAMS` is set: never a key, a host or a path (#5126).
+ */
+export function startupUpstreamFields(config: Pick<ProxyConfig, 'upstreams'>): Record<string, unknown> {
+  const names = Object.keys(config.upstreams).filter((name) => name !== 'default')
+  return {
+    ...(config.upstreams.default !== undefined ? { upstream_auth: config.upstreams.default.auth } : {}),
+    ...(names.length > 0 ? { upstreams: names } : {}),
+  }
+}
+
 export async function startProxy(env: Readonly<Record<string, string | undefined>>, overrides: StartOverrides = {}): Promise<RunningProxy> {
   const config = loadConfig(env)
   // #5060: a Coinbase secret that cannot sign refuses startup, before the store
@@ -70,6 +84,8 @@ export async function startProxy(env: Readonly<Record<string, string | undefined
     throw err
   }
   const products = loadProductsFile(config.productsFile)
+  // #5126: every product's upstream must be configured, or startup refuses.
+  assertUpstreamsConfigured(products, Object.keys(config.upstreams))
   const updated = productsFileUpdatedAt(config.productsFile)
   const log = overrides.log ?? createLogger(secretValues(config))
   const restoreConsole = installConsoleRedaction(secretValues(config))
@@ -171,7 +187,7 @@ export async function startProxy(env: Readonly<Record<string, string | undefined
       rpc: config.rpcUrlDefault ? 'default (public Base Sepolia)' : 'configured',
       // #5060: `none` when the upstream needs no key, so the line says what the
       // proxy actually sends.
-      upstream_auth: config.upstream.auth,
+      ...startupUpstreamFields(config),
       sales_reporting: config.salesStatus,
       ...(sales !== undefined ? { sales_outbox_depth: sales.outboxDepth() } : {}),
       receipt: config.receiptStatus,

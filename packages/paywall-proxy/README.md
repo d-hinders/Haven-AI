@@ -353,6 +353,7 @@ product and the field.
 | `products[].input_schema` | No | A JSON Schema (draft 2020-12) the request body must pass before the proxy quotes or settles. Also carried into the discovery document. |
 | `products[].output_example` | No | An example response body, for the same block. |
 | `products[].output_schema` | No | A JSON object describing the shape of the answer. Carried into the discovery document only: it is served, never enforced. A value that is not a JSON object is refused at startup, naming the product. |
+| `products[].upstream` | No | The name of the upstream this product is forwarded to ([Named upstreams](#named-upstreams)). Absent: the default upstream, the `UPSTREAM_*` settings. A name that `UPSTREAMS` does not list is refused at startup, naming the product and the name. Never shown in the discovery document. |
 
 The network is one setting of the deployment, not a field per product. A
 products file that names a network is refused at startup.
@@ -410,7 +411,7 @@ first is `started`, with `port`, `network`, `network_label`, `pay_to`,
 `operator`, `products`, `base_path`, `rpc` (`"default (public Base Sepolia)"`
 when `RPC_URL` is unset on Base Sepolia, otherwise `"configured"` — the line
 never prints the URL itself, because a provider URL can embed a key),
-`upstream_auth` (`"key"` or `"none"`), `sales_reporting` (`"on"` or
+`upstream_auth` (`"key"` or `"none"`; the default upstream's, left out when `UPSTREAMS` is set and there is no default), `upstreams` (only when `UPSTREAMS` is set: the names, never a key or a host), `sales_reporting` (`"on"` or
 `"off (no HAVEN_MERCHANT_KEY)"`), `sales_outbox_depth` when reporting is on (the
 records waiting for a replay), and
 `receipt` (`"on"`, `"off (no VAT_RULE)"` or `"off (seller details missing)"`). A
@@ -457,6 +458,54 @@ can reach from where it runs:
   must listen on IPv6 as well (`::`), not only IPv4 (`0.0.0.0`). Haven's own test had
   to make that change. Railway's private networking documentation has the
   details.
+
+## Named upstreams
+
+By default every product is forwarded to the one upstream the `UPSTREAM_*`
+settings describe. To sell products that live on different APIs from one
+proxy, name the other upstreams and say which product uses which.
+
+1. List the names in `UPSTREAMS`, comma-separated, each lower-case letters,
+   digits and `_`, starting with a letter. `default` is not a valid name: the
+   unprefixed `UPSTREAM_*` settings are the upstream called `default`.
+2. For each name, set the same settings with the name in them, upper-cased:
+   `UPSTREAM_<NAME>_BASE_URL` (required), `UPSTREAM_<NAME>_API_KEY`,
+   `UPSTREAM_<NAME>_AUTH_HEADER`, `UPSTREAM_<NAME>_AUTH_SCHEME`,
+   `UPSTREAM_<NAME>_AUTH` and `UPSTREAM_<NAME>_CHECK_PATH`. Each means what its
+   unprefixed twin means, with the same defaults and the same refusals, and the
+   refusal names the prefixed variable.
+3. Add `"upstream": "<name>"` to each product that is not on the default
+   upstream.
+
+```
+UPSTREAMS=search
+UPSTREAM_SEARCH_BASE_URL=https://search.example.com
+UPSTREAM_SEARCH_API_KEY=your-search-api-key
+UPSTREAM_SEARCH_AUTH_HEADER=x-api-key
+UPSTREAM_SEARCH_AUTH_SCHEME=
+```
+
+Rules:
+
+- With `UPSTREAMS` unset, nothing changes: the `UPSTREAM_*` settings are
+  required as before and every product uses them.
+- With `UPSTREAMS` set, the default upstream is optional. It exists when
+  `UPSTREAM_BASE_URL` is set; any other unprefixed upstream setting without
+  `UPSTREAM_BASE_URL` is refused. A product with no `upstream` field uses it,
+  so such a product is refused at startup when there is no default upstream.
+- A product that names an upstream nobody configured is refused by `start`,
+  `check` and `report-sale` alike, naming the product and the upstream.
+- A call is forwarded to the matched product's upstream and with that
+  upstream's key only. The upstream is never read from the request: not from a
+  header, the query string or the body. Products on one route are still told
+  apart by their `model`, so two models on one route may sit on two upstreams.
+- The upstream's name and host are your private wiring: they appear in no
+  discovery document and no response. The `started` line names the upstreams
+  and prints no key; every upstream's key is removed from every log line.
+- The response rules are shared and have no per-upstream form: the status
+  classification, the 5 MiB response cap, `UPSTREAM_TIMEOUT_MS`, and the rule
+  that an event stream that does not end in `data: [DONE]` is treated as
+  failed.
 
 ## Log output
 
@@ -512,7 +561,7 @@ What each line means:
 | `settings` | The same validation startup runs. A missing or invalid setting prints its problem, one line each, and the checks that need it print `skipped (settings invalid)`. |
 | `products` | The products file, with the same validation startup runs. On success it prints the product count and ids. |
 | `rpc` | `eth_chainId` on `RPC_URL` (or the Base Sepolia default), compared with `NETWORK`. A wrong chain fails. An unreachable node fails naming the host only, because a provider URL can embed a key. |
-| `upstream` | One authenticated `GET` to `UPSTREAM_CHECK_PATH` on `UPSTREAM_BASE_URL`, with the same header a paid call carries. `ok` is a 2xx. `401`, `402`, `403` and `407` print `refused the key (<status>)`; with `UPSTREAM_AUTH=none` they print `refused a call without a key (<status>)`. `408`, `429` and `5xx` print `answered <status>`. Any other status, such as a `404`, prints `answered <status> to GET <path>; check UPSTREAM_CHECK_PATH`. An unreachable upstream prints `did not answer`, naming the host only. It never prints the key or the response body, and a `GET` buys no inference call. `skipped` when `UPSTREAM_CHECK_PATH` is unset. |
+| `upstream` | One authenticated `GET` to `UPSTREAM_CHECK_PATH` on `UPSTREAM_BASE_URL`, with the same header a paid call carries. `ok` is a 2xx. `401`, `402`, `403` and `407` print `refused the key (<status>)`; with `UPSTREAM_AUTH=none` they print `refused a call without a key (<status>)`. `408`, `429` and `5xx` print `answered <status>`. Any other status, such as a `404`, prints `answered <status> to GET <path>; check UPSTREAM_CHECK_PATH`. An unreachable upstream prints `did not answer`, naming the host only. It never prints the key or the response body, and a `GET` buys no inference call. `skipped` when `UPSTREAM_CHECK_PATH` is unset. With `UPSTREAMS`, each named upstream has its own line, `upstream <name>`, that works the same way and names its own variable (`UPSTREAM_<NAME>_CHECK_PATH`). |
 | `coinbase key` | A local signing dry run with `CDP_API_KEY_ID` and `CDP_API_KEY_SECRET` (no network call), then one authenticated `GET …/supported`, and that the facilitator lists `exact` on your network. A secret that cannot sign prints `CDP_API_KEY_SECRET cannot sign a request (not a usable Ed25519 or EC key)`; a key the facilitator refuses prints `refused the key (401)`; a facilitator that cannot be reached prints `did not answer`. `not verified` means the client could not exercise the key, and says why. |
 | `sales key` | `POST {HAVEN_SALES_URL}/merchant/sales` with `HAVEN_MERCHANT_KEY` and the body `{}`. A `401` prints `the key is missing, wrong or revoked, or its account is no longer a merchant account`; `403` is Sales off for the account; `400` with Haven's `error_code` `invalid_request` or `invalid_record` is an accepted key; a `400` without one of those prints `HAVEN_SALES_URL is not Haven's API origin (400 without Haven's error_code)`; a `429` prints `not verified (rate limited)`. Nothing is written. `skipped` when `HAVEN_MERCHANT_KEY` is unset. |
 | `store` | That `PAYMENTS_DB`'s directory exists and is writable, and, when the file exists, that it can take the exclusive lock. `in use by a running proxy; stop it first` means a proxy is running. A missing file prints `will be created at <path>`, so a mistyped path is visible and no ledger is created there. |
@@ -900,6 +949,7 @@ Optional:
 | `UPSTREAM_AUTH_SCHEME` | The scheme before the key. Default `Bearer`; set it empty to send the key bare, for an `x-api-key` style header. |
 | `UPSTREAM_AUTH` | Set to `none` for an upstream that needs no key. Then `UPSTREAM_API_KEY`, `UPSTREAM_AUTH_HEADER` and `UPSTREAM_AUTH_SCHEME` must be unset, and the proxy sends no upstream auth header. Unset: `UPSTREAM_API_KEY` is required. |
 | `UPSTREAM_CHECK_PATH` | A cheap authenticated `GET` path on `UPSTREAM_BASE_URL` that `check` calls to prove the upstream key, for example `/v3/compat/models`. It is joined onto `UPSTREAM_BASE_URL` the way a paid call's path is, so it starts with `/` and carries no query string. Unset: the `upstream` line prints `skipped` and `check` reaches no upstream. |
+| `UPSTREAMS` | Names of further upstreams, comma-separated ([Named upstreams](#named-upstreams)). Each name `<NAME>` is read from `UPSTREAM_<NAME>_BASE_URL` (required), `UPSTREAM_<NAME>_API_KEY`, `UPSTREAM_<NAME>_AUTH_HEADER`, `UPSTREAM_<NAME>_AUTH_SCHEME`, `UPSTREAM_<NAME>_AUTH` and `UPSTREAM_<NAME>_CHECK_PATH`, with the meaning, defaults and refusals of the unprefixed settings. Unset: one upstream, as before. With it set, the unprefixed `UPSTREAM_*` settings are optional and define the upstream called `default`. |
 | `BASE_PATH` | The path prefix your products' routes are matched under. Empty by default. The discovery document lists each route with it in front. |
 | `PUBLIC_BASE_URL` | The public origin the challenge names. Set it whenever the proxy is reached through an `https` front: without it the challenge names `http://<Host>`, and a Haven agent does not pay a plain `http` origin. |
 | `CLIENT_IP_HEADER` | The header your own front proxy sets to the client's address, for the per-IP limits. |

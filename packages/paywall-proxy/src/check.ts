@@ -27,6 +27,8 @@
  *    `UPSTREAM_API_KEY` is named here instead of after a buyer has paid. A `GET`
  *    is chosen so the check never buys an inference call, and the response body
  *    is never read, so it can never be printed. `skipped` when the path is unset.
+ *    The default upstream's line is `upstream`; each named upstream (#5126) has
+ *    its own, `upstream <name>`, whose reasons name its own prefixed variable.
  * 5. **Coinbase key** — a local signing dry run (`preflightCdpSecret`,
  *    `merchant-payments/src/cdp.ts`, #5060), then `createCdpFacilitator` and one
  *    `getSupported()`, which `@coinbase/x402` signs a CDP JWT for. The dry run
@@ -70,9 +72,9 @@ import {
   type CdpFacilitator,
   type SaleReportOutcome,
 } from '@haven_ai/merchant-payments'
-import { ConfigError, loadConfig, type ProxyConfig } from './config.js'
+import { ConfigError, DEFAULT_UPSTREAM, loadConfig, type ProxyConfig, type UpstreamConfig } from './config.js'
 import { buildUpstreamHeaders, classifyUpstreamStatus, upstreamUrl } from './forward.js'
-import { loadProductsFile, ProductsFileError } from './products.js'
+import { assertUpstreamsConfigured, loadProductsFile, ProductsFileError } from './products.js'
 import { openSalesOutbox } from './sales-outbox.js'
 import type { SalesSettings } from './sales.js'
 import { StoreLockedError } from './sqlite-store.js'
@@ -254,11 +256,13 @@ function checkSettings(env: Readonly<Record<string, string | undefined>>): {
 }
 
 /** Check 2: the same `loadProductsFile` startup calls. Runs whenever `PRODUCTS_FILE` is set. */
-function checkProducts(env: Readonly<Record<string, string | undefined>>): CheckLine {
+function checkProducts(env: Readonly<Record<string, string | undefined>>, config?: ProxyConfig): CheckLine {
   const path = env.PRODUCTS_FILE?.trim()
   if (!path) return { name: 'products', status: 'skipped', reason: 'PRODUCTS_FILE is not set' }
   try {
     const products = loadProductsFile(path)
+    // #5126: the same refusal startup makes, when the settings are valid enough to know the upstreams.
+    if (config !== undefined) assertUpstreamsConfigured(products, Object.keys(config.upstreams))
     const ids = products.map((product) => product.id).join(', ')
     return {
       name: 'products',
@@ -296,21 +300,32 @@ async function checkRpc(config: ProxyConfig, read: (rpcUrl: string) => Promise<n
   }
 }
 
-/** Check 4 (#5108): one authenticated `GET` to the configured upstream path. The body is never read. */
-async function checkUpstream(config: ProxyConfig, doFetch: typeof fetch): Promise<CheckLine> {
-  const path = config.upstream.checkPath
+/** The prefix an upstream's settings carry: `UPSTREAM_` for `default`, `UPSTREAM_<NAME>_` for a named one. */
+function upstreamPrefix(name: string): string {
+  return name === DEFAULT_UPSTREAM ? 'UPSTREAM_' : `UPSTREAM_${name.toUpperCase()}_`
+}
+
+/**
+ * Check 4 (#5108): one authenticated `GET` to an upstream's check path. The
+ * body is never read. The `default` upstream's line is named
+ * `upstream`, as it always was; a named upstream's (#5126) is
+ * `upstream <name>`, so a failure says which upstream and which variable.
+ */
+async function checkUpstream(name: string, upstream: UpstreamConfig, label: string, doFetch: typeof fetch): Promise<CheckLine> {
+  const prefix = upstreamPrefix(name)
+  const path = upstream.checkPath
   if (path === undefined) {
-    return { name: 'upstream', status: 'skipped', reason: 'UPSTREAM_CHECK_PATH is not set' }
+    return { name: label, status: 'skipped', reason: `${prefix}CHECK_PATH is not set` }
   }
-  const host = hostOf(config.upstream.baseUrl.href) ?? 'UPSTREAM_BASE_URL'
+  const host = hostOf(upstream.baseUrl.href) ?? `${prefix}BASE_URL`
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), UPSTREAM_CHECK_TIMEOUT_MS)
   try {
-    const response = await doFetch(upstreamUrl(config, path, ''), {
+    const response = await doFetch(upstreamUrl(upstream, path, ''), {
       method: 'GET',
       // The same header a paid call carries, built by the same function. With
-      // `UPSTREAM_AUTH=none` it carries none, and the line proves reachability.
-      headers: buildUpstreamHeaders({}, config.upstream),
+      // `<prefix>AUTH=none` it carries none, and the line proves reachability.
+      headers: buildUpstreamHeaders({}, upstream),
       // A 3xx is not followed, as on the live path: it is reported as the status it is.
       redirect: 'manual',
       signal: controller.signal,
@@ -321,30 +336,30 @@ async function checkUpstream(config: ProxyConfig, doFetch: typeof fetch): Promis
     const classification = classifyUpstreamStatus(status)
     if (classification === 'auth_refused') {
       return {
-        name: 'upstream',
+        name: label,
         status: 'fail',
         reason:
-          config.upstream.auth === 'none'
+          upstream.auth === 'none'
             ? `the upstream at ${host} refused a call without a key (${status})`
             : `the upstream at ${host} refused the key (${status})`,
       }
     }
     if (classification === 'failed') {
-      return { name: 'upstream', status: 'fail', reason: `the upstream at ${host} answered ${status}` }
+      return { name: label, status: 'fail', reason: `the upstream at ${host} answered ${status}` }
     }
     if (status < 200 || status >= 300) {
       // `classifyUpstreamStatus` calls a 3xx or a buyer-side 4xx delivered, because
       // the live path wraps it for the buyer. For a pre-flight it means the path
       // is not the cheap endpoint the merchant named.
       return {
-        name: 'upstream',
+        name: label,
         status: 'fail',
-        reason: `the upstream at ${host} answered ${status} to GET ${path}; check UPSTREAM_CHECK_PATH`,
+        reason: `the upstream at ${host} answered ${status} to GET ${path}; check ${prefix}CHECK_PATH`,
       }
     }
-    return { name: 'upstream', status: 'ok', reason: `GET ${path} at ${host} answered ${status}` }
+    return { name: label, status: 'ok', reason: `GET ${path} at ${host} answered ${status}` }
   } catch (err) {
-    return { name: 'upstream', status: 'fail', reason: `the upstream at ${host} did not answer (${errorName(err)})` }
+    return { name: label, status: 'fail', reason: `the upstream at ${host} did not answer (${errorName(err)})` }
   } finally {
     clearTimeout(timer)
   }
@@ -535,7 +550,7 @@ export async function runChecks(
   const lines: CheckLine[] = []
   const { line: settingsLine, config } = checkSettings(env)
   lines.push(settingsLine)
-  lines.push(checkProducts(env))
+  lines.push(checkProducts(env, config))
 
   if (config === undefined) {
     for (const name of NEEDS_SETTINGS) {
@@ -551,7 +566,11 @@ export async function runChecks(
     const doFetch = deps.fetch ?? fetch
 
     lines.push(await checkRpc(config, read))
-    lines.push(await checkUpstream(config, doFetch))
+    // #5126: one line per configured upstream, in config order.
+    const upstreamNames = Object.keys(config.upstreams)
+    for (const name of upstreamNames) {
+      lines.push(await checkUpstream(name, config.upstreams[name]!, name === DEFAULT_UPSTREAM ? 'upstream' : `upstream ${name}`, doFetch))
+    }
     lines.push(await checkCoinbaseKey(config, build, preflight))
     lines.push(
       config.sales === undefined

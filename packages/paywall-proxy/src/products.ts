@@ -35,6 +35,13 @@ export interface Product {
   outputExample?: unknown
   /** The shape of the answer, served in the discovery document only, never enforced (#4990). */
   outputSchema?: unknown
+  /**
+   * The upstream this product is forwarded to, by the name `UPSTREAMS` gave it
+   * (#5126). Absent: the `default` upstream, the unprefixed `UPSTREAM_*`
+   * settings. Never served in the discovery document: it is the merchant's
+   * private wiring.
+   */
+  upstream?: string
 }
 
 export class ProductsFileError extends Error {
@@ -57,6 +64,7 @@ const PRODUCT_FIELDS = new Set([
   'input_schema',
   'output_example',
   'output_schema',
+  'upstream',
 ])
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -159,6 +167,13 @@ export function parseProducts(raw: unknown): Product[] {
       problem('"output_schema" must be a JSON object')
     }
 
+    // #5126: the name is checked against the configured upstreams after
+    // loading (`assertUpstreamsConfigured`), because the file does not see the environment.
+    const upstream = entry.upstream
+    if (upstream !== undefined && (typeof upstream !== 'string' || !/^[a-z][a-z0-9_]*$/.test(upstream))) {
+      problem('"upstream" must be an upstream name: lower-case letters, digits and "_", starting with a letter')
+    }
+
     const product: Product = {
       id: typeof id === 'string' ? id : '',
       ...(typeof name === 'string' ? { name } : {}),
@@ -173,6 +188,7 @@ export function parseProducts(raw: unknown): Product[] {
       ...(entry.input_schema !== undefined ? { inputSchema: entry.input_schema } : {}),
       ...(entry.output_example !== undefined ? { outputExample: entry.output_example } : {}),
       ...(entry.output_schema !== undefined ? { outputSchema: entry.output_schema } : {}),
+      ...(typeof upstream === 'string' ? { upstream } : {}),
     }
 
     // #4988: the schema is compiled here, so a schema the proxy cannot enforce fails startup.
@@ -228,6 +244,27 @@ export function loadProductsFile(path: string): Product[] {
     throw new ProductsFileError(['the file is not valid JSON'])
   }
   return parseProducts(raw)
+}
+
+/**
+ * #5126: refuse a product that names an upstream the deployment does not
+ * configure, naming the product and the upstream. `configured` is the names in
+ * `config.upstreams`. A product that names none uses `default`, which is
+ * configured only when some product needs it.
+ */
+export function assertUpstreamsConfigured(products: readonly Product[], configured: Iterable<string>): void {
+  const known = new Set(configured)
+  const problems: string[] = []
+  for (const product of products) {
+    const name = product.upstream ?? 'default'
+    if (known.has(name)) continue
+    problems.push(
+      name === 'default'
+        ? `product "${product.id}": it names no upstream, so it uses the default upstream, which is not configured: set UPSTREAM_BASE_URL and UPSTREAM_API_KEY (or UPSTREAM_AUTH=none), or give the product an "upstream"`
+        : `product "${product.id}": upstream "${name}" is not configured: add it to UPSTREAMS and set UPSTREAM_${name.toUpperCase()}_BASE_URL`,
+    )
+  }
+  if (problems.length > 0) throw new ProductsFileError(problems)
 }
 
 /** The products on a route, by exact method and path. */

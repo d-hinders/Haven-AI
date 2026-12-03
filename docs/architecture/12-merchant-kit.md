@@ -226,6 +226,7 @@ nobody.
 | `products[].input_schema` | No | A JSON Schema (draft 2020-12) the request body must pass before the proxy quotes or settles (#4988), also carried into the same block. See *The input schema* below. |
 | `products[].output_example` | No | An example response body, for the same block. |
 | `products[].output_schema` | No | A JSON object describing the shape of the answer (#4990). Carried into the discovery document only: it is served, never enforced. A value that is not a JSON object is refused at startup, naming the product. |
+| `products[].upstream` | No | The name of the upstream this product is forwarded to (section 7, *Named upstreams*, #5126). Absent: `default`, the unprefixed `UPSTREAM_*` settings. A name the deployment does not configure refuses startup, `check` and `report-sale` alike, naming the product and the upstream. It is the merchant's private wiring and is never served in the discovery document. |
 
 ### The input schema
 
@@ -1298,6 +1299,46 @@ carries `upstream_auth: "none"`. Unset, the rule above stands, so a forgotten
 key still refuses startup instead of becoming an upstream 401 after the buyer
 has paid. A buyer's own `Authorization` is stripped either way.
 
+### Named upstreams
+
+One proxy may sell products that live on different APIs (#5126). The
+unprefixed `UPSTREAM_*` settings define the upstream called `default`.
+`UPSTREAMS` is an optional comma-separated list of further names, each
+`[a-z][a-z0-9_]*`, never `default`, never repeated. For a name `<N>`
+(upper-cased), `UPSTREAM_<N>_BASE_URL` is required and
+`UPSTREAM_<N>_API_KEY`, `_AUTH_HEADER`, `_AUTH_SCHEME`, `_AUTH` and
+`_CHECK_PATH` mean what their unprefixed twins mean, with the same defaults and
+refusals. One parsing function reads both, so a rule changes in one place, and
+a refusal names the prefixed variable. `UPSTREAM_TIMEOUT_MS` stays one shared
+setting.
+
+- **Default is optional only with `UPSTREAMS` set.** Unset, the unprefixed
+  settings are required exactly as before. Set, `default` exists when
+  `UPSTREAM_BASE_URL` is set, and any other unprefixed upstream setting without
+  it is refused. A product that names no upstream uses `default`.
+- **Cross-check.** `loadConfig` does not read the products file, so one shared
+  function, `assertUpstreamsConfigured`, runs after the products file loads in
+  `start`, `check` and `report-sale`, and refuses a product whose upstream is
+  not configured, naming the product and the upstream. The handler repeats it
+  when it is built.
+- **A key goes only to its own upstream.** The call site passes the matched
+  product's upstream; `upstreamUrl`, `callUpstream` and the header builder take
+  an upstream and not the whole config, and `upstreamFor` fails closed rather
+  than fall back to `default`. The upstream comes only from the matched
+  product. Product matching is unchanged (the route, then the body's `model`
+  where products share a route), and nothing else in the request, no header,
+  query or other body field, changes which upstream is called. Two products on
+  one route with different models may sit on different upstreams.
+- **Redaction.** Every upstream's key is in `secretValues`, after the existing
+  entries, so the logger, the console redaction and the handler remove it. The
+  `started` line keeps `upstream_auth` for the default upstream (left out when
+  there is none) and, with `UPSTREAMS` set, adds `upstreams`: the names, nothing
+  else about them.
+- **Shared response rules.** Status classification, the 5 MiB response cap,
+  `UPSTREAM_TIMEOUT_MS` and the rule that an event stream not ending in
+  `data: [DONE]` is failed apply to every upstream and have no per-upstream
+  form.
+
 ### Body size limits
 
 - Request body: 1 MiB. A larger body is refused with 413 before settlement.
@@ -1799,14 +1840,17 @@ What the merchant runs:
   description, §4; the name defaults to `OPERATOR_NAME` and the description to a
   sentence built from the products file and the network, #5006), optionally
   `OPERATOR_CONTACT`,
-  `UPSTREAM_BASE_URL` (where calls are forwarded),
+  `UPSTREAM_BASE_URL` (where calls are forwarded), optionally `UPSTREAMS` with
+  `UPSTREAM_<NAME>_*` for further named upstreams, which make the unprefixed
+  upstream settings optional (section 7, *Named upstreams*, #5126),
   `BASE_PATH` (the path prefix the products' routes are matched under; empty by
   default), `UPSTREAM_API_KEY` (with `UPSTREAM_AUTH_HEADER` and
   `UPSTREAM_AUTH_SCHEME` when the upstream wants them; or `UPSTREAM_AUTH=none`
   for an upstream that needs no key, which refuses the other three), optionally
   `UPSTREAM_CHECK_PATH` (the cheap authenticated `GET` path `check` calls to
   prove the upstream key, joined onto `UPSTREAM_BASE_URL`; unset, the check
-  reaches no upstream, #5108), Coinbase facilitator
+  reaches no upstream, #5108; each named upstream has its own `upstream <name>`
+  line), Coinbase facilitator
   credentials `CDP_API_KEY_ID` and `CDP_API_KEY_SECRET` (the pilot settles
   through Coinbase's facilitator only, because the #4890 core is Coinbase's
   client; startup builds one auth header locally before it listens, so a secret
@@ -1892,7 +1936,7 @@ What the merchant monitors:
 - **Disk.** The size of `PAYMENTS_DB` and `SALES_OUTBOX`, and the outbox's
   10,000-record bound.
 
-Secrets (`UPSTREAM_API_KEY`, the Coinbase credentials, `HAVEN_MERCHANT_KEY`)
+Secrets (`UPSTREAM_API_KEY` and each `UPSTREAM_<NAME>_API_KEY`, the Coinbase credentials, `HAVEN_MERCHANT_KEY`)
 are rotated by the merchant. The proxy never logs them, and a rotated Haven
 merchant key takes effect on the next sales report.
 

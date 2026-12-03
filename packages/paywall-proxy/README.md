@@ -353,7 +353,7 @@ product and the field.
 | `products[].input_schema` | No | A JSON Schema (draft 2020-12) the request body must pass before the proxy quotes or settles. Also carried into the discovery document. |
 | `products[].output_example` | No | An example response body, for the same block. |
 | `products[].output_schema` | No | A JSON object describing the shape of the answer. Carried into the discovery document only: it is served, never enforced. A value that is not a JSON object is refused at startup, naming the product. |
-| `products[].upstream` | No | The name of the upstream this product is forwarded to ([Named upstreams](#named-upstreams)). Absent: the default upstream, the `UPSTREAM_*` settings. A name that `UPSTREAMS` does not list is refused at startup, naming the product and the name. Never shown in the discovery document. |
+| `products[].upstream` | No | The name of the upstream this product is forwarded to ([Named upstreams](#named-upstreams)). Absent: the default upstream, the `UPSTREAM_*` settings. A name the deployment does not configure is refused at startup, naming the product and the name. Never shown in the discovery document. |
 
 The network is one setting of the deployment, not a field per product. A
 products file that names a network is refused at startup.
@@ -397,8 +397,8 @@ Required:
 | `OPERATOR_NAME` | Who operates the endpoint. The discovery document shows it. |
 | `PRODUCTS_FILE` | The products file ([The products file](#the-products-file)). The container image sets it. |
 | `PAYMENTS_DB` | The consumed-payment store. One proxy process per file. The container image sets it. |
-| `UPSTREAM_BASE_URL` | Where paid calls are forwarded ([How a paid call reaches your API](#how-a-paid-call-reaches-your-api)). |
-| `UPSTREAM_API_KEY` | The key paid calls are forwarded with. |
+| `UPSTREAM_BASE_URL` | Where paid calls are forwarded ([How a paid call reaches your API](#how-a-paid-call-reaches-your-api)). Optional when `UPSTREAMS` is set ([Named upstreams](#named-upstreams)). |
+| `UPSTREAM_API_KEY` | The key paid calls are forwarded with. Optional when `UPSTREAMS` is set and there is no default upstream. |
 | `CDP_API_KEY_ID` | Your Coinbase developer key id ([Coinbase developer keys](#coinbase-developer-keys)). |
 | `CDP_API_KEY_SECRET` | Your Coinbase developer key secret ([Coinbase developer keys](#coinbase-developer-keys)). |
 
@@ -420,7 +420,9 @@ never a secret's value.
 
 ## How a paid call reaches your API
 
-Once a call is paid, the proxy sends it to `UPSTREAM_BASE_URL` like this:
+Once a call is paid, the proxy sends it to `UPSTREAM_BASE_URL` like this. A
+product on a named upstream follows the same rules with that upstream's own
+`UPSTREAM_<NAME>_*` settings ([Named upstreams](#named-upstreams)):
 
 - **Path.** The proxy removes `BASE_PATH` from the request path, then appends
   what is left to the path of `UPSTREAM_BASE_URL`, without its trailing slash. A

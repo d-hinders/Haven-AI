@@ -164,7 +164,11 @@ export const DEFAULT_SALES_OUTBOX_NAME = 'sales-outbox.jsonl'
 
 type Env = Readonly<Record<string, string | undefined>>
 
-/** Variables whose values must never be echoed, in an error or anywhere else. */
+/**
+ * Variables whose values must never be echoed, in an error or anywhere else.
+ * Each named upstream's `UPSTREAM_<NAME>_API_KEY` is one too (#5126);
+ * `secretValues` is what redaction actually reads.
+ */
 export const SECRET_VARIABLES = ['UPSTREAM_API_KEY', 'CDP_API_KEY_SECRET', 'HAVEN_MERCHANT_KEY'] as const
 
 export function secretValues(config: Pick<ProxyConfig, 'upstreams' | 'cdp'> & { sales?: SalesSettings }): string[] {

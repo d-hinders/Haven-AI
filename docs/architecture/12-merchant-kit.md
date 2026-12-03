@@ -1891,8 +1891,9 @@ What the merchant runs:
   runs with the proxy stopped before real traffic. It prints one line per check
   (`ok`, `fail`, `skipped` or `not verified`, and a reason in words) for the
   settings (the same `loadConfig` refusal startup makes), the products file (the
-  same `loadProductsFile`), the RPC's `eth_chainId` against `NETWORK`, the
-  upstream (one authenticated `GET` to `UPSTREAM_CHECK_PATH`, classified by the
+  same `loadProductsFile`, then the upstream cross-check of §7), the RPC's `eth_chainId` against `NETWORK`, the
+  upstream (one authenticated `GET` to `UPSTREAM_CHECK_PATH`, and one line per
+  named upstream to its own check path, classified by the
   live path's own `classifyUpstreamStatus`, so a refused key is named before a
   buyer pays, #5108), the
   Coinbase key (one authenticated `GET …/supported`, and `exact` on the

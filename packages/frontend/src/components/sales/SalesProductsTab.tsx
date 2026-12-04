@@ -325,10 +325,11 @@ function ByProduct({ summary, money }: { summary: UseSalesSummaryResult; money: 
  * Haven does not edit products; the owner changes them in the seller.
  *
  * Above the list, the By product card (#5137): what sold in the period, from
- * the summary read. That ONE read, unfiltered and live (as the Overview's is,
- * #5012), feeds the card and the list's sales column, so the two agree and a
- * new payment appears without a reload. The Overview list's filters stay in
- * the URL across a tab switch and do nothing here.
+ * the summary read. That ONE read, unfiltered, feeds the card and the list's
+ * sales column, so the two agree. It is live once the account has been paid
+ * (as the Overview's is, #5012), so a new payment appears without a reload; in
+ * first run there is no card and the read is not live. The Overview list's
+ * filters stay in the URL across a tab switch and do nothing here.
  *
  * States, from the one catalogue read: no address saved (a bare empty state
  * pointing to Setup); a good list; a mismatch (the seller's document names
@@ -359,7 +360,7 @@ export function SalesProductsTab({
   /** The Sales account's chain: it decides whether USDC is the display currency itself. */
   chainId: number | null
   /**
-   * False until the account is known to have been paid. In first run the tab
+   * False in first run and while the ever-paid read is loading. In first run the tab
    * is as it was before #5137: no By product card in any state (no skeleton,
    * no could-not-load card) and no live re-read.
    */

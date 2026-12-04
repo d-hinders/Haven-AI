@@ -22,17 +22,12 @@ import {
   SALES_KIND_LABELS,
   hasSalesFilters,
   isEmptyPeriod,
-  lastPaidText,
   payerSubline,
   productFacetValue,
   salesFiltersFromList,
   payerCount,
   plural,
-  productLines,
   revenueCount,
-  payerKey,
-  payerKindLine,
-  payerName,
   previousSalesRange,
   revenueChangePercent,
   salesAmountText,
@@ -40,7 +35,6 @@ import {
   salesChartFormat,
   salesRangeDays,
   salesRevenueTile,
-  salesSumAmountText,
   salesSumText,
   salesTotalText,
   revenueSplitText,
@@ -51,56 +45,7 @@ import {
   type SalesSummary,
   type SalesUsdcRates,
 } from '@/lib/sales'
-import { SalesBreakdownCard, type BreakdownLine } from './SalesBreakdownCard'
 import { SalesPaymentsList, type SalesListControls } from './SalesPaymentsList'
-
-/**
- * #5088 (owner decision 1): a payer is the address the money came from on
- * chain, so one buyer can show as more than one wallet (a payment by one
- * settlement scheme leaves from the buyer's account, by the other from its
- * delegate key). The page says so, and never says or implies that a payer
- * uses Haven (owner decision 2, #4894) or that two rows are one buyer.
- */
-export const BY_PAYER_DESCRIPTION =
-  'Who paid. A payer is the address the money came from, so one buyer can appear as more than one wallet. Only your contacts and your own agents and accounts are named.'
-
-/**
- * The By payer lines: contacts and your own accounts by name, every other
- * payer as "Wallet" with a short address, then the folded "Other payers" and
- * the payments from several payers at once. The page never says a payer uses
- * Haven.
- */
-export function payerLines(summary: SalesSummary, money: SalesMoney, now: Date = new Date()): BreakdownLine[] {
-  const lines: BreakdownLine[] = summary.by_payer.map((entry) => ({
-    key: payerKey(entry.payer),
-    name: payerName(entry.payer),
-    detail: payerKindLine(entry.payer),
-    revenue: salesSumAmountText(entry.amount_raw, money),
-    count: entry.payments,
-    // An older backend sends no `last_paid_at`: the cell stays empty, never "Invalid Date".
-    lastPaid: entry.last_paid_at ? lastPaidText(entry.last_paid_at, now) : undefined,
-  }))
-  const other = summary.by_payer_other
-  if (other.payers > 0 || other.payments > 0) {
-    lines.push({
-      key: 'payer:other',
-      name: 'Other payers',
-      detail: plural(other.payers, 'payer'),
-      revenue: salesSumAmountText(other.amount_raw, money),
-      count: other.payments,
-    })
-  }
-  if (summary.unattributed.payments > 0) {
-    lines.push({
-      key: 'payer:several',
-      name: 'Several payers',
-      detail: 'Paid by more than one wallet at once',
-      revenue: salesSumAmountText(summary.unattributed.amount_raw, money),
-      count: summary.unattributed.payments,
-    })
-  }
-  return lines
-}
 
 /**
  * The Product, Payer and Recorded facets (#4960). The options come from the
@@ -156,11 +101,12 @@ const WITHOUT_PRODUCT_HINT =
   'A payment your seller sent no sale record for. It still counts as revenue; the product is what is missing.'
 
 /**
- * The Sales Overview tab (#4900): totals, the by-day chart, the two
- * breakdowns and the payments list for one period.
+ * The Sales Overview tab (#4900): totals, the by-day chart and the payments
+ * list for one period. The two breakdowns live on their own tabs (#5137): By
+ * product on Products, By payer on Payers.
  *
- * Every figure is a read of the period, never a sum of loaded rows: the tiles,
- * the chart and both breakdowns come from ONE summary response, and the list's
+ * Every figure is a read of the period, never a sum of loaded rows: the tiles
+ * and the chart come from ONE summary response, and the list's
  * count and revenue line read the same response, so they agree by construction
  * while the rows themselves are paged. Moves from the owner's own accounts or
  * agents are left out of every figure and named once, in the notice.
@@ -192,7 +138,7 @@ export function SalesOverviewTab({
   controls: SalesListControls
 }) {
   // #4960: ONE filter set for every read on the tab — the summary (tiles,
-  // chart, both breakdowns), the previous period it is compared with, and the
+  // chart), the previous period it is compared with, and the
   // list — so for any filter the figures and the rows describe the same
   // payments. The facet options are the one unfiltered read.
   const filterState = controls.state
@@ -288,8 +234,8 @@ export function SalesOverviewTab({
 }
 
 /**
- * Everything above the list: the tiles, the own-moves notice,
- * the by-day chart and both breakdowns, all from the ONE (filtered) summary.
+ * Everything above the list: the tiles, the own-moves notice and
+ * the by-day chart, all from the ONE (filtered) summary.
  * While it loads, a skeleton; on a failed read, the retry; a period with no
  * payments says so — unless a filter emptied it, when the list's no-match
  * state under its toolbar says it instead, where the filter can be cleared.
@@ -352,8 +298,6 @@ function OverviewFigures({
   const revenuePayments = revenueCount(data)
   const chart = salesChartFormat(money)
   const chartDays = salesChartDays(data, range, chart.rate)
-  const productRows = productLines(data, money)
-  const payerRows = payerLines(data, money)
   const own = data.own_moves
   // #4981: with a Stripe-held sale in the (filtered) period, the foot says where
   // the money was received; it takes the slot the "no sales before" line has.
@@ -447,29 +391,6 @@ function OverviewFigures({
         </Card>
       </div>
 
-      {productRows.length > 0 ? (
-        <SalesBreakdownCard
-          testId="sales-by-product"
-          title="By product"
-          description="What sold, ranked by revenue."
-          nameHeader="Product"
-          countHeader="Sales"
-          countNoun="sale"
-          lines={productRows}
-        />
-      ) : null}
-      {payerRows.length > 0 ? (
-        <SalesBreakdownCard
-          testId="sales-by-payer"
-          title="By payer"
-          description={BY_PAYER_DESCRIPTION}
-          nameHeader="Payer"
-          countHeader="Payments"
-          countNoun="payment"
-          lines={payerRows}
-          lastPaidHeader="Last paid"
-        />
-      ) : null}
     </>
   )
 }

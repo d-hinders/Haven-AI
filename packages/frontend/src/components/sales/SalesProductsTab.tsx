@@ -8,13 +8,12 @@ import { EmptyState } from '@/components/ui/EmptyState'
 import { Icon } from '@/components/ui/Icon'
 import { InlineAlert } from '@/components/ui/InlineAlert'
 import { Row } from '@/components/ui/Row'
-import { Skeleton } from '@/components/ui/Skeleton'
 import { StatusBadge } from '@/components/ui/StatusBadge'
 import { Table } from '@/components/ui/Table'
 import NetworkPill from '@/components/NetworkPill'
 import { NoticeRow } from '@/components/haven/NoticeRow'
 import { useMerchantServicesContext } from '@/context/MerchantServicesContext'
-import { useSalesSummary } from '@/hooks/useSalesSummary'
+import { useSalesSummary, type UseSalesSummaryResult } from '@/hooks/useSalesSummary'
 import type { UseMerchantCatalogueResult } from '@/hooks/useMerchantCatalogue'
 import { resolveChainOrNull } from '@/lib/chains'
 import { formatDateTime, timeAgo, truncate } from '@/lib/format'
@@ -23,13 +22,18 @@ import {
   catalogueChainId,
   catalogueHost,
   catalogueView,
+  productLines,
   salesRangeDays,
   usdcExactText,
   type SalesCatalogue,
   type SalesCatalogueProduct,
+  type SalesCurrency,
   type SalesDayRange,
+  type SalesMoney,
   type SalesSummary,
 } from '@/lib/sales'
+import { SalesBreakdownCard } from './SalesBreakdownCard'
+import { SalesCardLoading } from './SalesCardLoading'
 
 const CELL = 'px-4 py-3'
 
@@ -195,12 +199,72 @@ function ProductsTable({
   )
 }
 
+const BY_PRODUCT_DESCRIPTION = 'What sold, ranked by revenue.'
+
+/**
+ * The By product card (#5137), moved here whole from the Overview tab: the
+ * period's products by revenue, the folded "Other" line and "No product". It
+ * reads the period summary, not the product list, so it renders above the list
+ * in every state the list can be in — a seller with no product list still sees
+ * what sold. With no line in the period it is absent.
+ */
+function ByProduct({ summary, money }: { summary: UseSalesSummaryResult; money: SalesMoney }) {
+  if (summary.loading) {
+    return (
+      <SalesCardLoading
+        title="By product"
+        description={BY_PRODUCT_DESCRIPTION}
+        label="Loading sales by product"
+        testId="sales-by-product-skeleton"
+      />
+    )
+  }
+  if (summary.failed || summary.data === null) {
+    return (
+      <Card hover={false} className="overflow-hidden">
+        <Card.Header as="h2" title="By product" description={BY_PRODUCT_DESCRIPTION} />
+        <div className="p-5" data-testid="sales-by-product-error">
+          <EmptyState
+            bare
+            title="Sales by product could not load"
+            body="Your payments are unchanged."
+            action={
+              <Button variant="ghost" size="sm" onClick={summary.refetch}>
+                Try again
+              </Button>
+            }
+          />
+        </div>
+      </Card>
+    )
+  }
+  const lines = productLines(summary.data, money)
+  if (lines.length === 0) return null
+  return (
+    <SalesBreakdownCard
+      testId="sales-by-product"
+      title="By product"
+      description={BY_PRODUCT_DESCRIPTION}
+      nameHeader="Product"
+      countHeader="Sales"
+      countNoun="sale"
+      lines={lines}
+    />
+  )
+}
+
 /**
  * The Products tab (#4900, approved on #4894; seller-neutral copy and the 404
  * case by #4985): the product list Haven read from the seller's discovery
  * document, prices in exact USDC (a token surface), the network, how each
  * product sold in the page's period, and whether the seller still offers it.
  * Haven does not edit products; the owner changes them in the seller.
+ *
+ * Above the list, the By product card (#5137): what sold in the period, from
+ * the summary read. That ONE read, unfiltered and live (as the Overview's is,
+ * #5012), feeds the card and the list's sales column, so the two agree and a
+ * new payment appears without a reload. The Overview list's filters stay in
+ * the URL across a tab switch and do nothing here.
  *
  * States, from the one catalogue read: no address saved (a bare empty state
  * pointing to Setup); a good list; a mismatch (the seller's document names
@@ -220,14 +284,40 @@ function ProductsTable({
 export function SalesProductsTab({
   catalogue,
   range,
+  currency,
+  chainId,
   onOpenSetup,
 }: {
   catalogue: UseMerchantCatalogueResult
   range: SalesDayRange
+  currency: SalesCurrency
+  /** The Sales account's chain: it decides whether USDC is the display currency itself. */
+  chainId: number | null
+  onOpenSetup: () => void
+}) {
+  const summary = useSalesSummary(range, undefined, { live: true })
+  const money: SalesMoney = { currency, chainId, rates: summary.data?.usdc_rates ?? undefined }
+  return (
+    <div className="mt-6 space-y-4" data-testid="sales-products-tab">
+      <ByProduct summary={summary} money={money} />
+      <ProductList catalogue={catalogue} range={range} summary={summary.data} onOpenSetup={onOpenSetup} />
+    </div>
+  )
+}
+
+/** The product list card in each of its states (unchanged by #5137; the tab above owns the wrapper and the summary read). */
+function ProductList({
+  catalogue,
+  range,
+  summary,
+  onOpenSetup,
+}: {
+  catalogue: UseMerchantCatalogueResult
+  range: SalesDayRange
+  summary: SalesSummary | null
   onOpenSetup: () => void
 }) {
   const { merchantAccount } = useMerchantServicesContext()
-  const summary = useSalesSummary(range)
   const [readError, setReadError] = useState<string | null>(null)
   const days = salesRangeDays(range)
 
@@ -240,33 +330,20 @@ export function SalesProductsTab({
   const { data, loading, failed } = catalogue
 
   if (loading && data === null) {
-    return (
-      <div className="mt-6" data-testid="sales-products-tab">
-        <Card hover={false} className="overflow-hidden">
-          <Card.Header as="h2" title="Products" description={DESCRIPTION} />
-          <div role="status" aria-busy="true" aria-label="Loading products" className="space-y-3 p-5">
-            <Skeleton variant="text" className="h-4 w-full" />
-            <Skeleton variant="text" className="h-4 w-full" />
-            <Skeleton variant="text" className="h-4 w-2/3" />
-          </div>
-        </Card>
-      </div>
-    )
+    return <SalesCardLoading title="Products" description={DESCRIPTION} label="Loading products" />
   }
 
   if (failed || data === null) {
     return (
-      <div className="mt-6" data-testid="sales-products-tab">
-        <EmptyState
-          title="Products could not load"
-          body="Your payments are unchanged."
-          action={
-            <Button variant="ghost" size="sm" onClick={catalogue.reload}>
-              Try again
-            </Button>
-          }
-        />
-      </div>
+      <EmptyState
+        title="Products could not load"
+        body="Your payments are unchanged."
+        action={
+          <Button variant="ghost" size="sm" onClick={catalogue.reload}>
+            Try again
+          </Button>
+        }
+      />
     )
   }
 
@@ -274,25 +351,23 @@ export function SalesProductsTab({
 
   if (view === 'none') {
     return (
-      <div className="mt-6" data-testid="sales-products-tab">
-        <Card hover={false} className="overflow-hidden">
-          <Card.Header as="h2" title="Products" description="Read from your seller. Haven doesn’t edit them." />
-          <div className="p-5" data-testid="sales-products-none">
-            <EmptyState
-              bare
-              icon={<Icon icon={Package} className="h-full w-full" />}
-              tone="brand"
-              title="No product list address yet"
-              body="The product list is optional. Add your seller’s address on Setup, and Haven reads your product list from it. Until then, sales show the product name your seller reports."
-              action={
-                <Button variant="ghost" size="sm" onClick={onOpenSetup}>
-                  Go to Setup
-                </Button>
-              }
-            />
-          </div>
-        </Card>
-      </div>
+      <Card hover={false} className="overflow-hidden">
+        <Card.Header as="h2" title="Products" description="Read from your seller. Haven doesn’t edit them." />
+        <div className="p-5" data-testid="sales-products-none">
+          <EmptyState
+            bare
+            icon={<Icon icon={Package} className="h-full w-full" />}
+            tone="brand"
+            title="No product list address yet"
+            body="The product list is optional. Add your seller’s address on Setup, and Haven reads your product list from it. Until then, sales show the product name your seller reports."
+            action={
+              <Button variant="ghost" size="sm" onClick={onOpenSetup}>
+                Go to Setup
+              </Button>
+            }
+          />
+        </div>
+      </Card>
     )
   }
 
@@ -339,7 +414,7 @@ export function SalesProductsTab({
             : null
 
   return (
-    <div className="mt-6 space-y-4" data-testid="sales-products-tab">
+    <>
       {warning ? (
         <div data-testid={`sales-products-${view}`}>
           <NoticeRow
@@ -369,7 +444,7 @@ export function SalesProductsTab({
           </div>
         ) : null}
         {data.products.length > 0 ? (
-          <ProductsTable products={data.products} summary={summary.data} days={days} dimmed={view === 'mismatch'} />
+          <ProductsTable products={data.products} summary={summary} days={days} dimmed={view === 'mismatch'} />
         ) : view === 'ok' || view === 'never' ? (
           <div className="p-5" data-testid="sales-products-empty">
             <EmptyState
@@ -386,7 +461,7 @@ export function SalesProductsTab({
           </div>
         ) : null}
       </Card>
-    </div>
+    </>
   )
 }
 

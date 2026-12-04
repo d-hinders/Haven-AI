@@ -417,7 +417,8 @@ export function plural(count: number, noun: string): string {
 /**
  * The By product lines: every product, the products folded into "Other", then
  * payments with no product. One projection for both revenue surfaces — the
- * Sales Overview's By product card and the Analytics Revenue side (#4901) —
+ * Sales Products tab's By product card (#5137) and the Analytics Revenue side
+ * (#4901) —
  * so the two pages cannot disagree about what a product line says.
  */
 export function productLines(summary: SalesSummary, money: SalesMoney): BreakdownLine[] {

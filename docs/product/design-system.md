@@ -9,6 +9,7 @@ covers:
   - packages/frontend/src/components/connect-agent/CloseGuardPanel.tsx
   - packages/frontend/src/context/MerchantServicesContext.tsx
   - packages/frontend/src/components/sales/SalesOverviewTab.tsx
+  - packages/frontend/src/components/sales/SalesPayersTab.tsx
   - packages/frontend/src/lib/money-flow-tally.ts
   - packages/frontend/src/app/globals.css
   - packages/frontend/src/components/connect-agent/ConnectSteps.tsx

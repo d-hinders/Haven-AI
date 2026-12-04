@@ -22,6 +22,7 @@ import type { ListState, ListUrlSchema, PeriodValue } from '@/components/ui/list
 import ReceiveDialog from '@/components/ReceiveDialog'
 import { SalesFirstRun } from '@/components/sales/SalesFirstRun'
 import { SalesOverviewTab } from '@/components/sales/SalesOverviewTab'
+import { SalesPayersTab } from '@/components/sales/SalesPayersTab'
 import { SalesPaymentPanel } from '@/components/sales/SalesPaymentPanel'
 import { SalesProductsTab } from '@/components/sales/SalesProductsTab'
 import { SalesSetupTab } from '@/components/sales/SalesSetupTab'
@@ -29,11 +30,13 @@ import { SalesSetupTab } from '@/components/sales/SalesSetupTab'
 /**
  * The Sales page (#4900, epic #4885; approved on #4894).
  *
- * Three tabs — Overview, Products, Setup — held in `?tab=`, and for Overview
- * one period held in `?period=` (or `?from=&to=`), the list-controls
- * codec's own keys, beside the payments list's search (`?q=`) and its
- * Product, Payer and Recorded facets (`?product=`, `?payer=`, `?recorded=`;
- * #4960). The page exists only while merchant services are on:
+ * Four tabs — Overview, Products, Payers, Setup — held in `?tab=`, and for
+ * the first three one period held in `?period=` (or `?from=&to=`), the
+ * list-controls codec's own keys, beside the Overview payments list's search
+ * (`?q=`) and its Product, Payer and Recorded facets (`?product=`, `?payer=`,
+ * `?recorded=`; #4960). Those filters narrow the Overview only: they stay in
+ * the URL across a tab switch and Products and Payers show the whole period
+ * (#5137). The page exists only while merchant services are on:
  *
  * - the setting is the shell's one read (`MerchantServicesContext`, #4904);
  *   this page never reads it again;
@@ -44,7 +47,7 @@ import { SalesSetupTab } from '@/components/sales/SalesSetupTab'
  * - a failed read is not "off": it says so and offers a retry.
  */
 
-const TABS = ['overview', 'products', 'setup'] as const
+const TABS = ['overview', 'products', 'payers', 'setup'] as const
 type SalesTab = (typeof TABS)[number]
 
 const DEFAULT_PERIOD: PeriodValue = { preset: '30d' }
@@ -106,7 +109,8 @@ function SalesPage({ account }: { account: NonNullable<ReturnType<typeof useMerc
   const [receiveOpen, setReceiveOpen] = useState(false)
   const [openPayment, setOpenPayment] = useState<string | null>(null)
   // Bumped when a sale record is cleared: the Overview reads again, so the
-  // list row and the summary's by-product lines follow the panel.
+  // list row and the tiles follow the panel. (Products and Payers read the
+  // period afresh each time they are opened.)
   const [refreshKey, setRefreshKey] = useState(0)
   // One catalogue read for the page: the Products tab's table, its count and
   // warning dot, and the Setup tab's kit-address field describe the same answer.
@@ -171,7 +175,7 @@ function SalesPage({ account }: { account: NonNullable<ReturnType<typeof useMerc
             <Button variant="ghost" leadingIcon={QrCode} onClick={() => setReceiveOpen(true)}>
               Receive
             </Button>
-            {tab === 'overview' && !firstRun ? (
+            {tab !== 'setup' && !firstRun ? (
               <PeriodPicker
                 value={period}
                 onChange={changePeriod}
@@ -197,6 +201,7 @@ function SalesPage({ account }: { account: NonNullable<ReturnType<typeof useMerc
               ...(productCount > 0 ? { count: productCount } : {}),
               ...(attention ? { warningDot: true } : {}),
             },
+            { value: 'payers', label: 'Payers' },
             { value: 'setup', label: 'Setup', ...(attention ? { warningDot: true } : {}) },
           ]}
         />
@@ -226,7 +231,27 @@ function SalesPage({ account }: { account: NonNullable<ReturnType<typeof useMerc
           />
         )
       ) : tab === 'products' ? (
-        <SalesProductsTab catalogue={catalogue} range={range} onOpenSetup={() => setTab('setup')} />
+        <SalesProductsTab
+          catalogue={catalogue}
+          range={range}
+          currency={currency}
+          chainId={account.chain_id}
+          onOpenSetup={() => setTab('setup')}
+        />
+      ) : tab === 'payers' ? (
+        ever.loading ? (
+          <div className="mt-6">
+            <RouteLoading />
+          </div>
+        ) : (
+          <SalesPayersTab
+            range={range}
+            currency={currency}
+            chainId={account.chain_id}
+            firstRun={firstRun}
+            onOpenSetup={() => setTab('setup')}
+          />
+        )
       ) : (
         <SalesSetupTab account={account} catalogue={catalogue} onShowAddress={() => setReceiveOpen(true)} />
       )}

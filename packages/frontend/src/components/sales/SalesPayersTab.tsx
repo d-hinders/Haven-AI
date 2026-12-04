@@ -1,0 +1,178 @@
+'use client'
+
+import { Button } from '@/components/ui/Button'
+import { EmptyState } from '@/components/ui/EmptyState'
+import { useSalesSummary } from '@/hooks/useSalesSummary'
+import {
+  lastPaidText,
+  payerKey,
+  payerKindLine,
+  payerName,
+  plural,
+  salesSumAmountText,
+  type SalesCurrency,
+  type SalesDayRange,
+  type SalesMoney,
+  type SalesSummary,
+} from '@/lib/sales'
+import { SalesBreakdownCard, type BreakdownLine } from './SalesBreakdownCard'
+import { SalesCardLoading } from './SalesCardLoading'
+
+/**
+ * #5088 (owner decision 1): a payer is the address the money came from on
+ * chain, so one buyer can show as more than one wallet (a payment by one
+ * settlement scheme leaves from the buyer's account, by the other from its
+ * delegate key). The page says so, and never says or implies that a payer
+ * uses Haven (owner decision 2, #4894) or that two rows are one buyer.
+ */
+export const BY_PAYER_DESCRIPTION =
+  'Who paid. A payer is the address the money came from, so one buyer can appear as more than one wallet. Only your contacts and your own agents and accounts are named.'
+
+/**
+ * The By payer lines: contacts and your own accounts by name, every other
+ * payer as "Wallet" with a short address, then the folded "Other payers" and
+ * the payments from several payers at once. The page never says a payer uses
+ * Haven.
+ */
+export function payerLines(summary: SalesSummary, money: SalesMoney, now: Date = new Date()): BreakdownLine[] {
+  const lines: BreakdownLine[] = summary.by_payer.map((entry) => ({
+    key: payerKey(entry.payer),
+    name: payerName(entry.payer),
+    detail: payerKindLine(entry.payer),
+    revenue: salesSumAmountText(entry.amount_raw, money),
+    count: entry.payments,
+    // An older backend sends no `last_paid_at`: the cell stays empty, never "Invalid Date".
+    lastPaid: entry.last_paid_at ? lastPaidText(entry.last_paid_at, now) : undefined,
+  }))
+  const other = summary.by_payer_other
+  if (other.payers > 0 || other.payments > 0) {
+    lines.push({
+      key: 'payer:other',
+      name: 'Other payers',
+      detail: plural(other.payers, 'payer'),
+      revenue: salesSumAmountText(other.amount_raw, money),
+      count: other.payments,
+    })
+  }
+  if (summary.unattributed.payments > 0) {
+    lines.push({
+      key: 'payer:several',
+      name: 'Several payers',
+      detail: 'Paid by more than one wallet at once',
+      revenue: salesSumAmountText(summary.unattributed.amount_raw, money),
+      count: summary.unattributed.payments,
+    })
+  }
+  return lines
+}
+
+/**
+ * The Sales Payers tab (#5137): the By payer card for the page's period, moved
+ * here whole from the Overview tab.
+ *
+ * It shows the WHOLE period. The Overview list's search and facets stay in the
+ * URL across a tab switch and do nothing here: this read carries no filter. It
+ * is live, as the Overview's is (#5012), so a payment appears without a reload.
+ *
+ * In first run (an account never paid) there is no period to read: the tab
+ * points to Setup and makes no summary read.
+ */
+export function SalesPayersTab({
+  range,
+  currency,
+  chainId,
+  firstRun,
+  onOpenSetup,
+}: {
+  range: SalesDayRange
+  currency: SalesCurrency
+  /** The Sales account's chain: it decides whether USDC is the display currency itself. */
+  chainId: number | null
+  /** The account has never been paid: an empty state that points to Setup, and no read. */
+  firstRun: boolean
+  onOpenSetup: () => void
+}) {
+  const summary = useSalesSummary(firstRun ? null : range, undefined, { live: true })
+
+  if (firstRun) {
+    return (
+      <div className="mt-6" data-testid="sales-payers-tab">
+        <div data-testid="sales-payers-first-run">
+          <EmptyState
+            title="No payers yet"
+            body="Who paid you shows here after your first sale. Setup has what your seller needs to start."
+            action={
+              <Button variant="ghost" size="sm" onClick={onOpenSetup}>
+                Go to Setup
+              </Button>
+            }
+          />
+        </div>
+      </div>
+    )
+  }
+
+  if (summary.loading) {
+    return (
+      <div className="mt-6" data-testid="sales-payers-tab">
+        <SalesCardLoading
+          title="By payer"
+          description={BY_PAYER_DESCRIPTION}
+          label="Loading payers"
+          testId="sales-payers-skeleton"
+        />
+      </div>
+    )
+  }
+
+  if (summary.failed || summary.data === null) {
+    return (
+      <div className="mt-6" data-testid="sales-payers-tab">
+        <div data-testid="sales-payers-error">
+          <EmptyState
+            title="Payers could not load"
+            body="Your payments are unchanged."
+            action={
+              <Button variant="ghost" size="sm" onClick={summary.refetch}>
+                Try again
+              </Button>
+            }
+          />
+        </div>
+      </div>
+    )
+  }
+
+  const money: SalesMoney = { currency, chainId, rates: summary.data.usdc_rates ?? undefined }
+  const lines = payerLines(summary.data, money)
+
+  if (lines.length === 0) {
+    return (
+      <div className="mt-6" data-testid="sales-payers-tab">
+        <div data-testid="sales-payers-empty-period">
+          <EmptyState
+            title="No payers in this period"
+            body="No one paid your Sales account in these days. A longer period may reach further back."
+          />
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="mt-6" data-testid="sales-payers-tab">
+      <SalesBreakdownCard
+        testId="sales-by-payer"
+        title="By payer"
+        description={BY_PAYER_DESCRIPTION}
+        nameHeader="Payer"
+        countHeader="Payments"
+        countNoun="payment"
+        lines={lines}
+        lastPaidHeader="Last paid"
+      />
+    </div>
+  )
+}
+
+export default SalesPayersTab

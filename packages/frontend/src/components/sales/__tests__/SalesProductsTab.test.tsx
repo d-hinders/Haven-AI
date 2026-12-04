@@ -6,7 +6,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
  * The Sales Products tab (#4900, epic #4885): the catalogue read, in every
  * state the read can be in. The page owns the one catalogue read, so the tab
  * is rendered with the hook's result as the page hands it over; the summary
- * read (sales per product) is mocked at `api.get`.
+ * read (sales per product, and the By product card above the list, #5137) is
+ * mocked at `api.get`.
  */
 
 const mockGet = vi.fn()
@@ -96,7 +97,7 @@ function catalogue(overrides: Partial<UseMerchantCatalogueResult> = {}): UseMerc
 
 /** Renders the tab and lets the summary read settle, so no state update lands outside the test. */
 async function renderTab(value: UseMerchantCatalogueResult, onOpenSetup = vi.fn()) {
-  render(<SalesProductsTab catalogue={value} range={RANGE} onOpenSetup={onOpenSetup} />)
+  render(<SalesProductsTab catalogue={value} range={RANGE} currency="USD" chainId={8453} onOpenSetup={onOpenSetup} />)
   await act(async () => {})
   return { onOpenSetup }
 }
@@ -195,6 +196,8 @@ describe('the Products tab', () => {
         <SalesProductsTab
           catalogue={catalogue({ data: { ...OK, last_read_status: 'unreachable', last_read_detail: detail } })}
           range={RANGE}
+          currency="USD"
+          chainId={8453}
           onOpenSetup={vi.fn()}
         />,
       )
@@ -226,12 +229,12 @@ describe('the Products tab', () => {
     let finish: (value: { ok: false; message: string }) => void = () => {}
     const readNow = vi.fn(() => new Promise<{ ok: false; message: string }>((resolve) => (finish = resolve)))
     const { rerender } = render(
-      <SalesProductsTab catalogue={catalogue({ readNow })} range={RANGE} onOpenSetup={vi.fn()} />,
+      <SalesProductsTab catalogue={catalogue({ readNow })} range={RANGE} currency="USD" chainId={8453} onOpenSetup={vi.fn()} />,
     )
     await act(async () => {})
     await userEvent.click(screen.getByRole('button', { name: 'Read now' }))
     expect(readNow).toHaveBeenCalledTimes(1)
-    rerender(<SalesProductsTab catalogue={catalogue({ readNow, reading: true })} range={RANGE} onOpenSetup={vi.fn()} />)
+    rerender(<SalesProductsTab catalogue={catalogue({ readNow, reading: true })} range={RANGE} currency="USD" chainId={8453} onOpenSetup={vi.fn()} />)
     expect((screen.getByRole('button', { name: 'Reading…' }) as HTMLButtonElement).disabled).toBe(true)
     finish({ ok: false, message: 'Save the address of your kit deployment first' })
     expect((await screen.findByTestId('sales-products-read-error')).textContent).toContain('Save the address of your kit')
@@ -240,7 +243,7 @@ describe('the Products tab', () => {
   it('shows loading, then an error with a retry', async () => {
     const reload = vi.fn()
     const { unmount } = render(
-      <SalesProductsTab catalogue={catalogue({ data: null, loading: true })} range={RANGE} onOpenSetup={vi.fn()} />,
+      <SalesProductsTab catalogue={catalogue({ data: null, loading: true })} range={RANGE} currency="USD" chainId={8453} onOpenSetup={vi.fn()} />,
     )
     expect(screen.getByRole('status', { name: 'Loading products' })).toBeTruthy()
     await act(async () => {})
@@ -248,6 +251,107 @@ describe('the Products tab', () => {
     await renderTab(catalogue({ data: null, failed: true, reload }))
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
     expect(reload).toHaveBeenCalled()
+  })
+})
+
+describe('the By product card (#5137)', () => {
+  const NONE = { ...OK, deployment_url: null, last_read_at: null, last_read_status: 'never' as const, products: [] }
+  const STATES: Array<[string, UseMerchantCatalogueResult, () => HTMLElement]> = [
+    ['loaded', catalogue(), () => screen.getByTestId('sales-products-table')],
+    ['loading', catalogue({ data: null, loading: true }), () => screen.getByRole('status', { name: 'Loading products' })],
+    ['could not load', catalogue({ data: null, failed: true }), () => screen.getByText('Products could not load')],
+    ['no product list address', catalogue({ data: NONE }), () => screen.getByTestId('sales-products-none')],
+    ['no products', catalogue({ data: { ...OK, products: [] } }), () => screen.getByTestId('sales-products-empty')],
+  ]
+
+  it.each(STATES)('renders above the product list when the list is: %s', async (_name, value, list) => {
+    await renderTab(value)
+    const card = await screen.findByTestId('sales-by-product')
+    // The period's lines, whatever the product list below says: name, id beneath, revenue and count.
+    for (const text of ['Chat completion', 'chat', 'Legacy model', '$1.00']) {
+      expect(within(card).getAllByText(text).length).toBeGreaterThan(0)
+    }
+    expect(card.textContent).toContain('12 sales')
+    // Above: the card comes before the product list's own content in the document.
+    expect(card.compareDocumentPosition(list()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(within(screen.getByTestId('sales-products-tab')).getByTestId('sales-by-product')).toBe(card)
+  })
+
+  it('keeps the product list warning first on the tab, above By product, and names the product list', async () => {
+    await renderTab(catalogue({ data: { ...OK, last_read_status: 'unreachable' } }))
+    const card = await screen.findByTestId('sales-by-product')
+    const notice = screen.getByTestId('sales-products-unreachable')
+    // The warning dot on the tab points here, so the reason is read before the revenue table.
+    expect(notice.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(card.compareDocumentPosition(screen.getByTestId('sales-products-table')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    // The card under the notice is By product, so the notice says which list it means.
+    expect(notice.textContent).toContain('The product list is from the last good read, and sales keep counting.')
+    expect(notice.textContent).not.toContain('This list')
+  })
+
+  it('keeps the folded Other line and No product, which are not in the product list', async () => {
+    mockGet.mockResolvedValue({
+      ...SUMMARY,
+      by_product_other: { products: 2, sales: 4, amount_raw: '100000' },
+      without_product: { count: 1, amount_raw: '1000000' },
+    })
+    await renderTab(catalogue())
+    const card = await screen.findByTestId('sales-by-product')
+    expect(within(card).getAllByText('Other').length).toBeGreaterThan(0)
+    expect(within(card).getAllByText('2 products').length).toBeGreaterThan(0)
+    expect(within(card).getAllByText('No product').length).toBeGreaterThan(0)
+    // The No product line counts payments, not sales.
+    expect(card.textContent).not.toMatch(/No product[^$]*1 sale/)
+  })
+
+  it('is absent when the period has no line, and the product list is still there', async () => {
+    mockGet.mockResolvedValue({ ...SUMMARY, by_product: [] })
+    await renderTab(catalogue())
+    await screen.findByTestId('sales-products-table')
+    expect(screen.queryByTestId('sales-by-product')).toBeNull()
+    expect(screen.queryByTestId('sales-by-product-skeleton')).toBeNull()
+    expect(screen.queryByText('By product')).toBeNull()
+  })
+
+  it('shows a skeleton while the period loads, and a retry when it could not load', async () => {
+    let fail: (reason: Error) => void = () => {}
+    mockGet.mockImplementationOnce(() => new Promise((_resolve, reject) => (fail = reject)))
+    await renderTab(catalogue())
+    expect(screen.getByRole('status', { name: 'Loading sales by product' })).toBeTruthy()
+    // The product list does not wait for the period.
+    expect(screen.getByTestId('sales-products-table')).toBeTruthy()
+    await act(async () => fail(new Error('down')))
+    const error = await screen.findByTestId('sales-by-product-error')
+    expect(error.textContent).toContain('Sales by product could not load')
+    await userEvent.click(within(error).getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByTestId('sales-by-product')).toBeTruthy()
+  })
+
+  it('reads the whole period, unfiltered: the summary read carries no filter parameter', async () => {
+    await renderTab(catalogue())
+    await screen.findByTestId('sales-by-product')
+    expect(mockGet.mock.calls.map((c) => String(c[0]))).toEqual(['/merchant-sales/summary?from=2026-10-19&to=2026-11-17'])
+  })
+
+  it('reads in the display currency from the summary rate', async () => {
+    mockGet.mockResolvedValue({ ...SUMMARY, usdc_rates: { usd: 0.5, eur: 0.92, sek: 10 } })
+    render(<SalesProductsTab catalogue={catalogue()} range={RANGE} currency="SEK" chainId={8453} onOpenSetup={vi.fn()} />)
+    const card = await screen.findByTestId('sales-by-product')
+    const fmt = (v: number) => new Intl.NumberFormat('sv-SE', { style: 'currency', currency: 'SEK' }).format(v)
+    expect(card.textContent).toContain(fmt(10))
+    expect(card.textContent).not.toContain('≈')
+  })
+
+  it('shows no By product card in any state while the account has never been paid: no skeleton, no error card', async () => {
+    mockGet.mockReset().mockRejectedValue(new Error('down'))
+    render(
+      <SalesProductsTab catalogue={catalogue()} range={RANGE} currency="USD" chainId={8453} byProduct={false} onOpenSetup={vi.fn()} />,
+    )
+    expect(screen.queryByTestId('sales-by-product-skeleton')).toBeNull()
+    await act(async () => {})
+    expect(screen.queryByTestId('sales-by-product-error')).toBeNull()
+    expect(screen.queryByTestId('sales-by-product')).toBeNull()
+    expect(screen.getByTestId('sales-products-tab')).toBeTruthy()
   })
 })
 

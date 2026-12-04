@@ -1051,7 +1051,8 @@ describe('Analytics — the Spending / Revenue switch (#4901)', () => {
     // The Agent facet is hidden on the revenue side; the link to Sales takes
     // its place.
     expect(screen.queryByRole('button', { name: 'Agent: All agents' })).toBeNull()
-    expect(screen.getByRole('link', { name: 'View in Sales' }).getAttribute('href')).toBe('/sales')
+    // #5137: By product lives on the Sales Products tab, so the link opens that tab.
+    expect(screen.getByRole('link', { name: 'View in Sales' }).getAttribute('href')).toBe('/sales?tab=products')
 
     // The tiles: the total, the count of sales, the average, and what was left
     // out of every total.

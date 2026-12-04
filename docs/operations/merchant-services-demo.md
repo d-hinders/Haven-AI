@@ -228,7 +228,10 @@ The Stripe sandbox dashboard is optional, for the joke.
 
 - **Find a payment.** On the Sales page's Overview tab, the payments list has a
   search box and **Product**, **Payer** and **Recorded** filters (#4959, #4960).
-  With a filter set, the tiles and breakdowns follow it.
+  With a filter set, the tiles and the By day chart follow it.
+- **What sold, and who paid.** The **Products** tab has the By product table
+  above the product list, and the **Payers** tab has By payer. Both show the
+  whole period, whatever the Overview filters say (#5137).
 - **Revenue beside spending.** Open **Analytics** and switch from **Spending**
   to **Revenue** (#4901).
 - **The merchant's currency.** Amounts follow the merchant user's display

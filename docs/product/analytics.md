@@ -115,13 +115,14 @@ ink, and payments with no sale record take the second neutral ink — so the sta
 adds up to the Revenue tile instead of quietly leaving a class of money out. The
 chart passes `hideRefusals`: a refused payment is not a sale, and a Refusals
 column would read "Refusals 0" on every day. **By product** is the shared
-breakdown card the Sales page uses, fed by the same summary, so the two pages
-cannot disagree about what a product line says.
+breakdown card the Sales page's Products tab uses, fed by the same summary, so
+the two pages cannot disagree about what a product line says.
 
 The revenue side hides the Agent facet: the Sales reads are the merchant
 account's, not an agent's, so an agent filter there would name a control that
 changes nothing. A **View in Sales** link takes its place, opening the Sales
-page where every sale, its payer and its product live.
+page's Products tab (`/sales?tab=products`), where the same By product card
+lives; every sale is on that page's Overview tab and its payers on Payers.
 
 The revenue side's states are its own: one skeleton in the settled layout's
 shape while the read is in flight, the page's one error state with one retry if

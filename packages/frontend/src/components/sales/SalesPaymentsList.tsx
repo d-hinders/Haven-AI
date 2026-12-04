@@ -126,7 +126,7 @@ export interface SalesListControls {
 }
 
 /**
- * The payments list under the breakdowns: the list controls (#4960: search,
+ * The payments list under the by-day chart: the list controls (#4960: search,
  * and the Product, Payer and Recorded facets, in the shared `ListToolbar`),
  * the day-grouped ledger inside one Card, "Show N more" paging that asks for
  * exactly the next cursor, and the sentence that points to Transactions.

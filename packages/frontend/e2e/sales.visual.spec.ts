@@ -1,6 +1,7 @@
 /**
  * Visual regression for `/sales` (#4900, epic #4885): the Overview with a
- * period of payments, the first run before any sale, and the Products tab.
+ * period of payments, the first run before any sale, the Products tab and the
+ * Payers tab (#5137).
  *
  * The approved mockup (#4894, 2026-11-16) is the intent; #4908's review notes
  * said the consuming screens carry the baselines ("the new /design-system
@@ -8,14 +9,15 @@
  *
  * ── The capture matrix ───────────────────────────────────────────────────────
  *
- * Eight scenarios × two viewports, light only (the spec is not in the dark
- * project's `testMatch`) = sixteen baselines, `sales-<scenario>-<viewport>.png`
+ * Ten scenarios × two viewports, light only (the spec is not in the dark
+ * project's `testMatch`) = twenty baselines, `sales-<scenario>-<viewport>.png`
  * under
  * `e2e/__screenshots__/sales.visual.spec.ts/`:
  *
- *   - `overview` — tiles, the not-counted notice, the by-day chart, By product,
- *     By payer and the day-grouped ledger, from one fixture whose figures agree
- *     (`salesSummary` and `salesPayments`, `fixtures/haven-api.ts`).
+ *   - `overview` — tiles, the not-counted notice, the by-day chart and the
+ *     day-grouped ledger, from one fixture whose figures agree (`salesSummary`
+ *     and `salesPayments`, `fixtures/haven-api.ts`). Neither breakdown is here
+ *     (#5137): By product is on Products, By payer on Payers.
  *   - `overview-sek` — the same fixture for a SEK user (#4963): converted at
  *     today's rate, "≈" on the two totals.
  *   - `overview-stripe` — the same period plus two sales received at a
@@ -38,8 +40,15 @@
  *     key exists and the product list address reads `ok`, so all three steps
  *     are done, the count reads "3 of 3 done" and the card says the seller is
  *     connected. Still unpaid, so the first-run screen is still what shows.
- *   - `products` — the catalogue read OK: the table with exact USDC prices, the
- *     network, sales in the period and the freshness line.
+ *   - `products` — the By product card (#5137) above the product list; the
+ *     catalogue read OK: the table with exact USDC prices, the network, sales
+ *     in the period and the freshness line. The card's lines and the list's
+ *     sales column come from the same `salesSummary`.
+ *   - `products-subcent` (#5088's guard, moved with the card by #5137) — the
+ *     Products tab on the `overview-subcent` fixture: a By product line prints
+ *     its sub-cent part in USDC mode, `8,230.4526 USDC`.
+ *   - `payers` (#5137) — the Payers tab: the By payer card alone, with its
+ *     description and, at desktop, its Last paid column.
  *
  * Whole-page, as `analytics.visual.spec.ts` is: what is at risk is the
  * composition of the page, not one card.
@@ -55,7 +64,7 @@
  * ── The structural half (#2827) ──────────────────────────────────────────────
  *
  * Every `toHaveCount` below runs under `VISUAL_STRUCTURE_ONLY=1` on any
- * platform, where pixels are not compared. Both breakdown tables and the
+ * platform, where pixels are not compared. Each breakdown table and the
  * products table render twice (a `hidden lg:block` table and a `lg:hidden` row
  * list), so each assertion is scoped to the owning `data-testid` and to the
  * layout that is visible at that viewport, never a bare `.first()`.
@@ -93,7 +102,17 @@ const PIXEL_THRESHOLD = 0.02
 const ANCHOR_TIMEOUT_MS = 60_000
 
 interface Scenario {
-  name: 'overview' | 'overview-sek' | 'overview-stripe' | 'overview-subcent' | 'payment-stripe' | 'first-run' | 'first-run-progressed' | 'products'
+  name:
+    | 'overview'
+    | 'overview-sek'
+    | 'overview-stripe'
+    | 'overview-subcent'
+    | 'payment-stripe'
+    | 'first-run'
+    | 'first-run-progressed'
+    | 'products'
+    | 'products-subcent'
+    | 'payers'
   serve: SalesScenario
   /** Serve the SEK user (the converted Overview, #4963). */
   sek?: boolean
@@ -114,18 +133,17 @@ const SCENARIOS: Scenario[] = [
       await expect(page.getByTestId('sales-ledger')).toHaveCount(1)
       // The not-counted notice names the move once.
       await expect(page.getByText('Not counted:')).toHaveCount(1)
-      // By product renders twice (table from `lg`, rows below); one is visible.
-      const byProduct = page.getByTestId('sales-by-product')
-      await expect(byProduct).toHaveCount(1)
-      await expect(byProduct.getByText('Chat completion').filter({ visible: true })).toHaveCount(1)
+      // #5137: neither breakdown is on the Overview; the list follows the chart.
+      await expect(page.getByTestId('sales-by-product')).toHaveCount(0)
+      await expect(page.getByTestId('sales-by-payer')).toHaveCount(0)
       await expect(page.getByTestId('sales-ledger').getByText('No product recorded')).toHaveCount(1)
       void vp
     },
   },
   {
     // #4963: the same fixture as `overview` for a SEK user — every figure is
-    // converted at the fixture's SEK rate, the two totals carry "≈", rows and
-    // breakdown lines do not.
+    // converted at the fixture's SEK rate, the two totals carry "≈", rows do
+    // not.
     name: 'overview-sek',
     serve: 'overview',
     sek: true,
@@ -176,7 +194,6 @@ const SCENARIOS: Scenario[] = [
       // (the owner decision limits compact to Revenue): it must fit as well.
       await expect(page.getByTestId('stat-tile-average-sale')).toContainText('4,115.23 USDC')
       await expectFigureOnOneLine(page.getByTestId('stat-tile-average-sale'), 'Sales Average sale')
-      await expect(page.getByTestId('sales-by-product')).toContainText('8,230.4526 USDC')
     },
   },
   {
@@ -224,13 +241,61 @@ const SCENARIOS: Scenario[] = [
     serve: 'products-ok',
     path: '/sales?tab=products',
     async assert(page, vp) {
+      // #5137: the By product card sits above the product list. It renders
+      // twice (table from `lg`, rows below); one is visible.
+      const byProduct = page.getByTestId('sales-by-product')
+      await expect(byProduct).toHaveCount(1)
+      await expect(byProduct.getByText('Chat completion').filter({ visible: true })).toHaveCount(1)
+      await expect(byProduct.getByText('No product').filter({ visible: true })).toHaveCount(1)
       const table = page.getByTestId('sales-products-table')
       await expect(table).toHaveCount(1)
+      const cardBox = await byProduct.boundingBox()
+      const tableBox = await table.boundingBox()
+      expect(cardBox && tableBox && cardBox.y + cardBox.height <= tableBox.y, 'By product ends above the product list').toBe(true)
       await expect(page.getByTestId('sales-products-freshness')).toContainText('Read from inference.example.com · 4m ago')
       // The exact price, a token surface: $0.018 is not rounded to a cent here.
       await expect(table.getByText('0.018 USDC').filter({ visible: true })).toHaveCount(1)
       await expect(table.getByText('No longer offered').filter({ visible: true })).toHaveCount(1)
       void desktop(vp)
+    },
+  },
+  {
+    // #5088's sub-cent guard, moved with the By product card (#5137): a SEK
+    // user with no rate served is in USDC mode, and a product line's revenue
+    // keeps its sub-cent part.
+    name: 'products-subcent',
+    serve: 'overview-subcent',
+    sek: true,
+    path: '/sales?tab=products',
+    async assert(page) {
+      const byProduct = page.getByTestId('sales-by-product')
+      await expect(byProduct).toHaveCount(1)
+      await expect(byProduct).toContainText('8,230.4526 USDC')
+      await expect(byProduct).not.toContainText('\u2248')
+      await expect(byProduct).not.toContainText('kr')
+      await expect(page.getByTestId('sales-products-table')).toHaveCount(1)
+    },
+  },
+  {
+    // #5137: the Payers tab — the By payer card alone, for the whole period.
+    name: 'payers',
+    serve: 'overview',
+    path: '/sales?tab=payers',
+    async assert(page, vp) {
+      await expect(page.getByRole('tab', { name: 'Payers' })).toHaveAttribute('aria-selected', 'true')
+      const byPayer = page.getByTestId('sales-by-payer')
+      await expect(byPayer).toHaveCount(1)
+      await expect(byPayer).toContainText('one buyer can appear as more than one wallet')
+      // It renders twice (table from `lg`, rows below); one is visible.
+      await expect(byPayer.getByText('Lumen Research').filter({ visible: true })).toHaveCount(1)
+      await expect(byPayer.getByText('Wallet', { exact: true }).filter({ visible: true })).toHaveCount(1)
+      if (desktop(vp)) {
+        await expect(byPayer.getByRole('columnheader', { name: 'Last paid' })).toBeVisible()
+      }
+      // Nothing of the Overview or the Products tab is on it.
+      await expect(page.getByTestId('sales-tiles')).toHaveCount(0)
+      await expect(page.getByTestId('sales-by-product')).toHaveCount(0)
+      await expect(page.getByTestId('sales-ledger')).toHaveCount(0)
     },
   },
 ]

@@ -236,6 +236,7 @@ function SalesPage({ account }: { account: NonNullable<ReturnType<typeof useMerc
           range={range}
           currency={currency}
           chainId={account.chain_id}
+          byProduct={!ever.loading && !firstRun}
           onOpenSetup={() => setTab('setup')}
         />
       ) : tab === 'payers' ? (

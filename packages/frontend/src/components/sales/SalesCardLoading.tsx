@@ -24,7 +24,7 @@ export function SalesCardLoading({
   return (
     <Card hover={false} className="overflow-hidden">
       <Card.Header as="h2" title={title} description={description} />
-      <div role="status" aria-busy="true" aria-live="polite" aria-label={label} className="space-y-3 p-5" data-testid={testId}>
+      <div role="status" aria-busy="true" aria-label={label} className="space-y-3 p-5" data-testid={testId}>
         <Skeleton variant="text" className="h-4 w-full" />
         <Skeleton variant="text" className="h-4 w-full" />
         <Skeleton variant="text" className="h-4 w-2/3" />

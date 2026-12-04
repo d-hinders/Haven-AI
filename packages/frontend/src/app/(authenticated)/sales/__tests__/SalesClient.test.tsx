@@ -769,12 +769,28 @@ describe('the Payers tab (#5137)', () => {
   })
 
   it('leaves the Products tab as it was in first run: its product list, and no By product card', async () => {
-    serve({ everPaid: false, summary: QUIET })
-    await openTab('products')
-    expect(await screen.findByTestId('sales-products-none')).toBeTruthy()
-    await act(async () => {})
-    expect(screen.queryByTestId('sales-by-product')).toBeNull()
-    expect(screen.queryByText('No sales yet')).toBeNull()
+    // The summary deliberately carries product lines: the card is held back by
+    // first run itself, not by an empty answer.
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      serve({ everPaid: false })
+      await openTab('products')
+      expect(screen.queryByTestId('sales-by-product-skeleton')).toBeNull()
+      expect(await screen.findByTestId('sales-products-none')).toBeTruthy()
+      await act(async () => {})
+      expect(screen.queryByTestId('sales-by-product')).toBeNull()
+      expect(screen.queryByTestId('sales-by-product-skeleton')).toBeNull()
+      expect(screen.queryByText('No sales yet')).toBeNull()
+      // And no live re-read of the summary for an account with no sales.
+      const before = callsTo('/merchant-sales/summary').length
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_500)
+      })
+      expect(callsTo('/merchant-sales/summary').length).toBe(before)
+      expect(screen.queryByTestId('sales-by-product')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('follows a new payment without a reload: the read is live, as the Overview one is (#5012)', async () => {

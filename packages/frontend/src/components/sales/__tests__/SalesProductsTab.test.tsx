@@ -277,6 +277,18 @@ describe('the By product card (#5137)', () => {
     expect(within(screen.getByTestId('sales-products-tab')).getByTestId('sales-by-product')).toBe(card)
   })
 
+  it('keeps the product list warning first on the tab, above By product, and names the product list', async () => {
+    await renderTab(catalogue({ data: { ...OK, last_read_status: 'unreachable' } }))
+    const card = await screen.findByTestId('sales-by-product')
+    const notice = screen.getByTestId('sales-products-unreachable')
+    // The warning dot on the tab points here, so the reason is read before the revenue table.
+    expect(notice.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(card.compareDocumentPosition(screen.getByTestId('sales-products-table')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    // The card under the notice is By product, so the notice says which list it means.
+    expect(notice.textContent).toContain('The product list is from the last good read, and sales keep counting.')
+    expect(notice.textContent).not.toContain('This list')
+  })
+
   it('keeps the folded Other line and No product, which are not in the product list', async () => {
     mockGet.mockResolvedValue({
       ...SUMMARY,
@@ -328,6 +340,18 @@ describe('the By product card (#5137)', () => {
     const fmt = (v: number) => new Intl.NumberFormat('sv-SE', { style: 'currency', currency: 'SEK' }).format(v)
     expect(card.textContent).toContain(fmt(10))
     expect(card.textContent).not.toContain('≈')
+  })
+
+  it('shows no By product card in any state while the account has never been paid: no skeleton, no error card', async () => {
+    mockGet.mockReset().mockRejectedValue(new Error('down'))
+    render(
+      <SalesProductsTab catalogue={catalogue()} range={RANGE} currency="USD" chainId={8453} byProduct={false} onOpenSetup={vi.fn()} />,
+    )
+    expect(screen.queryByTestId('sales-by-product-skeleton')).toBeNull()
+    await act(async () => {})
+    expect(screen.queryByTestId('sales-by-product-error')).toBeNull()
+    expect(screen.queryByTestId('sales-by-product')).toBeNull()
+    expect(screen.getByTestId('sales-products-tab')).toBeTruthy()
   })
 })
 

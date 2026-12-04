@@ -152,7 +152,7 @@ export function SalesPayersTab({
         <div data-testid="sales-payers-empty-period">
           <EmptyState
             title="No payers in this period"
-            body="Nothing reached your Sales account in these days. A longer period may reach further back."
+            body="No one paid your Sales account in these days. A longer period may reach further back."
           />
         </div>
       </div>

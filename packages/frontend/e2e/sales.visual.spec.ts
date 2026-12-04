@@ -142,8 +142,8 @@ const SCENARIOS: Scenario[] = [
   },
   {
     // #4963: the same fixture as `overview` for a SEK user — every figure is
-    // converted at the fixture's SEK rate, the two totals carry "≈", rows and
-    // breakdown lines do not.
+    // converted at the fixture's SEK rate, the two totals carry "≈", rows do
+    // not.
     name: 'overview-sek',
     serve: 'overview',
     sek: true,

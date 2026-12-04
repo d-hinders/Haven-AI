@@ -199,6 +199,70 @@ function ProductsTable({
   )
 }
 
+interface ProductListWarning {
+  view: string
+  headline: string
+  text: string
+  setup: boolean
+}
+
+/**
+ * The warning a product list that needs attention carries: the same states that
+ * put the warning dot on the Products tab. It renders FIRST on the tab, above
+ * the By product card (#5137), so whoever follows the dot reads the reason
+ * before anything else; it says "the product list" because the card under it
+ * is no longer the list.
+ */
+function productListWarning(
+  data: SalesCatalogue | null,
+  merchantAccount: { name: string; chain_id: number } | null,
+): ProductListWarning | null {
+  if (data === null) return null
+  const view = catalogueView(data)
+  // #4985: a seller that answers 404 or 410 at `/.well-known/x402` has no
+  // product list. The guard records every non-200 as `http_status` with detail
+  // `HTTP <n>`, and the catalogue composes `last_read_detail` as
+  // `${reason}: ${detail}` — so these two exact strings are the no-product-list
+  // case. Every other `unreachable` is an outage and keeps the outage copy.
+  const noProductList =
+    view === 'unreachable' &&
+    (data.last_read_detail === 'http_status: HTTP 404' || data.last_read_detail === 'http_status: HTTP 410')
+
+  const warning: Omit<ProductListWarning, 'view'> | null =
+    view === 'mismatch'
+      ? {
+          headline: 'Your seller isn’t set up for this Sales account.',
+          text: mismatchText(data, merchantAccount),
+          setup: false,
+        }
+      : view === 'unreachable'
+        ? noProductList
+          ? {
+              headline: 'Haven reached that address, but there is no product list at /.well-known/x402.',
+              text: 'The product list is from the last good read, and sales keep counting.',
+              setup: true,
+            }
+          : {
+              headline: 'Haven couldn’t read your seller just now.',
+              text: 'The address didn’t answer. The product list is from the last good read, and sales keep counting. Haven tries again every 15 minutes.',
+              setup: false,
+            }
+        : view === 'malformed'
+          ? {
+              headline: 'Haven found something at that address, but it isn’t a product list Haven can read.',
+              text: 'The product list is from the last good read, and sales keep counting. Check that the address is where your seller runs.',
+              setup: true,
+            }
+          : view === 'refused'
+            ? {
+                headline: 'Haven can’t read that address.',
+                text: 'Use the public https address of your seller, without a port or login. Sales keep counting.',
+                setup: true,
+              }
+            : null
+  return warning ? { view, ...warning } : null
+}
+
 const BY_PRODUCT_DESCRIPTION = 'What sold, ranked by revenue.'
 
 /**
@@ -286,6 +350,7 @@ export function SalesProductsTab({
   range,
   currency,
   chainId,
+  byProduct = true,
   onOpenSetup,
 }: {
   catalogue: UseMerchantCatalogueResult
@@ -293,13 +358,36 @@ export function SalesProductsTab({
   currency: SalesCurrency
   /** The Sales account's chain: it decides whether USDC is the display currency itself. */
   chainId: number | null
+  /**
+   * False until the account is known to have been paid. In first run the tab
+   * is as it was before #5137: no By product card in any state (no skeleton,
+   * no could-not-load card) and no live re-read.
+   */
+  byProduct?: boolean
   onOpenSetup: () => void
 }) {
-  const summary = useSalesSummary(range, undefined, { live: true })
+  const { merchantAccount } = useMerchantServicesContext()
+  const summary = useSalesSummary(range, undefined, { live: byProduct })
   const money: SalesMoney = { currency, chainId, rates: summary.data?.usdc_rates ?? undefined }
+  const warning = catalogue.failed ? null : productListWarning(catalogue.data, merchantAccount)
   return (
     <div className="mt-6 space-y-4" data-testid="sales-products-tab">
-      <ByProduct summary={summary} money={money} />
+      {warning ? (
+        <div data-testid={`sales-products-${warning.view}`}>
+          <NoticeRow
+            action={
+              warning.setup ? (
+                <Button variant="ghost" size="sm" onClick={onOpenSetup}>
+                  Go to Setup
+                </Button>
+              ) : undefined
+            }
+          >
+            <strong className="font-semibold text-[var(--v2-ink)]">{warning.headline}</strong> {warning.text}
+          </NoticeRow>
+        </div>
+      ) : null}
+      {byProduct ? <ByProduct summary={summary} money={money} /> : null}
       <ProductList catalogue={catalogue} range={range} summary={summary.data} onOpenSetup={onOpenSetup} />
     </div>
   )
@@ -317,7 +405,6 @@ function ProductList({
   summary: SalesSummary | null
   onOpenSetup: () => void
 }) {
-  const { merchantAccount } = useMerchantServicesContext()
   const [readError, setReadError] = useState<string | null>(null)
   const days = salesRangeDays(range)
 
@@ -371,66 +458,8 @@ function ProductList({
     )
   }
 
-  // #4985: a seller that answers 404 or 410 at `/.well-known/x402` has no
-  // product list. The guard records every non-200 as `http_status` with detail
-  // `HTTP <n>`, and the catalogue composes `last_read_detail` as
-  // `${reason}: ${detail}` — so these two exact strings are the no-product-list
-  // case. Every other `unreachable` is an outage and keeps the outage copy.
-  const noProductList =
-    view === 'unreachable' &&
-    (data.last_read_detail === 'http_status: HTTP 404' || data.last_read_detail === 'http_status: HTTP 410')
-
-  const warning: { headline: string; text: string; setup: boolean } | null =
-    view === 'mismatch'
-      ? {
-          headline: 'Your seller isn’t set up for this Sales account.',
-          text: mismatchText(data, merchantAccount),
-          setup: false,
-        }
-      : view === 'unreachable'
-        ? noProductList
-          ? {
-              headline: 'Haven reached that address, but there is no product list at /.well-known/x402.',
-              text: 'This list is from the last good read, and sales keep counting.',
-              setup: true,
-            }
-          : {
-              headline: 'Haven couldn’t read your seller just now.',
-              text: 'The address didn’t answer. This list is from the last good read, and sales keep counting. Haven tries again every 15 minutes.',
-              setup: false,
-            }
-        : view === 'malformed'
-          ? {
-              headline: 'Haven found something at that address, but it isn’t a product list Haven can read.',
-              text: 'This list is from the last good read, and sales keep counting. Check that the address is where your seller runs.',
-              setup: true,
-            }
-          : view === 'refused'
-            ? {
-                headline: 'Haven can’t read that address.',
-                text: 'Use the public https address of your seller, without a port or login. Sales keep counting.',
-                setup: true,
-              }
-            : null
-
   return (
     <>
-      {warning ? (
-        <div data-testid={`sales-products-${view}`}>
-          <NoticeRow
-            action={
-              warning.setup ? (
-                <Button variant="ghost" size="sm" onClick={onOpenSetup}>
-                  Go to Setup
-                </Button>
-              ) : undefined
-            }
-          >
-            <strong className="font-semibold text-[var(--v2-ink)]">{warning.headline}</strong> {warning.text}
-          </NoticeRow>
-        </div>
-      ) : null}
-
       <Card hover={false} className="overflow-hidden">
         <Card.Header
           as="h2"

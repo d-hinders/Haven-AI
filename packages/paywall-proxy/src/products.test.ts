@@ -3,7 +3,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { ProductsFileError, RECEIPT_LINE_MAX, loadProductsFile, parseProducts } from './products.js'
+import {
+  ProductsFileError,
+  RECEIPT_LINE_MAX,
+  assertRoutesNotReserved,
+  loadProductsFile,
+  parseProducts,
+  parseProductsFile,
+  readProductsFile,
+} from './products.js'
 
 const product = {
   id: 'opper-gpt-6-sol-1k',
@@ -19,6 +27,17 @@ const file = (products: unknown[], extra: Record<string, unknown> = {}) => ({ ve
 function problems(raw: unknown): string[] {
   try {
     parseProducts(raw)
+  } catch (err) {
+    if (err instanceof ProductsFileError) return [...err.problems]
+    throw err
+  }
+  return []
+}
+
+/** The problems with a whole products file, free routes included. */
+function fileProblems(raw: unknown): string[] {
+  try {
+    parseProductsFile(raw)
   } catch (err) {
     if (err instanceof ProductsFileError) return [...err.problems]
     throw err
@@ -193,5 +212,106 @@ describe('the Haven-run Opper demo products file (#4892)', () => {
       expect(product.description).toMatch(/^Internal technical demo run by Haven on Base Sepolia/)
       expect(product.price > 0n).toBe(true)
     }
+  })
+})
+
+/**
+ * #5149: the load refuses a "*" in a route and a route served at one of the
+ * proxy's own paths. These cases replaced the characterization block that
+ * pinned the old behaviour (the commit before this one): each of them loaded
+ * before, on purpose changed here.
+ */
+describe('a "*" in a route is refused, naming the route (#5149)', () => {
+  const lookup = { id: 'lookup', route: 'GET /v1/lookup', price: '20000', description: 'One lookup.' }
+  const refusal = (route: string): string =>
+    `"route" "${route}" has a "*": there is no wildcard, so a route is one exact path and "*" would match only itself; list each path, or use a whole-segment parameter written "{name}"`
+
+  it('refuses a product whose path contains "*"', () => {
+    expect(problems(file([{ ...lookup, route: 'GET /v1/*' }]))).toEqual([`product "lookup": ${refusal('GET /v1/*')}`])
+    expect(problems(file([{ ...lookup, route: 'GET /v1/items/a*b' }]))).toEqual([
+      `product "lookup": ${refusal('GET /v1/items/a*b')}`,
+    ])
+  })
+
+  it('refuses a free route whose path contains "*"', () => {
+    expect(fileProblems(file([lookup], { free_routes: [{ route: 'GET /docs/*' }] }))).toEqual([
+      `free route "GET /docs/*": ${refusal('GET /docs/*')}`,
+    ])
+  })
+
+  it('still accepts a route with no "*", parameters included', () => {
+    expect(fileProblems(file([{ ...lookup, route: 'GET /v1/items/{id}' }], { free_routes: [{ route: 'GET /docs' }] }))).toEqual([])
+  })
+})
+
+describe("a route served at one of the proxy's own paths is refused (#5149)", () => {
+  const lookup = { id: 'lookup', route: 'GET /v1/lookup', price: '20000', description: 'One lookup.' }
+
+  /** The problems `assertRoutesNotReserved` reports for a file under a BASE_PATH. */
+  function reserved(raw: unknown, basePath = ''): string[] {
+    const parsed = parseProductsFile(raw)
+    try {
+      assertRoutesNotReserved(parsed.products, parsed.freeRoutes, basePath)
+    } catch (err) {
+      if (err instanceof ProductsFileError) return [...err.problems]
+      throw err
+    }
+    return []
+  }
+
+  it('the file alone still parses: the refusal needs BASE_PATH, so it is made where both are known', () => {
+    expect(fileProblems(file([{ ...lookup, route: 'GET /healthz' }]))).toEqual([])
+  })
+
+  it('refuses a product on /healthz and on the discovery path, naming the route and the path', () => {
+    expect(reserved(file([{ ...lookup, route: 'GET /healthz' }]))).toEqual([
+      'product "lookup": route "GET /healthz" is served at /healthz, a path the proxy answers itself (its health check): a GET request for /healthz would never reach this route; use another path',
+    ])
+    expect(reserved(file([{ ...lookup, route: 'GET /.well-known/x402' }]))).toEqual([
+      'product "lookup": route "GET /.well-known/x402" is served at /.well-known/x402, a path the proxy answers itself (the discovery document): a GET request for /.well-known/x402 would never reach this route; use another path',
+    ])
+  })
+
+  it('refuses a free route on /healthz', () => {
+    expect(reserved(file([lookup], { free_routes: [{ route: 'GET /healthz' }] }))).toEqual([
+      'free route "GET /healthz": route "GET /healthz" is served at /healthz, a path the proxy answers itself (its health check): a GET request for /healthz would never reach this route; use another path',
+    ])
+  })
+
+  it('compares the served path: BASE_PATH=/.well-known with the route /x402 collides', () => {
+    expect(reserved(file([{ ...lookup, route: 'GET /x402' }]), '/.well-known')).toEqual([
+      'product "lookup": route "GET /x402" is served at /.well-known/x402 (BASE_PATH "/.well-known" + the route\'s path), a path the proxy answers itself (the discovery document): a GET request for /.well-known/x402 would never reach this route; use another path',
+    ])
+    // The same route with no BASE_PATH is an ordinary path.
+    expect(reserved(file([{ ...lookup, route: 'GET /x402' }]))).toEqual([])
+  })
+
+  it('BASE_PATH=/healthz with the route / collides, because the bare BASE_PATH serves it', () => {
+    expect(reserved(file([{ ...lookup, route: 'GET /' }]), '/healthz')).toEqual([
+      'product "lookup": route "GET /" is served at /healthz (the bare BASE_PATH "/healthz"), a path the proxy answers itself (its health check): a GET request for /healthz would never reach this route; use another path',
+    ])
+  })
+
+  it('refuses only the method the proxy answers there: another method on the path reaches the route', () => {
+    expect(reserved(file([{ ...lookup, route: 'POST /healthz' }]))).toEqual([])
+    expect(reserved(file([{ ...lookup, route: 'POST /.well-known/x402' }]))).toEqual([])
+    expect(reserved(file([{ ...lookup, route: 'DELETE /x402' }]), '/.well-known')).toEqual([])
+    expect(reserved(file([lookup], { free_routes: [{ route: 'POST /healthz' }] }))).toEqual([])
+  })
+
+  it('does not refuse a route that is only near a reserved path', () => {
+    // Under a BASE_PATH, /healthz is served at /api/healthz, which is reachable.
+    expect(reserved(file([{ ...lookup, route: 'GET /healthz' }]), '/api')).toEqual([])
+    expect(reserved(file([{ ...lookup, route: 'GET /healthz/deep' }]))).toEqual([])
+    expect(reserved(file([{ ...lookup, route: 'GET /v1/healthz' }]))).toEqual([])
+    // A parameter serves every other value of the segment.
+    expect(reserved(file([{ ...lookup, route: 'GET /{page}' }]))).toEqual([])
+  })
+})
+
+describe('the example products file gives nothing away (#5149)', () => {
+  it('lists no free route', () => {
+    const example = fileURLToPath(new URL('../products.example.json', import.meta.url))
+    expect(readProductsFile(example).freeRoutes).toEqual([])
   })
 })

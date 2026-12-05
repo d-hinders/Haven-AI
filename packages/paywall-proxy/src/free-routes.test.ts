@@ -7,6 +7,9 @@
  * (`parseProductsFile`, `assertUpstreamsConfigured`, `assertFreeRoutesConfigured`),
  * which is the same path `startProxy` and `haven-paywall-proxy check` take.
  */
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   DEFAULT_FREE_ROUTE_RATE_PER_MINUTE,
@@ -521,5 +524,79 @@ describe('the products file shape (#5130)', () => {
     const file = parsed({ version: 1, products: [CHAT_PRODUCT] })
     expect(file.freeRoutes).toEqual([])
     expect(file.products).toHaveLength(1)
+  })
+})
+
+describe("startup refuses what the load refuses, and the example file forwards nothing unpaid (#5149)", () => {
+  it('the proxy does not start with a "*" route', async () => {
+    await expect(
+      startHarness({ products: [{ id: 'any', route: 'GET /v1/*', price: '20000', description: 'Anything.' }] }),
+    ).rejects.toThrow('has a "*": there is no wildcard')
+  })
+
+  it('the proxy does not start with a product or a free route on /healthz, and opens no store first', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'paywall-reserved-'))
+    try {
+      await expect(
+        startHarness({ dir, products: [{ id: 'health', route: 'GET /healthz', price: '20000', description: 'Health.' }] }),
+      ).rejects.toThrow('route "GET /healthz" is served at /healthz, a path the proxy answers itself')
+      // The refusal comes before the payments store is opened.
+      expect(existsSync(join(dir, 'payments.sqlite'))).toBe(false)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+    await expect(startHarness({ freeRoutes: [{ route: 'GET /healthz' }] })).rejects.toThrow(
+      'free route "GET /healthz": route "GET /healthz" is served at /healthz',
+    )
+  })
+
+  it('the proxy does not start when BASE_PATH + route is the discovery path', async () => {
+    const products = [{ id: 'doc', route: 'GET /x402', price: '20000', description: 'A document.' }]
+    await expect(startHarness({ products, env: { BASE_PATH: '/.well-known' } })).rejects.toThrow(
+      'route "GET /x402" is served at /.well-known/x402',
+    )
+    // Control: the same file with no BASE_PATH starts and sells the route.
+    h = await startHarness({ products })
+    expect((await fetch(`${h.base}/x402`)).status).toBe(402)
+  })
+
+  it('a POST product on /healthz and on the discovery path starts and is sold: the proxy answers only GET there', async () => {
+    h = await startHarness({
+      products: [
+        { id: 'health-post', route: 'POST /healthz', price: '20000', description: 'A POST on the health path.' },
+        { id: 'doc-post', route: 'POST /.well-known/x402', price: '20000', description: 'A POST on the discovery path.' },
+      ],
+    })
+    const post = (path: string): Promise<Response> =>
+      fetch(`${h.base}${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
+    expect((await post('/healthz')).status).toBe(402)
+    expect((await post('/.well-known/x402')).status).toBe(402)
+    // The proxy's own answers on GET are untouched.
+    expect((await fetch(`${h.base}/healthz`)).status).toBe(200)
+    expect((await fetch(`${h.base}/.well-known/x402`)).status).toBe(200)
+  })
+
+  it('the example file, copied unchanged onto a keyed upstream, forwards no request without payment', async () => {
+    const example = JSON.parse(readFileSync(new URL('../products.example.json', import.meta.url), 'utf8')) as {
+      products: ProductFixture[]
+      free_routes?: FreeRouteFixture[]
+    }
+    h = await startHarness({ products: example.products, freeRoutes: example.free_routes })
+    // The harness's default upstream carries a key, as the quickstart's does.
+    expect(h.env.UPSTREAM_API_KEY).toBe(UPSTREAM_KEY)
+
+    // The route the example used to list as free, then every route it lists.
+    expect((await fetch(`${h.base}/v1/status`)).status).toBe(404)
+    for (const product of example.products) {
+      const [method, path] = product.route.split(' ') as [string, string]
+      const res = await fetch(`${h.base}${path}`, {
+        method,
+        ...(method === 'GET'
+          ? {}
+          : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(product.input_example ?? {}) }),
+      })
+      expect(res.status, product.route).toBe(402)
+    }
+    expect(h.upstream.seen).toEqual([])
   })
 })

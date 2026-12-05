@@ -76,7 +76,13 @@ import {
 } from '@haven_ai/merchant-payments'
 import { ConfigError, DEFAULT_UPSTREAM, loadConfig, type ProxyConfig, type UpstreamConfig } from './config.js'
 import { buildUpstreamHeaders, classifyUpstreamStatus, upstreamUrl } from './forward.js'
-import { assertFreeRoutesConfigured, assertUpstreamsConfigured, readProductsFile, ProductsFileError } from './products.js'
+import {
+  assertFreeRoutesConfigured,
+  assertRoutesNotReserved,
+  assertUpstreamsConfigured,
+  readProductsFile,
+  ProductsFileError,
+} from './products.js'
 import { openSalesOutbox } from './sales-outbox.js'
 import type { SalesSettings } from './sales.js'
 import { StoreLockedError } from './sqlite-store.js'
@@ -267,6 +273,8 @@ function checkProducts(env: Readonly<Record<string, string | undefined>>, config
     if (config !== undefined) {
       assertUpstreamsConfigured(file.products, Object.keys(config.upstreams), file.freeRoutes)
       assertFreeRoutesConfigured(file.freeRoutes, config.upstreams)
+      // #5149: the same answer startup gives, on the served path (BASE_PATH + route).
+      assertRoutesNotReserved(file.products, file.freeRoutes, config.basePath)
     }
     const ids = file.products.map((product) => product.id).join(', ')
     const freeCount = file.freeRoutes.length

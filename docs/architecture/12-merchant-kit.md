@@ -221,7 +221,7 @@ nobody.
 | `version` | Yes | The products-file schema version. `1` is the only version. An unknown version refuses startup. |
 | `products[].id` | Yes | Stable, unique, lower-case identifier. It is the `product_id` in the sale record and the key the discovery document lists. |
 | `products[].name` | No | Human name. When present it is the sale record's `product_name`; when absent the proxy sends the `id`. Part of the receipt line (section 11), so it is under the same character rule as `description`. |
-| `products[].route` | Yes | `METHOD /path`, matched against the request's method and path after the proxy's base path. A product is selected by its route. A whole segment written `{name}` is a path parameter, so one product can sell a family of paths such as `GET /v1/items/{id}` (section 3, *Path parameters*, #5129); a route with no brace is matched exactly, as before. The discovery document lists it with the base path in front, so the listed route is the one a buyer calls (#5034). |
+| `products[].route` | Yes | `METHOD /path`, matched against the request's method and path after the proxy's base path. A product is selected by its route. A whole segment written `{name}` is a path parameter, so one product can sell a family of paths such as `GET /v1/items/{id}` (section 3, *Path parameters*, #5129); a route with no brace is matched exactly, as before. A `*` in the path is refused when the file is loaded, and a `GET` route served at one of the proxy's own paths is refused when the file and the base path are both known (*Refused routes*, #5149). The discovery document lists it with the base path in front, so the listed route is the one a buyer calls (#5034). |
 | `products[].model` | No | When present, the request body's `model` must equal it, or the request is refused before settlement. This is how an inference product is pinned to one model. |
 | `products[].price` | Yes | The price in whole atomic USDC units, as a decimal string. USDC has 6 decimals, so `"10000"` is $0.01. Never a float and never a dollar string: a JSON number is refused, because a float cannot represent every atomic amount exactly. |
 | `products[].output_token_cap` | No | The maximum output tokens one purchase buys. Required for an inference product; absent for a product that is not token-priced. |
@@ -343,6 +343,29 @@ again with its proof on `/v1/items/2` and is forwarded there once, and it still
 buys one delivered call of that product (section 6). Binding it would need a
 place to keep the path, and the store's schema has no migration path (#5032).
 
+### Refused routes (#5149)
+
+Two things a route may not be, for a product and for a free route alike. Both
+were accepted before #5149 and then did something other than what the merchant
+wrote.
+
+- **A `*` in the path.** The matcher has no wildcard, so `GET /v1/*` was the
+  one literal path `/v1/*`. `readRoute` refuses it, naming the route.
+- **A path the proxy answers itself.** The handler answers `GET /healthz` and
+  `GET` (and `HEAD`, which no route can have) on `/.well-known/x402` before it
+  matches a route, so a `GET` route served there is never reached. A route
+  there with another method is reached and is not refused.
+  `assertRoutesNotReserved` compares the route's method, and the path it is
+  served at, the base path followed by the route's path (and the bare base
+  path for the route `/`), with those two. That needs the settings as well as
+  the file: `BASE_PATH=/.well-known` with the route `/x402` collides and the
+  file alone cannot show it. So the refusal is made where both are known, in
+  `startProxy` (before the store is opened) and `check`'s products line, beside
+  the upstream refusals. The route `GET /` under a reserved base path was still
+  served at the base path with a trailing slash; it is refused all the same.
+  A route with a parameter in that position is not refused,
+  because it serves every other value.
+
 ### Free routes (#5130)
 
 A merchant whose API has both paid and unpaid routes — a status route, a list
@@ -363,7 +386,10 @@ version 2: the file's other keys are unchanged, and an older image given a file
 that carries it refuses startup (it refuses an unknown top-level field). Each
 entry is `{ "route": "METHOD /path", "upstream"?: name, "rate_per_minute"?: n }`.
 There is no wildcard and no "forward everything else" setting: a path that is
-neither a product nor a listed free route is still answered 404.
+neither a product nor a listed free route is still answered 404. A free route
+goes through the same two refusals as a product's route (*Refused routes*,
+#5149). The example products file lists no free route, so a merchant who copies
+it and edits only the products forwards nothing unpaid.
 
 **Matching as one set.** Free routes and products go through the same matcher
 (section 3, *Path parameters*). A free route and a product on the same method and
@@ -2164,7 +2190,7 @@ What the merchant runs:
   runs with the proxy stopped before real traffic. It prints one line per check
   (`ok`, `fail`, `skipped` or `not verified`, and a reason in words) for the
   settings (the same `loadConfig` refusal startup makes), the products file (the
-  same `loadProductsFile`, then the upstream cross-check of §7), the RPC's `eth_chainId` against `NETWORK`, the
+  same `loadProductsFile`, then the upstream cross-check of §7, the free-route rule and the reserved-path refusal of §3, *Refused routes*), the RPC's `eth_chainId` against `NETWORK`, the
   upstream (one authenticated `GET` to `UPSTREAM_CHECK_PATH`, and one line per
   named upstream to its own check path, classified by the
   live path's own `classifyUpstreamStatus`, so a refused key is named before a

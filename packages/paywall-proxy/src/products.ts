@@ -10,6 +10,7 @@
  * under #5129's rules.
  */
 import { readFileSync } from 'node:fs'
+import { DISCOVERY_PATH } from './discovery.js'
 import { InputSchemaCompileError, inputValidatorFor } from './input-schema.js'
 
 /** The receipt reader accepts at most this many characters in a line and refuses these characters. */
@@ -285,6 +286,13 @@ function readRoute(route: unknown): { method: HttpMethod; path: string; segments
   }
   const method = match[1] as HttpMethod
   const path = match[2]!
+  // #5149: a "*" is matched as the literal character, so `GET /v1/*` would
+  // load and then answer on the one path `/v1/*`. Refused, naming the route.
+  if (path.includes('*')) {
+    return {
+      problem: `"route" "${route}" has a "*": there is no wildcard, so a route is one exact path and "*" would match only itself; list each path, or use a whole-segment parameter written "{name}"`,
+    }
+  }
   // #5129: a `{name}` segment is a path parameter; a brace anywhere else is refused.
   const read = readRoutePath(path)
   if ('problem' in read) return { problem: read.problem }
@@ -663,6 +671,65 @@ export function assertFreeRoutesConfigured(
       `free route "${free.route}" has a path parameter and its upstream "${name}" carries the merchant's key: a free route on a keyed upstream may not have a path parameter, because anyone could walk through ids in the path with the merchant's key and pay nothing`,
     )
   }
+  if (problems.length > 0) throw new ProductsFileError(problems)
+}
+
+/**
+ * What the proxy answers itself, before any route is matched (#5149): the
+ * health check and the discovery document. Both sit outside `BASE_PATH`. The
+ * handler answers them for `GET` (and `HEAD` on the discovery path, which is
+ * not a method a route can have); any other method there reaches the routes.
+ */
+export const RESERVED_PATHS: ReadonlyArray<{ method: HttpMethod; path: string; what: string }> = [
+  { method: 'GET', path: '/healthz', what: 'its health check' },
+  { method: 'GET', path: DISCOVERY_PATH, what: 'the discovery document' },
+]
+
+/**
+ * The paths a route is served at: `BASE_PATH` + the route's path. The route
+ * `/` under a `BASE_PATH` is also served at the bare `BASE_PATH`, because the
+ * handler reads an empty remainder as `/`.
+ */
+function servedPaths(routePath: string, basePath: string): string[] {
+  const served = [`${basePath}${routePath}`]
+  if (basePath !== '' && routePath === '/') served.push(basePath)
+  return served
+}
+
+/**
+ * #5149: refuse a product or a free route that is served at one of the proxy's
+ * own paths with the method the proxy answers there, naming the route and the
+ * path. The handler answers those before it matches a route, so such a route
+ * would load and not be served there. A route there with another method is
+ * reached, and is not refused. Under a bare `BASE_PATH` the route `/` is also
+ * served at `BASE_PATH/`, which the handler does reach; it is refused all the
+ * same, because a `GET` request for the bare `BASE_PATH` gets the proxy's own
+ * answer and not the route.
+ * The comparison is on the SERVED path, which needs `BASE_PATH` as well as the
+ * file: `BASE_PATH=/.well-known` with the route `/x402` collides, and the file
+ * alone cannot show it. A route with a parameter is not refused: it serves
+ * every other value of that segment.
+ */
+export function assertRoutesNotReserved(
+  products: readonly Product[],
+  freeRoutes: readonly FreeRoute[],
+  basePath: string,
+): void {
+  const problems: string[] = []
+  const check = (what: string, route: string, method: HttpMethod, routePath: string): void => {
+    for (const served of servedPaths(routePath, basePath)) {
+      const reserved = RESERVED_PATHS.find((entry) => entry.method === method && entry.path === served)
+      if (reserved === undefined) continue
+      const under =
+        basePath === '' ? '' : served === basePath ? ` (the bare BASE_PATH "${basePath}")` : ` (BASE_PATH "${basePath}" + the route's path)`
+      problems.push(
+        `${what}: route "${route}" is served at ${served}${under}, a path the proxy answers itself (${reserved.what}): a ${method} request for ${served} would never reach this route; use another path`,
+      )
+      return
+    }
+  }
+  for (const product of products) check(`product "${product.id}"`, product.route, product.method, product.path)
+  for (const free of freeRoutes) check(`free route "${free.route}"`, free.route, free.method, free.path)
   if (problems.length > 0) throw new ProductsFileError(problems)
 }
 

@@ -348,7 +348,7 @@ product and the field.
 | `version` | Yes | The products-file schema version. `1` is the only version. |
 | `products[].id` | Yes | Stable, unique, lower-case identifier. It is the key the discovery document lists. |
 | `products[].name` | No | Human name. When absent the document omits it; the receipt line and the sale record use the `id`. |
-| `products[].route` | Yes | `METHOD /path`, matched against the request's method and path after `BASE_PATH`. A whole segment written `{name}` is a path parameter, so one product can sell a family of paths such as `GET /v1/items/{id}` ([Path parameters](#path-parameters)). A route with no brace is matched exactly, as before. The discovery document lists it with `BASE_PATH` in front, so the listed route is how a buyer calls the product. |
+| `products[].route` | Yes | `METHOD /path`, matched against the request's method and path after `BASE_PATH`. A whole segment written `{name}` is a path parameter, so one product can sell a family of paths such as `GET /v1/items/{id}` ([Path parameters](#path-parameters)). A route with no brace is matched exactly, as before. There is no wildcard: a `*` in the path is refused when the file is loaded, and the refusal names the route, so a path with a literal `*` in it cannot be sold. A `GET` route that would be served at `/healthz` or `/.well-known/x402` is refused too ([Paths the proxy answers itself](#paths-the-proxy-answers-itself)). The discovery document lists it with `BASE_PATH` in front, so the listed route is how a buyer calls the product. |
 | `products[].model` | No | When present, the request body's `model` must equal it, or the request is refused before settlement. |
 | `products[].price` | Yes | The price in whole atomic USDC units, as a decimal string. USDC has 6 decimals, so `"10000"` is $0.01. A JSON number is refused. |
 | `products[].output_token_cap` | No | The maximum output tokens one purchase buys. Required for an inference product. |
@@ -389,6 +389,26 @@ Three things that fail startup when you paste a schema from elsewhere: a
 `example` keyword (2020-12 spells it `examples`), and `x-*` extension keys.
 Remove them.
 
+### Paths the proxy answers itself
+
+The proxy answers two requests before it looks at your routes: `GET /healthz`,
+its readiness probe, and `GET /.well-known/x402`, the discovery document. Both
+sit outside `BASE_PATH`. A `GET` product or a `GET` free route served at either
+path would load and not be served there, so the proxy refuses to start,
+`check` prints `products: fail`, and the refusal names the route and the path.
+A route there with another method, such as `POST /healthz`, does receive its
+requests and is not refused.
+
+What is compared is the path the route is **served** at, which is `BASE_PATH`
+followed by the route's path. So `BASE_PATH=/.well-known` with the route
+`GET /x402` is refused, and so is `BASE_PATH=/healthz` with the route `GET /`
+(that route would still answer at `/healthz/`, with the trailing slash, but
+`/healthz` itself is the health answer, so it is refused).
+With `BASE_PATH=/api`, the route `GET /healthz` is served at `/api/healthz` and
+is fine. A route with a parameter in that position, such as `GET /{page}`, is
+not refused: it serves every other value, and a request for `/healthz` still
+gets the health answer.
+
 ## Path parameters
 
 A route can sell a family of paths instead of one. Write a parameter as a whole
@@ -409,7 +429,8 @@ matched exactly, as before.
 product: an unclosed or stray brace, an empty name, a parameter that is only
 part of a segment (`/items/x{id}`), and the same name twice in one route. There
 is no way to write a literal brace. `haven-paywall-proxy check` refuses the same
-file.
+file. A parameter is the only way to sell a family of paths: there is no
+wildcard, and a route with a `*` in it is refused the same way.
 
 **One segment, and precedence.** A parameter matches exactly one non-empty path
 segment, so `GET /v1/items`, `GET /v1/items/` and `GET /v1/items/1/extra` are
@@ -485,7 +506,10 @@ route, a list endpoint, documentation. List it under `free_routes`:
 ```
 
 There is no wildcard and no "forward everything else" setting: a path that is
-neither a product nor a listed free route is still answered 404. A free route
+neither a product nor a listed free route is still answered 404, and a free
+route with a `*` in its path is refused when the file is loaded, like a
+product's. The example file lists no free route, so a copy of it forwards
+nothing unpaid; you add this block yourself. A free route
 makes no verify, settle or chain call, writes nothing to the payments store,
 sends no sale record and issues no receipt. Its answer is your upstream's own
 status and body, with the same response-header strip, 5 MiB cap and deadline as
@@ -776,7 +800,7 @@ What each line means:
 | Line | What it checks |
 |---|---|
 | `settings` | The same validation startup runs. A missing or invalid setting prints its problem, one line each, and the checks that need it print `skipped (settings invalid)`. |
-| `products` | The products file, with the same validation startup runs: the products, and the free routes with their upstreams and the no-path-parameters rule. On success it prints the product count and ids, the free-route count, and one indented line per free route with its rate and whether its upstream carries the key. |
+| `products` | The products file, with the same validation startup runs: the products, and the free routes with their upstreams and the no-path-parameters rule, and no `GET` route on a path the proxy answers itself. On success it prints the product count and ids, the free-route count, and one indented line per free route with its rate and whether its upstream carries the key. |
 | `rpc` | `eth_chainId` on `RPC_URL` (or the Base Sepolia default), compared with `NETWORK`. A wrong chain fails. An unreachable node fails naming the host only, because a provider URL can embed a key. |
 | `upstream` | One authenticated `GET` to `UPSTREAM_CHECK_PATH` on `UPSTREAM_BASE_URL`, with the same header a paid call carries. `ok` is a 2xx. `401`, `402`, `403` and `407` print `refused the key (<status>)`; with `UPSTREAM_AUTH=none` they print `refused a call without a key (<status>)`. `408`, `429` and `5xx` print `answered <status>`. Any other status, such as a `404`, prints `answered <status> to GET <path>; check UPSTREAM_CHECK_PATH`. An unreachable upstream prints `did not answer`, naming the host only. It never prints the key or the response body, and a `GET` buys no inference call. `skipped` when `UPSTREAM_CHECK_PATH` is unset. With `UPSTREAMS`, each named upstream has its own line, `upstream <name>`, that works the same way and names its own variable (`UPSTREAM_<NAME>_CHECK_PATH`). |
 | `coinbase key` | A local signing dry run with `CDP_API_KEY_ID` and `CDP_API_KEY_SECRET` (no network call), then one authenticated `GET …/supported`, and that the facilitator lists `exact` on your network. A secret that cannot sign prints `CDP_API_KEY_SECRET cannot sign a request (not a usable Ed25519 or EC key)`; a key the facilitator refuses prints `refused the key (401)`; a facilitator that cannot be reached prints `did not answer`. `not verified` means the client could not exercise the key, and says why. |

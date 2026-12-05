@@ -23,7 +23,7 @@ import { ConfigError, loadConfig, secretValues, upstreamFor, type ProxyConfig } 
 import { createProxyHandler } from './handler.js'
 import type { LimitSettings } from './limits.js'
 import { createLogger, installConsoleRedaction, type LogFn } from './log.js'
-import { assertFreeRoutesConfigured, assertUpstreamsConfigured, readProductsFile, type FreeRoute, type Product } from './products.js'
+import { assertFreeRoutesConfigured, assertRoutesNotReserved, assertUpstreamsConfigured, readProductsFile, type FreeRoute, type Product } from './products.js'
 import { createSalesReporter, type SalesReporter } from './sales.js'
 import { openSalesOutbox, type SalesOutbox } from './sales-outbox.js'
 import { openSqliteConsumedPaymentStore, type SqliteConsumedPaymentStore } from './sqlite-store.js'
@@ -113,6 +113,10 @@ export async function startProxy(env: Readonly<Record<string, string | undefined
   assertUpstreamsConfigured(products, Object.keys(config.upstreams), freeRoutes)
   // #5130: a free route on a keyed upstream may not carry a path parameter.
   assertFreeRoutesConfigured(freeRoutes, config.upstreams)
+  // #5149: a GET route served at /healthz or the discovery path would never
+  // be reached. Refused here, before the store is opened, so a refused start
+  // leaves no payments file behind.
+  assertRoutesNotReserved(products, freeRoutes, config.basePath)
   const updated = productsFileUpdatedAt(config.productsFile)
   const log = overrides.log ?? createLogger(secretValues(config))
   const restoreConsole = installConsoleRedaction(secretValues(config))

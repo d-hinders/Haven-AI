@@ -1416,7 +1416,9 @@ What you should see: the changed key's line in `check` turns `ok`:
   `skipped` when `UPSTREAM_CHECK_PATH` is unset; then only a paid call proves
   the key;
 - Coinbase: `coinbase key: ok (exact on eip155:84532)`;
-- Sales: `sales key: ok (the key was accepted)`.
+- Sales: `sales key: ok (the key was accepted)`. After step 4 the running
+  proxy logs a `sales_key` line with `state` `accepted` and `source`
+  `startup_probe`, and `/healthz` carries `"reporting":"accepted"`.
 
 A key the provider has already revoked shows as `fail` on its line, saying
 why.
@@ -1447,7 +1449,8 @@ Which tag to move to is the rule in [Which tag to pin](#which-tag-to-pin). The
 payment store's schema has no migration path yet. An image that needs a new
 store column will be announced in *Which tag to pin*, with what to do, and must
 not be started on an older `/data` without it. Read that section before you
-move.
+move, and [The files that match your image](#the-files-that-match-your-image)
+for the new tag's products file and settings.
 
 1. **Check the new tag while the old one still serves.** Run `check` with the
    new tag and no `/data` volume, so it does not need the store the running
@@ -1556,10 +1559,10 @@ A sale record still waiting in the outbox when the backup was taken is restored
 with it and sent. A sale record queued after the backup and not yet accepted by
 Haven is lost, and `report-sale` cannot rebuild it: it reads the payment from
 the store, and for a payment the restored store never saw it answers
-`PAYMENTS_DB has no payment with transaction hash …`. That payment is usually not reported when its buyer
-presents it again either: only when the proxy could not read the settlement's
-transaction at once, and finds it later, is the sale reported then. Records Haven had already accepted stay on your Sales
-page.
+`PAYMENTS_DB has no payment with transaction hash …`. That payment is usually
+not reported when its buyer presents it again either: only when the proxy could
+not read the settlement's transaction at once, and finds it later, is the sale
+reported then. Records Haven had already accepted stay on your Sales page.
 
 ## Who can pay
 

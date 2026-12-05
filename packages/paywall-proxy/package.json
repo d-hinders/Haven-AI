@@ -31,6 +31,7 @@
   "devDependencies": {
     "@haven_ai/sdk": "*",
     "@types/node": "^22.0.0",
+    "@x402/evm": "2.29.0",
     "@x402/extensions": "^2.29.0",
     "tsup": "^8.0.0",
     "typescript": "^5.7.0",

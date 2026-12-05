@@ -519,12 +519,23 @@ export function parseBigIntField(value: string, field: string): bigint {
  * Review of #4851: refuse, before any chain read or CDP call, a window the
  * recovery search could not cover in full — see
  * `CDP_MAX_AUTHORIZATION_WINDOW_SECONDS`.
+ *
+ * #5131: the refusal names the field, the longest window accepted and what to
+ * do, in the shape #4989 gave the other refusals. It carries no `code`, so the
+ * proxy's answer stays `payment_invalid`. The message is unchanged: the demo
+ * merchant builds its body from the message and `reasonCode` only.
  */
 export function assertCdpWindowSearchable(authorization: Pick<Eip3009Authorization, 'validAfter' | 'validBefore'>): void {
   if (BigInt(authorization.validBefore) - BigInt(authorization.validAfter) > BigInt(CDP_MAX_AUTHORIZATION_WINDOW_SECONDS)) {
     throw new PaymentError(
       `Payment authorization validity window is longer than ${CDP_MAX_AUTHORIZATION_WINDOW_SECONDS} s ` +
         '(validBefore - validAfter); sign it with a validAfter close to now.',
+      undefined,
+      {
+        field: 'payload.authorization.validAfter',
+        expected: CDP_MAX_AUTHORIZATION_WINDOW_SECONDS,
+        next: `Sign the authorization with a validAfter close to now, so validBefore - validAfter is at most ${CDP_MAX_AUTHORIZATION_WINDOW_SECONDS} s.`,
+      },
     )
   }
 }

@@ -7,11 +7,13 @@ import { describe, expect, it } from 'vitest'
 import type { PaymentRequired, PaymentRequirements } from '@x402/core/types'
 import {
   PaymentError,
+  assertCdpWindowSearchable,
   assertPaymentOptionMatches,
   parseExactEvmPayload,
   selectQuotedPaymentOption,
   type PaymentAsset,
 } from './payment-checks.js'
+import { CDP_MAX_AUTHORIZATION_WINDOW_SECONDS } from './cdp.js'
 
 const SEPOLIA_USDC = '0x036CbD53842c5426634e7929541eC2318f3dCF7e'
 const PAY_TO = '0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed'
@@ -254,5 +256,42 @@ describe('#4989: assertPaymentOptionMatches carries the code and the field', () 
     expect(err.code).toBe('payment_invalid')
     expect(err.field).toBe('accepted.extra')
     expect(err.expected).toEqual({ name: 'USDC', version: '2' })
+  })
+})
+
+describe('#5131: the window refusal names the field, the limit and the fix', () => {
+  it('a window longer than the search can cover carries field, expected and next, and no code', () => {
+    const err = (() => {
+      try {
+        // x402's v2 EVM client signs `validAfter: "0"`, so the window is the
+        // whole unix epoch up to `validBefore`.
+        assertCdpWindowSearchable({ validAfter: '0', validBefore: String(Math.floor(Date.now() / 1000) + 300) })
+      } catch (e) {
+        return e as PaymentError
+      }
+      throw new Error('expected a refusal')
+    })()
+    // The message is unchanged: the demo merchant builds its body from it.
+    expect(err.message).toBe(
+      `Payment authorization validity window is longer than ${CDP_MAX_AUTHORIZATION_WINDOW_SECONDS} s ` +
+        '(validBefore - validAfter); sign it with a validAfter close to now.',
+    )
+    expect(err.field).toBe('payload.authorization.validAfter')
+    expect(err.expected).toBe(CDP_MAX_AUTHORIZATION_WINDOW_SECONDS)
+    expect(err.next).toBe(
+      `Sign the authorization with a validAfter close to now, so validBefore - validAfter is at most ${CDP_MAX_AUTHORIZATION_WINDOW_SECONDS} s.`,
+    )
+    // No code: the proxy's answer stays `payment_invalid`.
+    expect(err.code).toBeUndefined()
+  })
+
+  it('a window exactly at the limit is accepted, and one second longer is refused', () => {
+    const now = Math.floor(Date.now() / 1000)
+    expect(() =>
+      assertCdpWindowSearchable({ validAfter: String(now), validBefore: String(now + CDP_MAX_AUTHORIZATION_WINDOW_SECONDS) }),
+    ).not.toThrow()
+    expect(() =>
+      assertCdpWindowSearchable({ validAfter: String(now), validBefore: String(now + CDP_MAX_AUTHORIZATION_WINDOW_SECONDS + 1) }),
+    ).toThrow(PaymentError)
   })
 })

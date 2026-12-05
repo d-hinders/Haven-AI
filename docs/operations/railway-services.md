@@ -183,9 +183,11 @@ the key's inventory row.
 
 ### Paywall-proxy (the #4892 demo)
 
-**Not deployed yet.** It waits on Haven's Opper API key, which does not exist
-yet, and on the receiving address. This is the configuration it is created
-with. When it is created, move it into the table above and record the date.
+**Not deployed.** #4892 was closed as not planned on 2026-11-26, and nothing is
+deployed. Haven has run a private test of the kit in front of Opper's inference
+API on `dev`, on Base Sepolia, with test money only; it may be taken down
+without notice. This is the configuration the demo was created with. If it is
+ever deployed, move it into the table above and record the date.
 
 The merchant kit's paywall proxy in front of Opper's inference API, run by
 Haven as an internal technical demo on Base Sepolia (#4892, owner decision

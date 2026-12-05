@@ -138,11 +138,13 @@ export async function probeSalesKey(
 }
 
 /**
- * The refusals Haven's ingest route gives a record after it has accepted the
- * key (`packages/backend/src/modules/transactions/merchant-sales.ts` and the
- * route's schema validation): the status and its `error_code`. A refusal with
- * any other pair — such as a 404 `not_found` from an origin that is not
- * Haven's API — says nothing about the key.
+ * The refusals of a record, after the key was accepted, that this kit can get
+ * from Haven's ingest route
+ * (`packages/backend/src/modules/transactions/merchant-sales.ts` and the
+ * route's schema validation): the status and its `error_code`. Not every such
+ * refusal is listed — `unsupported_record_version` is left out, because the
+ * kit sends version 1 only — so a refusal with any other pair leaves the state
+ * as it is, as does a 404 `not_found` from an origin that is not Haven's API.
  */
 const REFUSALS_AFTER_AUTH: Readonly<Record<number, ReadonlySet<string>>> = {
   400: ACCEPTED_KEY_CODES,

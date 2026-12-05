@@ -54,7 +54,7 @@ the whole difference between the two paragraphs.
 The Haven connector may also write split credentials:
 
 ```sh
-npx @haven_ai/mcp@alpha --identity ~/.haven/agents/<slug>/identity.json --signer ~/.haven/agents/<slug>/signer.json
+npx @haven_ai/mcp@latest --identity ~/.haven/agents/<slug>/identity.json --signer ~/.haven/agents/<slug>/signer.json
 ```
 
 A default setup names that directory from the wiring slug (the `haven-<slug>`
@@ -215,7 +215,7 @@ Acknowledge in one of two ways:
 - **Sidecar file (recommended).** Re-run once with `--ack`:
 
   ```sh
-  npx @haven_ai/mcp@alpha --credentials /absolute/path/to/haven-agent.json --ack
+  npx @haven_ai/mcp@latest --credentials /absolute/path/to/haven-agent.json --ack
   ```
 
   This writes `haven-agent.json.ack.json` next to your credential. Future
@@ -274,6 +274,6 @@ flow above instead.
 ## Non-custodial invariant
 
 Do not run this as a hosted multi-tenant signer. The expected deployment is
-`npx @haven_ai/mcp@alpha` running beside the agent runtime that owns the credential
+`npx @haven_ai/mcp@latest` running beside the agent runtime that owns the credential
 file. Revoking the agent on-chain disables spending even if this MCP server is
 still running.

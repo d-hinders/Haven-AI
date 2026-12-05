@@ -15,7 +15,7 @@ import { PackageCard } from '../PackageCard'
  * `buildReleaseCompat` the page's manifest uses.
  */
 const REPAIR_STEP = /then any repair line it prints/
-const releases = buildReleaseCompat('alpha')
+const releases = buildReleaseCompat('latest')
 const withChannel = (key: string): ManifestPackageEntry => {
   const entry = buildManifestFrom('', null).packages[key]
   return { ...entry, ...releases[entry.name as PublishedClientPackage] }
@@ -24,14 +24,14 @@ const withChannel = (key: string): ManifestPackageEntry => {
 describe('PackageCard update note (#3424)', () => {
   it.each(['signer', 'mcp'])('names the repair step for the connector-installed %s', (key) => {
     const entry = withChannel(key)
-    expect(entry.upgrade_command).toBe('npx -y @haven_ai/connect@alpha --doctor')
+    expect(entry.upgrade_command).toBe('npx -y @haven_ai/connect@latest --doctor')
     render(<PackageCard entry={entry} />)
     expect(screen.getByText('Installed by the connector: run this, then any repair line it prints.')).toBeTruthy()
   })
 
   it('names the repair step on the connector card itself', () => {
     const entry = withChannel('connect')
-    expect(entry.upgrade_command).toBe('npx -y @haven_ai/connect@alpha --doctor')
+    expect(entry.upgrade_command).toBe('npx -y @haven_ai/connect@latest --doctor')
     render(<PackageCard entry={entry} />)
     expect(screen.getByText('Run this, then any repair line it prints.')).toBeTruthy()
     expect(screen.queryByText(/Installed by the connector/)).toBeNull()
@@ -61,7 +61,7 @@ describe('UpdateCommand wrap classes (#3434)', () => {
   it('renders the update command with the wrap classes', () => {
     const { container } = render(<PackageCard entry={withChannel('signer')} />)
     const pre = container.querySelector('pre')
-    expect(pre?.textContent).toBe('npx -y @haven_ai/connect@alpha --doctor')
+    expect(pre?.textContent).toBe('npx -y @haven_ai/connect@latest --doctor')
     expect(pre?.className).toContain('whitespace-pre-wrap')
     expect(pre?.className).not.toContain('overflow-x-auto')
   })

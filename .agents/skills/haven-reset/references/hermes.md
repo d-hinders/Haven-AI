@@ -52,11 +52,11 @@ The default Hermes home is `~/.hermes`. If `HERMES_HOME` is set, use that direct
 4. Tombstone every Haven credential directory before removing its key material. **Enumerate the directories — do not build a path from an agent id.** `ls ~/.haven/agents` lists them, and `--doctor --json` reports each one's `directory`. A named agent lives at its wiring **slug**, which never equals its agent id ([#1696](https://github.com/d-hinders/Haven-AI/issues/1696)); a path built from an id simply does not exist for it, and the command refuses with `tombstone_directory_not_found` rather than retiring anything. For each real directory, run:
 
    ```bash
-   npx @haven_ai/connect@alpha --tombstone <directory> --reason "haven-reset" --json
+   npx @haven_ai/connect@latest --tombstone <directory> --reason "haven-reset" --json
    ```
 
    `--tombstone` rewrites local files only — it installs nothing and never calls
-   Haven — so the connector's channel does not matter here: `@alpha` is the
+   Haven — so the connector's channel does not matter here: `@latest` is the
    production channel, and any published connector does the same job.
 
    **Check the result before deleting anything.** Success is exit 0 with `{"tombstoned": true, …}` on stdout; a refusal is exit 1 with `{"tombstoned": false, "error": {"code": …}}` on stdout and the prose on stderr. Confirm `TOMBSTONE.json` is present in the directory (`test -f <directory>/TOMBSTONE.json`). Do not proceed on the absence of visible output — a harness that stopped reading the stream sees the same nothing either way ([#2175](https://github.com/d-hinders/Haven-AI/issues/2175)).
@@ -72,7 +72,7 @@ The default Hermes home is `~/.hermes`. If `HERMES_HOME` is set, use that direct
 3. Run the runtime-aware diagnostic as an inventory check:
 
    ```bash
-   npx @haven_ai/connect@alpha --doctor --runtime hermes
+   npx @haven_ai/connect@latest --doctor --runtime hermes
    ```
 
    Any published connector gives this inventory: `--doctor` reads local files, and
@@ -94,8 +94,8 @@ Do not continue to reconnect until the configuration and credential inventory ma
    Use the package the target backend's own setup response names — its
    `connector_package`, which is also the package named inside its
    `connector_command`. Since #2422 that dist-tag is set per deployment by
-   `HAVEN_CONNECTOR_CHANNEL` and is `@alpha` only in production; pinning
-   `@alpha` by hand against a `@dev` backend installs a signer that skews
+   `HAVEN_CONNECTOR_CHANNEL` and is `@latest` only in production; pinning
+   `@latest` by hand against a `@dev` backend installs a signer that skews
    against it.
 
 2. Start a new Hermes session, or run `/restart` in every Hermes Gateway that will use the new pair.

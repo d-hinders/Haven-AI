@@ -81,18 +81,19 @@ and the `release` skill.
   *Supported Runtime Manifest* table in
   [`mcp-runtime-compatibility.md`](mcp-runtime-compatibility.md) therefore keeps
   naming the production versions; that is not drift.
-- **A snapshot can never reach `alpha` or `latest`, and `main` can never publish
-  a `0.0.0-dev.*` version.** **Five** independent guards enforce it — a
+- **A snapshot can never reach `latest`, and `main` can never publish
+  a `0.0.0-dev.*` version.** **Four** independent guards enforce it — a
   ref/channel refusal in the *Resolve the publish channel* step, an assertion
-  immediately before every `npm publish`, `release-bump.mjs` refusing a
-  snapshot version without `--snapshot`, (since #2536) the nomination helper
-  refusing to nominate a snapshot for `latest`, and (since #2647) the
-  `promote-tags` job that performs the tag move being `main`-only twice over —
-  by its `if:`, and by the `npm-production-tags` environment, whose
-  deployment-branch policy withholds the npm token from any other ref. They are
+  immediately before every `npm publish` (which on the prod channel refuses any
+  tag other than `latest`), `release-bump.mjs` refusing a snapshot version
+  without `--snapshot`, and the dist-tag `case` itself, which maps
+  `0.0.0-dev.*` to `dev` and everything else to `latest` and is executed
+  against `scripts/release-channel.mjs` by `release-bump.test.mjs`. They are
   written once, in the header comment of `.github/workflows/publish.yml`; read
   them there. This said "three" until #2580 — #2536 added the fourth and
-  updated neither this bullet nor the header sentence it cites.
+  updated neither this bullet nor the header sentence it cites; #5138 removed
+  the fifth (the second dist-tag mutation) along with the long-lived npm
+  credential it needed.
 - **`release-bump.mjs` has a SECOND rule, and snapshots are exempt from it
   (#2580).** Separately from the snapshot wall above, the bump script refuses a
   version that does not move **forward** — so a backwards or unchanged release
@@ -102,22 +103,22 @@ and the `release` skill.
   forward-only rule to this channel would close it.
 - **It is not a release.** No version bump PR, no CASP shard, no contract-doc
   re-pin, no `prod-*` GitHub Release. The dist-tag is `dev`, not
-  `next`/`beta`/`canary`: `alpha` is the production channel while the product
-  is pre-1.0, and the separate question of moving `latest` was
+  `next`/`beta`/`canary`: `latest` is the production channel, and the separate
+  question of moving `latest` was
   [#2310](https://github.com/d-hinders/Haven-AI/issues/2310), settled by
-  [#2536](https://github.com/d-hinders/Haven-AI/issues/2536): the PROD channel
-  now moves `latest` onto each version it publishes. This channel still does
-  not touch it — a snapshot reaches only `dev`, `record_latest_promotion()`
-  refuses to nominate a `0.0.0-dev.*` version at all, and since #2647 the job
-  that would perform the move does not run on `dev` and could not authenticate
-  if it did (the token lives on a `main`-only environment).
+  [#2536](https://github.com/d-hinders/Haven-AI/issues/2536) and finished by
+  [#5138](https://github.com/d-hinders/Haven-AI/issues/5138): the PROD channel
+  publishes every version straight to `latest`. This channel still does not
+  touch it — a snapshot reaches only `dev`, and the dist-tag `case` maps
+  `0.0.0-dev.*` to `dev` before anything else is consulted.
 
-  Two names changed there and the distinction matters when reading the
-  workflow: the publish job now only **nominates** what it published, in
-  `record_latest_promotion()` — the `npm dist-tag add` call it used to make
-  inline was moved into the `promote-tags` job, because npm Trusted Publishing
+  Two names changed on the way there and the distinction matters when reading
+  the workflow's history: #2647 split the `npm dist-tag add` call out of the
+  publish job into a second `main`-only job, because npm Trusted Publishing
   authorises `npm publish` and nothing else and every tag move on the
-  0.1.35-alpha.0 release failed E401 ([#2647](https://github.com/d-hinders/Haven-AI/issues/2647)).
+  0.1.35-alpha.0 release failed E401. #5138 then removed that job entirely by
+  publishing under `latest` directly, so there is no second mutation and no
+  long-lived npm token anywhere in the file.
 
 ## The loop: test a package change on dev without a prod release
 
@@ -207,7 +208,7 @@ throughout.
    ```
 
    Expect a `dev` tag on **all five** pointing at the **same** snapshot version,
-   `alpha` unchanged everywhere, and `--version` printing that snapshot.
+   `latest` unchanged everywhere, and `--version` printing that snapshot.
 
    **npm's read replicas lag the publish.** On the first dev publish (run
    33772207035, 2026-09-03, recorded in the #2420 thread) four packages showed
@@ -224,7 +225,7 @@ throughout.
    decides the channel: its setup response carries the exact package it used in
    `connector_package`, and the command reads `npx -y @haven_ai/connect@dev …`
    only when the dev backend has `HAVEN_CONNECTOR_CHANNEL=dev`. If the command
-   names `@alpha`, stop — that installs the production signer against a backend
+   names `@latest`, stop — that installs the production signer against a backend
    running `dev` code, which is the skew this channel exists to catch — and go
    to step 5 of the operator checklist.
 
@@ -280,7 +281,7 @@ throughout.
    `npx -y @haven_ai/connect@<tag> --doctor` — names **`@dev`**, because the tag is a build-time
    constant (`HAVEN_CONNECTOR_CHANNEL` in `packages/sdk/src/connector-channel.ts`)
    that the snapshot bump rewrote from the version — a snapshot telling its
-   tester to re-run `@alpha` would silently replace the build under test (#2423).
+   tester to re-run `@latest` would silently replace the build under test (#2423).
 
 6. **Exercise the change** through the agent. The thing the channel makes
    testable that nothing else did: the dev signer and the dev backend now move
@@ -380,7 +381,7 @@ the live state of an environment is read from the environment, not from prose.
       change is a restart) does not affect this
       package-selection path; anything else
       makes the backend **refuse to boot**, naming the variable, rather than
-      fall back to `alpha`. Verify by creating a setup in the dev dashboard and
+      fall back to `latest`. Verify by creating a setup in the dev dashboard and
       reading `connector_package` in the response — `@haven_ai/connect@dev`.
 - [ ] **6. The same variable on the dev Railway *hosted MCP* service.** It
       selects the channel that service's own "re-run the connector" hints name;
@@ -391,7 +392,8 @@ the live state of an environment is read from the environment, not from prose.
       its only `process.env` additions are the backend read and its tests — so
       the *Preview* scope that sets `NEXT_PUBLIC_HAVEN_ENV=dev` needs no change.
 - [ ] **8. Production stays unset**, everywhere the variable exists. Unset (or
-      empty) means `alpha`, byte-for-byte the pre-#2422 handout.
+      empty) means `latest`, byte-for-byte the pre-#2422 handout's shape with a
+      different tag.
 
 ## First rollout — 2026-09-04 (history, not live state)
 
@@ -433,7 +435,7 @@ assembled at runtime from that constant — which is also why
 **A gap this rollout surfaced, and closed the same day
 ([#2515](https://github.com/d-hinders/Haven-AI/issues/2515)).** The package
 READMEs were not channel-aware: `packages/connect/README.md` wrote
-`npx @haven_ai/connect@alpha` in ten command examples and
+`npx @haven_ai/connect@latest` in ten command examples and
 `packages/signer/README.md` in one, and `README.md` ships inside each tarball,
 so a `@dev` package's npm landing page told its reader to install the
 production connector. Fixed in `f4467bb` by making the examples
@@ -477,12 +479,12 @@ newest.
   unpublishing only inside a 72-hour window; after that
   `npm deprecate "@haven_ai/<p>@0.0.0-dev.<ts>.<sha>" "superseded dev snapshot"`
   is the only lever, and there is no reason to pull it on a schedule.
-- **`latest` is not moved by THIS channel, and since #2536 it is moved by the
-  prod one.** The dist-tag listing shows `latest` behind `alpha` on every
-  package: that is the state #2536 exists to end, and it ends in two steps. The
-  mechanism is merged — a prod publish now moves `latest` onto what it just
-  published — but the workflow only acts on a *future* publish, so the stale
-  tags persist until an owner moves them once by hand. That one-off is the
+- **`latest` is not moved by THIS channel, and the prod channel sets it at
+  publish time.** The dist-tag listing used to show `latest` behind `alpha` on
+  every package: that is the state #2536 exists to end, and it ended in two
+  steps. The mechanism is merged — a prod publish now publishes straight to
+  `latest` (#5138) — but the workflow only acts on a *future* publish, so a
+  stale tag persists until an owner moves it once by hand. That one-off is the
   `operator-verify` checklist on #2536; until it is done, this listing keeps
   showing the old state and that is expected rather than a defect.
 - **A stray `alpha~` tag on `@haven_ai/mcp`** appears in the same listing —
@@ -497,10 +499,10 @@ newest.
 | The merge produced no `publish.yml` run | The diff touched nothing under `packages/{sdk,signer,mcp,connect,cli}/**` | Expected. Merge a package-touching change, or dispatch the workflow on `dev` (checklist step 3) |
 | Four of five packages show `dev`; the fifth does not | Registry read-replication lag (about three minutes for `cli` on the first publish) | Poll. Only a gap that survives polling is a partial publish — then read the run's per-package table |
 | The run fails in the bump step with `short sha "0…" is all digits with a leading zero` | Semver forbids a leading zero in a numeric prerelease identifier, and that commit's 7-hex short SHA happens to be all digits (`release-snapshot-version.mjs`) | Nothing is wrong with the commit. Re-run the workflow on a later commit |
-| The dev dashboard's command names `@alpha` | `HAVEN_CONNECTOR_CHANNEL` is unset or empty on the dev backend | Checklist step 5 — after step 4 |
+| The dev dashboard's command names `@latest` | `HAVEN_CONNECTOR_CHANNEL` is unset or empty on the dev backend | Checklist step 5 — after step 4 |
 | The dev backend or hosted MCP will not boot after setting the variable | The value is not a well-formed dist-tag | Fix or unset it; the boot log names the variable and the pattern |
 | `--doctor` fails on `runtime_spec_override` | A `HAVEN_*_SPEC` variable is set in the shell, or the last install ran under one | By design — the finding is the record. Unset and `--doctor --repair --runtime <runtime>` to return to the pin |
-| A `0.0.0-dev.*` version shows up on `alpha` or `latest` | Should be impossible: five guards in `publish.yml` / `release-bump.mjs` | Treat as an incident in the workflow itself, not as a bad publish; the guards are named in the workflow header |
+| A `0.0.0-dev.*` version shows up on `latest` | Should be impossible: four guards in `publish.yml` / `release-bump.mjs` | Treat as an incident in the workflow itself, not as a bad publish; the guards are named in the workflow header |
 
 ## Not covered here
 

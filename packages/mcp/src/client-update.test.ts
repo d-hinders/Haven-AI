@@ -17,7 +17,7 @@ const HINT = {
   recommended: '9.0.0',
   min_version: null,
   required: false,
-  upgrade_command: 'npx -y @haven_ai/connect@alpha --doctor',
+  upgrade_command: 'npx -y @haven_ai/connect@latest --doctor',
   notes_url: null,
 }
 
@@ -104,7 +104,7 @@ describe('@haven_ai/mcp client identity and update hint (#3303)', () => {
       error_code: 'client_outdated',
       client_update: { ...HINT, required: true, min_version: '9.0.0' },
       next_action: 'stop_and_tell_user',
-      next_tool_omitted_reason: 'the client must be updated before any tool can succeed — tell the user to run npx -y @haven_ai/connect@alpha',
+      next_tool_omitted_reason: 'the client must be updated before any tool can succeed — tell the user to run npx -y @haven_ai/connect@latest',
     }
     const { call } = await serverWithFetch(() => jsonResponse(refusal, 426))
     const { isError, payload } = await call('haven_get_agent')

@@ -3303,7 +3303,7 @@ async function refuseIfPresent(locator, what) {
 
 const CONNECT_SETUP_ID = 'setup-screenshot'
 const CONNECT_SETUP_TOKEN = 'hv_setup_screenshot'
-const CONNECT_COMMAND = `npx -y @haven_ai/connect@alpha --setup ${CONNECT_SETUP_TOKEN} --api https://api.haven.example --ack-local-tools --runtime claude-code`
+const CONNECT_COMMAND = `npx -y @haven_ai/connect@latest --setup ${CONNECT_SETUP_TOKEN} --api https://api.haven.example --ack-local-tools --runtime claude-code`
 
 /**
  * The three signer sets `account-backup-recovery` shoots (#1725).
@@ -3475,7 +3475,7 @@ function sweepRecoveryScenario(description, response, marker, { delayMs = 0 } = 
  * #2422 — the connector-repair hint, in both of its branches.
  *
  * `connectorPackage` present is the normal case (the backend hands out the
- * channel it is configured for, `@alpha` in production). Absent is the
+ * channel it is configured for, `@latest` in production). Absent is the
  * rolling-deploy skew where a NEW frontend polls an OLD backend that predates
  * the `connector_package` field — the branch that renders a command the user
  * has to reconstruct, and the one the design review asked to see rendered.
@@ -3578,7 +3578,7 @@ function connectorRepairHintScenarios() {
   })
 
   return {
-    'connect-agent-repair-hint': build('@haven_ai/connect@alpha'),
+    'connect-agent-repair-hint': build('@haven_ai/connect@latest'),
     'connect-agent-repair-hint-no-spec': build(null),
   }
 }
@@ -5688,7 +5688,7 @@ export const SCENARIOS = {
           setup_prompt: [
             'Please connect this workspace to Haven.',
             '',
-            `I approve running this exact Haven connector command. It may download and execute the published npm package @haven_ai/connect@alpha, connect to Haven at https://api.haven.example, write local Haven credential files under ~/.haven, and update the local agent MCP config when supported.`,
+            `I approve running this exact Haven connector command. It may download and execute the published npm package @haven_ai/connect@latest, connect to Haven at https://api.haven.example, write local Haven credential files under ~/.haven, and update the local agent MCP config when supported.`,
             '',
             'Run this exact command:',
             '',

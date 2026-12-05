@@ -23,7 +23,7 @@ and managing the account from the shell with `@haven_ai/cli`.
 ## Install
 
 ```bash
-npm i -g @haven_ai/cli@alpha   # or run ad hoc: npx @haven_ai/cli@alpha <command>
+npm i -g @haven_ai/cli@latest   # or run ad hoc: npx @haven_ai/cli@latest <command>
 haven --help
 ```
 
@@ -37,7 +37,7 @@ runbook (`/for-agents.md`, printed by `haven guide`) tells an agent to run the
 command the manifest serves as `packages.cli.one_liner`
 (`/.well-known/haven.json`) as given — `packages.cli.channel` under the same
 name serves the full spec, not a bare tag (#3430). `<channel>` below is the
-tag that deployment serves; `@alpha` is only a concrete example.
+tag that deployment serves; `@latest` is only a concrete example.
 
 The CLI talks to the hosted Haven backend by default. Point it elsewhere with
 `--api <url>` or `HAVEN_API_URL` (e.g. a local backend at
@@ -59,10 +59,10 @@ is yours.
 
 ```bash
 # 1. Get a scoped session. Prints a code and a link for your user to approve in
-#    a browser — you never see or ask for their password. @alpha is an example:
+#    a browser — you never see or ask for their password. @latest is an example:
 #    run the command your deployment's manifest serves as
 #    `packages.cli.one_liner` (see "Install" above).
-npx -y @haven_ai/cli@alpha login --api <api-url>
+npx -y @haven_ai/cli@latest login --api <api-url>
 
 # 2. Create the agent and its budget. Prints the connector command the backend
 #    built, and the approval link to hand your user.

@@ -679,7 +679,7 @@ promotion is not listed here; its reason is recorded on the issue.>
 
 ## After merge
 
-- [ ] `npm view @haven_ai/<pkg> dist-tags` — all five on `alpha` and `latest`
+- [ ] `npm view @haven_ai/<pkg> dist-tags` — all five on `latest`
 - [ ] Closeout log check passed — deployment identity = the merge SHA, both boot markers present, no unset-public-RPC warning (or the manual check recorded)
 - [ ] Real-payment canary
 - [ ] Owed issue #<n>: <the step> — result recorded on the issue, `operator-verify` removed, issue closed (one box per owed issue)
@@ -793,7 +793,7 @@ green workflow is not proof that five packages published. Verify both ends:
 for p in sdk signer mcp connect cli; do npm view @haven_ai/$p dist-tags --json; done
 ```
 
-Every package must show the new version on **both** `alpha` and `latest`.
+Every package must show the new version on **`latest`**.
 
 **Poll it; never diagnose off a single read.** The registry lags a successful
 publish by *minutes*, not seconds — on the 0.1.36-alpha.0 release `@haven_ai/mcp`
@@ -820,24 +820,25 @@ opposite.** It read "`latest` must be unchanged for a prerelease", which was
 true until [#2536](https://github.com/d-hinders/Haven-AI/issues/2536) and has
 been wrong since: npm resolves a bare `npm install` / `npx` through the `latest`
 dist-tag and never through the highest version number, so leaving it behind is
-how `npx @haven_ai/connect` came to install a build 34 releases old. The
-prerelease tag stays as well, so `@alpha` keeps resolving. The owner decision
-and the mechanism are recorded in
+how `npx @haven_ai/connect` came to install a build 34 releases old. Since
+[#5138](https://github.com/d-hinders/Haven-AI/issues/5138) every production
+version publishes straight to `latest` — there is no second tag and no second
+job. The owner decision and the mechanism are recorded in
 [`docs/operations/agent-discovery-listings.md`](../../../docs/operations/agent-discovery-listings.md)
 § *The `latest` dist-tag*.
 
 Also read the publish run's **per-package table** — since #1159 one package can
 fail without aborting the others, so a summary glance is not enough.
 
-**And read the SECOND job.** Since
-[#2647](https://github.com/d-hinders/Haven-AI/issues/2647) the `latest` move is
-its own `main`-only job, `promote-tags`, so a promotion can be **half green** —
-every package live under `alpha`, `latest` unmoved. If it is red: the versions
-ARE published, so the remedy is usually to re-run that one job, **never** to cut
-another version (the subsection below covers the cases where the re-run cannot
-heal). The job names its own likely cause in its error output; the mechanism
-and why it had to be a separate job are in `.github/workflows/publish.yml`'s
-header comment, which is where they stay current.
+**There is no second job any more.** Until
+[#5138](https://github.com/d-hinders/Haven-AI/issues/5138) the `latest` move was
+its own `main`-only job holding a long-lived npm token, so a promotion could be
+**half green** — every package live under `alpha`, `latest` unmoved. That job,
+its token and the GitHub Environment that scoped it are gone: the publish job
+publishes with `--tag latest` under OIDC and nothing else. If a package is live
+but `latest` is wrong, re-run the publish job — **never** cut another version.
+The mechanism is in `.github/workflows/publish.yml`'s header comment, which is
+where it stays current.
 
 Report what published, and name anything that did not. A package whose row
 reads `**FAILED** — not published: dependency <dep>@<version> did not publish
@@ -847,29 +848,16 @@ cutting another version, and never by hand-publishing the dependant alone
 skips the versions already on npm, publishes the missing dependency, and the
 held-back package goes out on that same re-run.
 
-### When the `promote-tags` re-run cannot heal `latest`
+### When `latest` is stranded anyway
 
-Re-running that one job works because GitHub's *re-run failed jobs* reuses the
-successful `publish` job's outputs, so the nomination list the tag move needs is
-still there. That makes the remedy exact on a **current** run and wrong on two
-other paths, which are easy to reach for and which the buttons do not
-distinguish:
+Since [#5138](https://github.com/d-hinders/Haven-AI/issues/5138) there is no
+second job to re-run: the publish job publishes with `--tag latest` itself, so
+a package that published is a package whose `latest` moved. A stranded `latest`
+therefore means the publish job did not publish that version — re-run the
+publish job, which skips the versions already on npm and publishes the rest.
 
-- **Re-running the WHOLE workflow heals nothing.** Every version is already on
-  npm, so the publish job takes its "already published" branch and `continue`s
-  before nominating; `promote-tags` gets an empty list and is skipped outright
-  (`if: needs.publish.outputs.promote != ''`). That is deliberate, not a bug to
-  work around — tying the move to a publish *this run performed* is what stops a
-  re-run dragging `latest` backwards.
-- **Re-running the failed job on a SUPERSEDED run moves `latest` backwards.**
-  The property that makes the remedy work is the same one that makes it
-  dangerous here: the preserved nomination list names *that run's* versions, so
-  if a later promotion has since published and promoted a newer release, the
-  re-run points `latest` at the older one. Do not use it on a superseded run,
-  whether or not GitHub still offers the button.
-
-In those cases the move is a hand-run operator step, using the same
-`npm dist-tag add` command documented in
+If the version IS on npm and `latest` still points elsewhere, the move is a
+hand-run operator step, using the same `npm dist-tag add` command documented in
 [`scripts/README.md`](../../../scripts/README.md) § *Manual fallback* — including
 the credential note that it needs a granular npm token, not the OIDC identity
 `publish.yml` publishes with. Do not duplicate the command here; read it there.

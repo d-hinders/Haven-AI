@@ -198,11 +198,12 @@ Green CI is necessary but not sufficient for changes that touch money movement, 
 not restate it here; a second copy drifts. In short: five packages
 (`@haven_ai/sdk`, `signer`, `mcp`, `connect`, `cli`) publish from the
 `dev → main` promotion, never by hand, and never with hand-edited versions or
-dep pins. Two things that bite and are easy to miss: a promotion can be **half
-green** (published, `latest` unmoved), so verify with
-`npm view @haven_ai/<pkg> dist-tags` rather than a green workflow; and a
-package-touching push to `dev` publishes a `0.0.0-dev.*` snapshot under a
-separate `dev` dist-tag that can reach neither `alpha` nor `latest`. Procedure:
+dep pins. Two things that bite and are easy to miss: every production version
+publishes straight to `latest` through the publish job's OIDC credential, so
+verify with `npm view @haven_ai/<pkg> dist-tags` rather than a green workflow;
+and a package-touching push to `dev` publishes a `0.0.0-dev.*` snapshot under a
+separate `dev` dist-tag that can reach neither `latest` nor anything else.
+Procedure:
 [`scripts/README.md`](scripts/README.md) and the canonical `release` skill
 (`.agents/skills/release/SKILL.md`).
 

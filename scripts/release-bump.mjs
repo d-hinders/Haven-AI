@@ -26,7 +26,7 @@
  *                branch. The check is bidirectional — WITHOUT this flag the
  *                script refuses a 0.0.0-dev.* version outright, which is what
  *                keeps a snapshot from being committed to a release branch,
- *                riding the dev → main promotion and landing on alpha/latest.
+ *                riding the dev → main promotion and landing on `latest`.
  *                Everything that makes the bump atomic — the five package
  *                versions, the cross-package pins, the source constants,
  *                connect's runtime-manifest, the ordered rebuild and the
@@ -920,8 +920,8 @@ async function main() {
     log('  table were all rewritten in place so the artifacts are internally consistent.')
     log('')
     log('  The workflow publishes the built artifacts under the `dev` dist-tag and then')
-    log('  discards the checkout. The prod channel is unaffected — a snapshot version can')
-    log('  reach neither `alpha` nor `latest`, and this script refuses to produce one at')
+    log('  discards the checkout. The prod channel is unaffected — a snapshot version cannot')
+    log('  reach `latest`, and this script refuses to produce one at')
     log('  all without --snapshot.')
     log('')
     return

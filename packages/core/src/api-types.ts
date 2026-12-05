@@ -4264,7 +4264,7 @@ export type components = {
             recommended: string | null;
             min_version: string | null;
             required: boolean;
-            /** @example npx -y @haven_ai/connect@alpha --doctor */
+            /** @example npx -y @haven_ai/connect@latest --doctor */
             upgrade_command: string;
             /** @description #3304: the public release notes page. Nullable for clients built before it existed. */
             notes_url: string | null;
@@ -4717,7 +4717,7 @@ export type components = {
             recommended_version: string | null;
             /** @description Below this, the package's refusal points answer `client_outdated`. Null = never refused. */
             min_version: string | null;
-            /** @example npx -y @haven_ai/connect@alpha --doctor */
+            /** @example npx -y @haven_ai/connect@latest --doctor */
             upgrade_command: string | null;
             /** @description Newest first. What changed, for deciding whether to update — not the full CHANGELOG. */
             notes: {

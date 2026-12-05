@@ -132,14 +132,14 @@ describe('discovery artifacts (#2520)', () => {
     expect(carriers).toEqual(['llms-full.txt', '402.md', '402/index.html'])
     // `for-agents.md` is deliberately NOT a carrier of the bare one-liner: the
     // runbook prints the full connector command the backend builds, token flag
-    // included (`npx -y @haven_ai/connect@alpha --setup …`), because an agent
+    // included (`npx -y @haven_ai/connect@latest --setup …`), because an agent
     // reading it needs the shape it will be handed, not a command it could run
     // as-is — and the dist-tag stays a `<channel>` placeholder, because a
     // published package must not hard-code one (#2423). Asserted so the
     // exclusion above reads as a decision.
     expect(read('for-agents.md')).toContain('npx -y @haven_ai/connect@<channel> --setup')
     for (const name of carriers) {
-      expect(read(name), name).toContain('npx @haven_ai/connect@alpha')
+      expect(read(name), name).toContain('npx @haven_ai/connect@latest')
     }
   })
 

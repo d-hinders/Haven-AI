@@ -46,7 +46,7 @@ for how the environments are wired, see
       well-known manifest naming CLI commands as `@<channel>`
       ([#2617](https://github.com/d-hinders/Haven-AI/issues/2617)) — a
       `release:bump` must follow (or be paired with) the `dev → main`
-      promotion, so the `alpha`/`latest` dist-tags catch up with what the docs
+      promotion, so the `latest` dist-tag catches up with what the docs
       tell agents to run. Do **not** move `latest` by hand; the bump and the
       publish workflow own it. Without this, an agent following the runbook to
       the letter resolves the command to a dist-tag that predates the change.
@@ -173,8 +173,8 @@ so this is a rule to point at rather than a question to ask the release runner.
       `10000` atomic USDC, sign only through the local signer, submit, and
       confirm the delegate is drained to the Haven wallet.
 - [ ] **npm:** if the batch includes a version bump, `publish.yml` publishes on
-      merge — confirm the version and the intended dist-tag (`alpha` vs `latest`),
-      then read the run's **per-package summary table**: a package can fail while
+      merge — confirm the version, then read the run's **per-package summary
+      table**: a package can fail while
       the others publish (#1159), so green-except-one is a real outcome, not a
       binary. Since [#3797](https://github.com/d-hinders/Haven-AI/issues/3797) a
       package whose internal dependency neither published in the same run nor
@@ -188,17 +188,17 @@ so this is a rule to point at rather than a question to ask the release runner.
       Since [#2421](https://github.com/d-hinders/Haven-AI/issues/2421) the same
       workflow also publishes `0.0.0-dev.*` snapshots under a separate `dev`
       dist-tag on pushes to `dev`. That is a different channel and changes
-      nothing in this checklist: a snapshot can reach neither `alpha` nor
-      `latest`, and this promotion cannot publish one.
-      Since [#2647](https://github.com/d-hinders/Haven-AI/issues/2647) the move
-      of `latest` onto what was just published is a **second job**,
-      `promote-tags`, so there are two outcomes to read, not one. A green
-      publish with a red `promote-tags` means the versions are live under
-      `alpha` while `latest` still points at the previous release — check
-      `npm view @haven_ai/<pkg> dist-tags` before calling the promotion done.
-      The usual cause is the job's npm token (expires 2026-12-06, npm caps
-      these at 90 days); the fix is to renew it and re-run that job, never to
-      cut another version.
+      nothing in this checklist: a snapshot can reach neither `latest` nor
+      anything else, and this promotion cannot publish one.
+      Since [#5138](https://github.com/d-hinders/Haven-AI/issues/5138) every
+      production version publishes straight to `latest`, so there is **one**
+      outcome to read, not two: a package that published is a package whose
+      `latest` moved. (Until #5138 a second `main`-only job moved the tag with
+      a long-lived npm token, and a green publish with a red tag move meant the
+      versions were live under `alpha` while `latest` pointed at the previous
+      release.) Still check `npm view @haven_ai/<pkg> dist-tags` before calling
+      the promotion done; if a tag is wrong, re-run the publish job, never cut
+      another version.
 - [ ] **The prod bar is green.** A promotion PR must satisfy **19** required
       contexts: the 15 that every PR into `dev` also meets (a `dev`-only
       context such as **External intake gate**, #4200, required on `dev`

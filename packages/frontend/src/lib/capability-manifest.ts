@@ -227,7 +227,7 @@ function manifestChainEntry(chainId: number): ManifestChainEntry | null {
 /**
  * The deployment's connector channel, read from the backend's own
  * `connector_package` (`@haven_ai/connect@<channel>`). Null when unknown —
- * never guessed (#2422: a hard-coded `@alpha` is right on production by
+ * never guessed (#2422: a hard-coded `@latest` is right on production by
  * coincidence and wrong on dev).
  */
 export function channelFrom(facts: DiscoveryFacts | null): string | null {

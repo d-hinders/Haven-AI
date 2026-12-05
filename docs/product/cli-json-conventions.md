@@ -220,7 +220,7 @@ do not follow the payload they were derived from.
 ### On disk
 
 The credential/signer file stores the account address as `account_address`, and
-the connector's doctor — `npx -y @haven_ai/connect@alpha --doctor --runtime
+the connector's doctor — `npx -y @haven_ai/connect@latest --doctor --runtime
 <your runtime>`, a different binary from this CLI — reads `safe_address` too,
 permanently. An install that has not been through a `--rekey` or a fresh setup
 since #2908 still holds the old spelling; the next one rewrites it.

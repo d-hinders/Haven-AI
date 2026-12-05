@@ -53,7 +53,7 @@ npx -y @haven_ai/connect@<channel> --setup hv_setup_... --api https://api.haven.
 ```
 
 `<channel>`, `hv_setup_...` and `https://api.haven.example` are all
-placeholders — production hands out `@alpha`. Run the connector command your dashboard hands you with
+placeholders — production hands out `@latest`. Run the connector command your dashboard hands you with
 `--ack-local-tools --local` appended: since #2422 the package in that command
 is per-deployment — the backend's setup response names it in
 `connector_package` — and a connector pinned by hand to another channel
@@ -290,8 +290,8 @@ tool refused
 ([#2353](https://github.com/d-hinders/Haven-AI/issues/2353)). That guidance
 **is fixed**: the skill says `payment_id` + `payment_header` only, and names
 the field the tool does not take, and it has shipped to npm
-(`@haven_ai/sdk@0.1.34-alpha.0`, 2026-09-01T19:21Z, the `alpha` dist-tag
-`npx @haven_ai/connect@alpha` resolves). **As of #2353's switch PR
+(`@haven_ai/sdk@0.1.34-alpha.0`, 2026-09-01T19:21Z, the `alpha` dist-tag —
+then the production channel — that `npx @haven_ai/connect@latest` resolved). **As of #2353's switch PR
 (2026-09-03) the tool refuses**: it is on `STRICT_INPUT_TOOLS`, with a refusal
 that names `payment_required` and points at the rehydration by `payment_id`,
 and the residual risk — an agent still carrying a pre-0.1.34 auto-installed

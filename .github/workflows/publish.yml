@@ -3,17 +3,18 @@ name: Publish packages
 # Merge-triggered npm publish for the five npx-installed packages, on TWO
 # channels out of ONE file.
 #
-#   push to `main` → PROD channel (unchanged). For each package it compares the
+#   push to `main` → PROD channel. For each package it compares the
 #     package.json version against what is live on npm and publishes only the
 #     ones whose version is not yet on the registry. The version bump itself
 #     (produced by `npm run release:bump` and merged via a reviewed PR) is the
 #     gate — npm rejects republishing an existing version, so a normal commit
-#     that does not bump a version is a no-op here. The dist-tag is derived
-#     from the version: a prerelease publishes under its prerelease label
-#     (alpha), a stable version under latest. A prerelease ALSO moves `latest`
-#     to itself afterwards (#2536), keeping its own tag — so `@alpha` still
-#     resolves and a bare `npm install`/`npx`, which reads `latest` and never
-#     the highest version number, stops serving a build from months ago.
+#     that does not bump a version is a no-op here. EVERY production version
+#     publishes under `latest`, prerelease or stable (#5138): a bare
+#     `npm install`/`npx` reads `latest` and never the highest version number,
+#     so a second tag would only be a second thing to keep in sync. There is
+#     no second dist-tag mutation and no long-lived npm credential anywhere in
+#     this file — the OIDC Trusted Publishing token authorises `npm publish`
+#     and nothing else, which is exactly enough.
 #
 #   push to `dev` → DEV channel (#2421, epic #2420). The job computes
 #     0.0.0-dev.<YYYYMMDDHHMM>.<shortsha>, runs `release-bump.mjs --snapshot`
@@ -36,34 +37,30 @@ name: Publish packages
 #
 # THE INVARIANT, stated once: a snapshot may reach only the `dev` dist-tag, and
 # the prod channel may never publish a 0.0.0-dev.* version. It is enforced in
-# five independent places, because they fail differently (#2536 added the
-# fourth and left this sentence saying three — corrected by #2580; #2647 added
-# the fifth, the `promote-tags` job, and left it saying four — corrected by
-# #4371):
+# four independent places, because they fail differently (#2536 added the
+# fourth and left this sentence saying three — corrected by #2580; #5138
+# removed the fifth, the second dist-tag mutation, along with the long-lived
+# npm credential it needed):
 #
 #   1. "Resolve the publish channel" refuses a ref/channel mismatch. This is the
-#      only route by which dev-branch code could be published under `alpha`: a
+#      only route by which dev-branch code could be published under `latest`: a
 #      workflow_dispatch of channel=prod on the `dev` ref would skip the
-#      snapshot bump and publish the committed release version under its own
-#      prerelease tag. Nothing downstream can see that this happened, because
-#      by then the version and tag look entirely ordinary.
+#      snapshot bump and publish the committed release version under `latest`.
+#      Nothing downstream can see that this happened, because by then the
+#      version and tag look entirely ordinary.
 #   2. assert_publish_allowed() runs immediately before EVERY `npm publish`, so
-#      there is no path to the registry that goes around it.
+#      there is no path to the registry that goes around it. On the prod channel
+#      it refuses any tag except `latest` (#5138), so a second production tag
+#      cannot come back without this file saying so.
 #   3. scripts/release-bump.mjs refuses a 0.0.0-dev.* version unless it is given
 #      --snapshot — the other side of the same wall, keeping a snapshot version
 #      from being committed to a release branch and riding the dev → main
-#      promotion into alpha/latest.
-#   4. record_latest_promotion() never NOMINATES a 0.0.0-dev.* version for the
-#      `latest` tag (#2536). It examines the version shape before deciding
-#      anything, so the ARTIFACT is what the rule turns on; the channel then
-#      decides only whether an unexpected snapshot is a silent no-op (dev,
-#      where snapshots are ordinary) or a failure (anywhere else). Since #2647
-#      it only records — the tag move itself happens in the `promote-tags` job.
-#   5. The `promote-tags` job is the ONLY place holding a long-lived npm
-#      credential, and it is `main`-only twice over: an `if:` on this job, and
-#      the `npm-production-tags` environment's deployment-branch policy. The
-#      second is the real control — an `if:` is one edit away from being wrong,
-#      whereas the environment withholds the secret itself.
+#      promotion into `latest`.
+#   4. The dist-tag `case` in the publish step maps `0.0.0-dev.*` to `dev` and
+#      every other version to `latest`, and `scripts/release-channel.mjs`
+#      derives the same answer for the constant baked into the packages. The
+#      two are executed against each other by `release-bump.test.mjs`, so a
+#      snapshot cannot be nominated for `latest` by either half.
 #
 # THE LOOP ORDER IS LOAD-BEARING (#3797): every internal dependency precedes
 # its dependents (sdk → signer, mcp; connect → sdk, signer, mcp), because the
@@ -126,14 +123,6 @@ jobs:
     permissions:
       contents: read
       id-token: write   # required for npm Trusted Publishing (OIDC)
-
-    outputs:
-      # Space-separated `name@version` specs this run actually published and
-      # that still need `latest` moved onto them. Empty on the dev channel, and
-      # empty on a prod run where every version was already on npm — which is
-      # what keeps a re-run of an OLD workflow from moving `latest` backwards
-      # (#2536's property, preserved verbatim through the job split, #2647).
-      promote: ${{ steps.publish.outputs.promote }}
 
     steps:
       - uses: actions/checkout@v4
@@ -251,7 +240,7 @@ jobs:
 
           channel="$HAVEN_PUBLISH_CHANNEL"
 
-          # ── Enforcement point 2 of 3 (#2421) ───────────────────────────────
+          # ── Enforcement point 2 of 4 (#2421) ───────────────────────────────
           # Called immediately before every `npm publish`, on both channels, so
           # no route to the registry goes around it. Deliberately NOT wrapped in
           # the per-package failure isolation below: a package failing to
@@ -264,8 +253,13 @@ jobs:
           #   dev  + a tag other than `dev`  → an unreviewed dev commit lands on
           #                                    the channel users install from
           #   prod + a 0.0.0-dev.* version   → a throwaway snapshot lands on
-          #                                    alpha or latest, below every real
-          #                                    version but ahead of nothing
+          #                                    latest, below every real version
+          #                                    but ahead of nothing
+          #   prod + a tag other than latest → a second production dist-tag,
+          #                                    which is the whole of #5138: it
+          #                                    would need a second mutation and
+          #                                    a long-lived npm credential to
+          #                                    keep in sync with `latest`
           assert_publish_allowed() {
             guard_channel="$1"; guard_version="$2"; guard_tag="$3"
             case "$guard_channel" in
@@ -285,12 +279,12 @@ jobs:
               prod)
                 case "$guard_version" in
                   0.0.0-dev.*)
-                    echo "GUARD: refusing to publish snapshot version $guard_version on the prod channel — 0.0.0-dev.* must never reach alpha or latest" >&2
+                    echo "GUARD: refusing to publish snapshot version $guard_version on the prod channel — 0.0.0-dev.* must never reach latest" >&2
                     return 1
                     ;;
                 esac
-                if [ "$guard_tag" = "dev" ]; then
-                  echo "GUARD: refusing to publish $guard_version under --tag dev on the prod channel" >&2
+                if [ "$guard_tag" != "latest" ]; then
+                  echo "GUARD: refusing to publish $guard_version under --tag '$guard_tag' on the prod channel — 'latest' is the only production dist-tag (#5138)" >&2
                   return 1
                 fi
                 ;;
@@ -302,73 +296,29 @@ jobs:
             return 0
           }
 
-          # ── Enforcement point 4 of 4 (#2536) ───────────────────────────────
-          # The owner decision this implements: "We should build it so the
-          # latest version of the packages is used. Not sure if we need a tag
-          # saying latest or if it will default to it. But we should not have
-          # users run old versions." (2026-09-04, recorded on #2536.)
+          # ── Enforcement point 4 of 4 (#2536, simplified by #5138) ──────────
+          # The owner decision behind this: "We should build it so the latest
+          # version of the packages is used… we should not have users run old
+          # versions." (2026-09-04, recorded on #2536.)
           #
           # npm resolves a bare `npm install pkg` / `npx pkg` through the
           # `latest` dist-tag, NEVER the highest version number. Publishing a
-          # prerelease under `alpha` therefore leaves `latest` wherever it last
+          # prerelease under `alpha` therefore left `latest` wherever it last
           # was — which is how a bare `npx @haven_ai/connect` came to install a
           # build 34 releases old while `@alpha` was current.
           #
-          # Called only after a publish this run actually performed. That is
-          # deliberate rather than incidental: re-running an OLD workflow run
-          # publishes nothing (every version is already on npm and skips), so
-          # tying the move to a real publish is what stops a re-run dragging
-          # `latest` backwards to an older release. That property is why the
-          # #2647 job split RECORDS here and moves the tag in `promote-tags`,
-          # rather than letting that job decide for itself what to promote: the
-          # decision stays where the channel, version and tag are all in scope.
-          # It still does NOT compare
-          # against the live `latest`, and that is deliberate: #2580 put the
-          # forward-only rule in scripts/release-bump.mjs instead, where a
-          # backwards version is refused at the release PR with a human already
-          # looking, rather than after something has reached npm. The two cheap
-          # guards for doing it HERE were measured and rejected — `sort -V` is
-          # not semver (it orders 1.0.0 before 1.0.0-alpha.1) and `semver` is
-          # only a hoisted transitive dep. The before-value is still printed
-          # below, so a move remains visible in the run log either way.
-          record_latest_promotion() {
-            pl_channel="$1"; pl_name="$2"; pl_version="$3"; pl_tag="$4"
-
-            # The snapshot shape is examined FIRST, before anything decides
-            # whether a move is wanted, so the artifact rather than the channel
-            # is what this turns on. Both answers are "do not touch latest";
-            # they differ only in whether the run should fail:
-            #   dev channel  → a snapshot is the ORDINARY case here. Nothing to
-            #                  move, nothing wrong. Silent no-op.
-            #   any other    → getting here with a snapshot is a defect in this
-            #                  file, and the run must say so.
-            # An earlier draft returned 1 for both and failed every dev publish
-            # — found by running the step, not by reading it.
-            case "$pl_version" in
-              0.0.0-dev.*)
-                [ "$pl_channel" = "prod" ] || return 0
-                echo "GUARD: refusing to move latest to snapshot version $pl_version — 0.0.0-dev.* must never reach alpha or latest" >&2
-                return 1
-                ;;
-            esac
-
-            # Snapshots aside, only the prod channel moves tags at all.
-            [ "$pl_channel" = "prod" ] || return 0
-
-            # A stable version was already published under `latest`.
-            [ "$pl_tag" = "latest" ] && return 0
-
-            # Informational only, and deliberately unable to fail the job: a
-            # transient registry read must not fail a publish that succeeded.
-            pl_before="$(npm view "$pl_name" dist-tags.latest 2>/dev/null || echo unknown)"
-            echo "→ Nominating $pl_name for latest: ${pl_before:-none} → $pl_version (published under $pl_tag, which stays)"
-            promote="$promote $pl_name@$pl_version"
-          }
+          # #5138 removed the second mutation entirely: the prod channel now
+          # publishes straight to `latest` (see the `case` below), so there is
+          # nothing left to move afterwards and no long-lived npm credential in
+          # this file. What remains of the guard is the `case` itself, which
+          # maps a snapshot to `dev` and everything else to `latest`, and
+          # `assert_publish_allowed` above, which refuses any other prod tag.
+          # The forward-only rule still lives in scripts/release-bump.mjs
+          # (#2580), where a backwards version is refused at the release PR with
+          # a human already looking, rather than after something has reached npm.
 
           published_any=false
           failed=""
-          refused=""
-          promote=""
           results=""
           # Per-package outcome of THIS run, keyed by package directory:
           # published | skipped (already on npm) | failed | dep-failed. This is
@@ -392,13 +342,14 @@ jobs:
               # string this job just computed, which proves nothing.
               tag="$HAVEN_PUBLISH_TAG"
             else
-              # Derive the dist-tag from the version: a prerelease such as
-              # 0.1.16-alpha.0 publishes under its prerelease label (alpha),
-              # a stable 0.2.0 publishes under latest.
+              # Derive the dist-tag from the version (#5138): a 0.0.0-dev.*
+              # snapshot publishes under `dev`, and EVERY production version —
+              # prerelease such as 0.15.0-alpha.0 or stable 0.16.0 — publishes
+              # under `latest`. There is no second production tag and no second
+              # mutation to keep it in sync.
               case "$version" in
-                *-*)
-                  tag="${version#*-}"   # alpha.0
-                  tag="${tag%%.*}"      # alpha
+                0.0.0-dev.*)
+                  tag="dev"
                   ;;
                 *)
                   tag="latest"
@@ -500,18 +451,7 @@ jobs:
             if npm publish -w "packages/$pkg" --tag "$tag" --access public; then
               dep_state="$dep_state $pkg=published"
               published_any=true
-              if record_latest_promotion "$channel" "$name" "$version" "$tag"; then
-                results="$results| \`$name\` | $version | published under \`$tag\` |"$'\n'
-              else
-                # The package IS live; only the NOMINATION was refused, which on
-                # any channel but dev means a snapshot reached a prod publish —
-                # enforcement point 4 firing. Say exactly that, because "FAILED"
-                # next to a published version would send the next reader looking
-                # for a publish that did happen.
-                echo "✗ $name@$version published, but was refused for latest — continuing"
-                results="$results| \`$name\` | $version | published under \`$tag\`, **refused for latest** |"$'\n'
-                refused="$refused $name@$version"
-              fi
+              results="$results| \`$name\` | $version | published under \`$tag\` |"$'\n'
             else
               dep_state="$dep_state $pkg=failed"
               echo "✗ $name@$version failed to publish — continuing with the remaining packages"
@@ -530,28 +470,6 @@ jobs:
             printf '%s' "$results"
           } >> "$GITHUB_STEP_SUMMARY"
 
-          # Handed to the `promote-tags` job, which holds the only credential
-          # able to move a dist-tag. Empty is the ordinary case on dev and on a
-          # prod re-run where nothing published; that job skips on empty rather
-          # than running with nothing to do.
-          #
-          # Written BEFORE the failure exits below, deliberately. #1159's rule
-          # is that one package's failure must not punish the others, and
-          # before #2647 each success had its tag moved inline, so a partial
-          # failure still left `latest` correct for everything that published.
-          # Writing the output after an `exit 1` would silently drop that: the
-          # published packages would sit under `alpha` with `latest` stale, and
-          # the only visible symptom would be the publish failure everyone was
-          # already looking at. `promote-tags` pairs this with `!cancelled()`.
-          echo "promote=$(echo $promote)" >> "$GITHUB_OUTPUT"
-
-          if [ -n "$refused" ]; then
-            echo "ERROR: published, but REFUSED for the latest tag:$refused"
-            echo "Those versions ARE live under their own tag. A refusal here means a"
-            echo "0.0.0-dev.* snapshot reached a prod publish — enforcement point 4."
-            exit 1
-          fi
-
           if [ -n "$failed" ]; then
             echo "ERROR: failed to publish:$failed"
             echo "Every other package was still attempted — anything not marked FAILED above is live or was already on npm."
@@ -562,130 +480,4 @@ jobs:
 
           if [ "$published_any" = "false" ]; then
             echo "No package versions to publish — all up to date on npm."
-          fi
-
-  # ──────────────────────────────────────────────────────────────────────────
-  # Move `latest` onto what the publish job just published (#2647).
-  #
-  # WHY THIS IS A SEPARATE JOB, and not four lines in the one above.
-  #
-  # npm Trusted Publishing (OIDC) authorises `npm publish` and nothing else.
-  # `npm dist-tag add` is a different registry mutation and the OIDC credential
-  # has no rights to it: the 0.1.35-alpha.0 release published all five packages
-  # under `alpha` and then failed every tag move with E401, leaving `latest`
-  # pointing at 0.1.34-alpha.0 while `alpha` was current — the exact defect
-  # #2536 exists to prevent, reintroduced by the mechanism meant to fix it.
-  #
-  # So a long-lived token is unavoidable. `environment:` is the only scoping
-  # GitHub offers that is JOB-level, so a separate job is the only way to keep
-  # that credential away from every `dev` snapshot run. A step-level `if:` in
-  # the publish job would leave the secret readable by any future step added to
-  # it; the environment's deployment-branch policy withholds it from `dev`
-  # entirely, regardless of what this file later says.
-  #
-  # ── THIS IS A BRIDGE, NOT THE ANSWER. Two dates ──────────────────────────
-  #   • The token expires 2026-12-06. npm caps write-enabled granular tokens at
-  #     90 days; there is no non-expiring option. When it lapses, releases
-  #     publish and `latest` silently stops moving — this defect, again.
-  #   • Around 2027-01, npm restricts bypass-2FA granular tokens from "package
-  #     management actions", which is plausibly this one. The renewal may not
-  #     restore the capability at all.
-  #
-  # The durable fix is to stop needing two dist-tags: `alpha` and `latest` have
-  # pointed at the same version since #2536 and always will, so publishing with
-  # `--tag latest` under OIDC would need no second mutation and no credential.
-  # That is a product decision, not a CI one — it freezes `@alpha` for anyone
-  # who has it pinned — and it is tracked separately. Decide it BEFORE the
-  # December expiry, not on the day a release breaks.
-  # ──────────────────────────────────────────────────────────────────────────
-  promote-tags:
-    name: Move the latest dist-tag onto the published release
-    needs: publish
-    # Empty means nothing published that wants promoting: every dev run, and any
-    # prod run where all versions were already on npm. Skipping on empty is what
-    # keeps a re-run of an old workflow from touching tags at all.
-    #
-    # `!cancelled()` rather than the default (which requires `needs` to have
-    # SUCCEEDED), because #1159 makes a partial publish a real outcome: four
-    # packages live and one failed must still move `latest` onto the four, which
-    # is what the inline call did before the job split. The nomination list is
-    # the authority on what to touch, not the publish job's exit code — a
-    # package that did not publish was never nominated.
-    if: ${{ !cancelled() && needs.publish.outputs.promote != '' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-
-    # The control. `npm-production-tags` restricts deployments to `main`, so a
-    # run on any other ref cannot obtain NPM_DIST_TAG_TOKEN even if it reaches
-    # this job. Do not replace this with a repository secret plus an `if:` —
-    # that is the arrangement this job exists to avoid.
-    environment: npm-production-tags
-
-    permissions:
-      contents: read   # no id-token: this job never publishes
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: '.nvmrc'
-          # Writes the .npmrc line that reads NODE_AUTH_TOKEN below. Without it
-          # the token is present in the environment and ignored by npm.
-          registry-url: 'https://registry.npmjs.org'
-
-      - name: Move latest
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_DIST_TAG_TOKEN }}
-          PROMOTE: ${{ needs.publish.outputs.promote }}
-        run: |
-          set -euo pipefail
-
-          # Fail with the cause rather than the symptom. The 0.1.35-alpha.0
-          # incident cost a diagnosis cycle because a bare E401 says nothing
-          # about which credential, or that its 90-day life is the likeliest
-          # reason. An expired token and an absent one are the same fix.
-          if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
-            echo "::error::NPM_DIST_TAG_TOKEN is not set on the npm-production-tags environment." >&2
-            echo "Every package IS published — only the 'latest' dist-tag was not moved." >&2
-            echo "Fix: add the secret to that environment (npm granular token, @haven_ai scope, read+write)." >&2
-            exit 1
-          fi
-
-          failed=""
-          results=""
-
-          for spec in $PROMOTE; do
-            # `##*@` takes everything after the LAST @, so a scoped name
-            # (@haven_ai/sdk@1.2.3) splits correctly at the version.
-            name="${spec%@*}"
-            version="${spec##*@}"
-
-            before="$(npm view "$name" dist-tags.latest 2>/dev/null || echo unknown)"
-            echo "→ $name: latest ${before:-none} → $version"
-
-            if npm dist-tag add "$spec" latest; then
-              results="$results| \`$name\` | $before | $version |"$'\n'
-            else
-              echo "✗ $name: dist-tag add failed" >&2
-              results="$results| \`$name\` | $before | **FAILED** |"$'\n'
-              failed="$failed $spec"
-            fi
-          done
-
-          {
-            echo "### latest dist-tag promotion"
-            echo ""
-            echo "| package | latest before | latest after |"
-            echo "|---|---|---|"
-            printf '%s' "$results"
-          } >> "$GITHUB_STEP_SUMMARY"
-
-          if [ -n "$failed" ]; then
-            echo "::error::Failed to move the latest dist-tag for:$failed" >&2
-            echo "Those versions ARE live under their own tag; only 'latest' still points elsewhere." >&2
-            echo "Most likely cause: NPM_DIST_TAG_TOKEN expired. npm caps these at 90 days." >&2
-            echo "Regenerate at npmjs.com (granular, @haven_ai scope, read+write, bypass 2FA)," >&2
-            echo "update the secret on the npm-production-tags environment, and re-run this job." >&2
-            exit 1
           fi

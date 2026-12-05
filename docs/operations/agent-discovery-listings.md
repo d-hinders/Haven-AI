@@ -143,10 +143,10 @@ and CLI `channel` and `one_liner` are absent
 — the static half (where to sign up, which docs to read, which steps are the
 human's) is still true. `null` is distinguishable from wrong; a 500 is not.
 And the manifest never guesses a connector channel it does not know, because a
-hard-coded `@alpha` is right on production by coincidence and wrong on dev
+hard-coded `@latest` is right on production by coincidence and wrong on dev
 (#2422).
 
-The connect one-liner is `npx @haven_ai/connect@alpha` **verbatim in every artifact that prints the bare command** (`llms-full.txt`, `402.md`, the 402 page) — agents copy exact strings. The runbook (`for-agents.md` and its step files) prints the full connector command with a `@<channel>` placeholder instead, because a published package must not hard-code a dist-tag. If the dist-tag ever changes, sweep every artifact above in one PR.
+The connect one-liner is `npx @haven_ai/connect@latest` **verbatim in every artifact that prints the bare command** (`llms-full.txt`, `402.md`, the 402 page) — agents copy exact strings. The runbook (`for-agents.md` and its step files) prints the full connector command with a `@<channel>` placeholder instead, because a published package must not hard-code a dist-tag. If the dist-tag ever changes, sweep every artifact above in one PR.
 
 ## Discovery hooks (#2521)
 
@@ -208,39 +208,40 @@ prerelease published under `alpha` therefore leaves `latest` wherever it last
 was. That is how a bare `npx @haven_ai/connect` came to install `0.1.0-alpha`
 while `@alpha` was current: nothing was broken, the tag was simply never moved.
 
-**The mechanism half is merged.** `publish.yml`'s prod channel now moves
-`latest` onto each version it publishes, keeping the prerelease tag as well, so
-`@alpha` — which every artifact pins verbatim — keeps resolving. Both existing
+**The mechanism half is merged, and #5138 finished it.** `publish.yml`'s prod
+channel publishes every version straight to `latest` — prerelease or stable —
+so there is no second tag to keep in sync and no second mutation. Both existing
 walls stand: a `0.0.0-dev.*` snapshot may still reach only the `dev` tag, and
-the nomination helper refuses to nominate one for `latest`. The move is tied to
-a publish this run actually performed, so re-running an old workflow run (which
-publishes nothing, every version being on npm already) cannot drag `latest`
-backwards. It does not compare against the live `latest`.
+the prod guard refuses any tag other than `latest`. Because the tag is set by
+the publish itself, re-running an old workflow run (which publishes nothing,
+every version being on npm already) cannot drag `latest` backwards. It does not
+compare against the live `latest`; #2580 put the forward-only rule in the bump
+script instead.
 
-**#2647 moved that mechanism into a second job, and the first attempt never
-worked at all.** #2536 put `npm dist-tag add` inline in the publish job, which
-authenticates by npm Trusted Publishing (OIDC) — a credential that authorises
-`npm publish` and nothing else. The 0.1.35-alpha.0 release was its first real
-execution: all five packages published under `alpha`, all five tag moves failed
-E401, and `latest` sat at 0.1.34-alpha.0 — the very state this decision exists
-to end, produced by the mechanism meant to end it. Since
-[#2647](https://github.com/d-hinders/Haven-AI/issues/2647) the publish job only
-**nominates** (`record_latest_promotion()`, which is what the walls above now
-refuse in), and a separate `main`-only **`promote-tags`** job performs the move
-with a granular npm token held by the `npm-production-tags` GitHub Environment.
-Three things a reader of this section needs from that:
+**The road there is worth knowing, because two earlier mechanisms failed.** #2536
+put `npm dist-tag add` inline in the publish job, which authenticates by npm
+Trusted Publishing (OIDC) — a credential that authorises `npm publish` and
+nothing else. The 0.1.35-alpha.0 release was its first real execution: all five
+packages published under `alpha`, all five tag moves failed E401, and `latest`
+sat at 0.1.34-alpha.0 — the very state this decision exists to end, produced by
+the mechanism meant to end it. [#2647](https://github.com/d-hinders/Haven-AI/issues/2647)
+then split the move into a separate `main`-only job holding a granular npm token
+in a GitHub Environment. That worked, but the token was a long-lived credential
+npm caps at 90 days and revokes outright for bypass-2FA granular tokens in
+January 2027 — so
+[#5138](https://github.com/d-hinders/Haven-AI/issues/5138) removed the need for
+it: publish under `latest` directly, which needs no second mutation and no
+credential. Three things a reader of this section needs from that:
 
 - **The decision is unchanged**; only the plumbing under it moved.
-- **A promotion can be half green** — packages live, `latest` unmoved — so
-  verifying a release means reading two job results, not one, and `npm view` is
+- **A promotion is one job again.** There is no half-green state to read for:
+  a package that published is a package whose `latest` moved, and `npm view` is
   the evidence either way.
-- **There is now a long-lived credential with an expiry.** npm caps
-  write-enabled granular tokens at 90 days; this one lapses **2026-12-06**, and
-  when it does, releases publish and `latest` silently stops moving. The
-  durable answer is to stop needing two dist-tags — publish prereleases under
-  `latest` directly, which needs no second mutation and no credential — and it
-  freezes `@alpha` for anyone pinned to it, so it is a product decision that
-  wants making before the expiry rather than on the day a release breaks.
+- **There is no long-lived npm credential left.** The publish job's OIDC token
+  is the only one, and it can publish and nothing else. The `alpha` dist-tag
+  stops moving; installed `0.15.0-alpha.0` packages have `@alpha` baked into
+  their doctor/repair hints, which the owner accepted as a residual and repairs
+  by hand for Haven's own agents.
 
 **#2580 closed that gap one step earlier, and the decision is option C.** Rather
 than compare against the registry at publish time, `scripts/release-bump.mjs`
@@ -295,7 +296,7 @@ did not apply, but it was an owner action, not an agent one. On 2026-10-25
 
 ## Listing copy (canonical)
 
-> **Haven — budgeted payments for AI agents.** Give your agent a budget, not your wallet: pay x402/HTTP-402 APIs in USDC within on-chain-enforced spending limits. Non-custodial (the agent never holds funds or keys), hosted MCP + local signer, receipts for every payment. `npx @haven_ai/connect@alpha` — details: <host>/402
+> **Haven — budgeted payments for AI agents.** Give your agent a budget, not your wallet: pay x402/HTTP-402 APIs in USDC within on-chain-enforced spending limits. Non-custodial (the agent never holds funds or keys), hosted MCP + local signer, receipts for every payment. `npx @haven_ai/connect@latest` — details: <host>/402
 
 **This copy is not submittable yet, and the `<host>` placeholder is why (#2520).** It carried `haven.xyz/402` — a domain nobody owns, so any registry that accepted this text would publish a dead link on our behalf. Unlike the artifacts, a registry submission cannot take a same-origin path: the copy is pasted somewhere else and needs an absolute URL that resolves. No production host is recorded in this repository today, so the placeholder stays until one is — which fits the epic's own decision (#2519) not to submit listings for now. Fill it in the same PR that decides the domain; do not fill it from memory.
 

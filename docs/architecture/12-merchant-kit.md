@@ -2341,7 +2341,8 @@ startup, so a rotated key — the Haven merchant key included — takes effect o
 when the proxy is started again; a container must be created again, because
 `docker restart` keeps the environment it was created with. Sale records in the
 outbox carry no key and are sent with the key the proxy has at the time, so
-records queued under a refused key go out after the restart. The README's
+records queued under a refused key go out after the restart, within the
+outbox's 24 hours. The README's
 *Changing a running deployment* has the routine (#5158).
 
 ## 13. What this document does not decide

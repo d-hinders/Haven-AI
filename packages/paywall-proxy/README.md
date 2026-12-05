@@ -1360,9 +1360,12 @@ deploy does the same ([Host it on Railway](#host-it-on-railway)).
 
 **What a stop does to a call in flight.** At this commit, stopping the proxy
 closes every open connection at once: a call being served is cut, and its buyer
-sees the connection close. A buyer who calls while no container is running gets
-a connection error, not a charge. #5156 changes the stop so that calls in flight
-can finish; until it lands, make changes at a quiet moment.
+sees the connection close. A paid call is settled before it is forwarded, so a
+cut call may already be paid for: its buyer can get the call only by presenting
+the same payment again with a `SIGN-IN-WITH-X` proof, which a Haven agent cannot
+send yet ([Who can pay](#who-can-pay)). A buyer who calls while no container is
+running gets a connection error, not a charge. #5156 changes the stop so that
+calls in flight can finish; until it lands, make changes at a quiet moment.
 
 The examples use the quickstart's names: the container `haven-paywall-proxy`,
 the volume `haven-kit-data`, and `dev-<short-sha>` for the tag you pin. On an
@@ -1385,17 +1388,26 @@ proxy still uses it fails real calls.
      upstream;
    - Coinbase: both `CDP_API_KEY_ID` and `CDP_API_KEY_SECRET`;
    - Sales: `HAVEN_MERCHANT_KEY`.
-3. **Stop the proxy and run `check`** with the new settings:
+3. **Run `check` with the new settings while the proxy still serves.** Leave
+   out the `/data` volume, so `check` does not need the store the running proxy
+   has locked:
 
    ```bash
-   docker stop haven-paywall-proxy && docker rm haven-paywall-proxy
    docker run --rm --env-file .env \
      -v "$PWD/products.json:/config/products.json:ro" \
-     -v haven-kit-data:/data \
      ghcr.io/d-hinders/haven-paywall-proxy:dev-<short-sha> check
    ```
 
-4. **Start it again** with the step 7 command.
+   Its `store` and `outbox` lines then describe the container's own empty
+   directory, not your volume. If the changed key's line fails, fix the value
+   and run it again; the running proxy still has the old key, and nothing has
+   changed for buyers.
+4. **Stop the proxy, remove it, and start it again** with the step 7 command:
+
+   ```bash
+   docker stop haven-paywall-proxy && docker rm haven-paywall-proxy
+   ```
+
 5. **Revoke the old key** where you created it.
 
 What you should see: the changed key's line in `check` turns `ok`:
@@ -1406,8 +1418,8 @@ What you should see: the changed key's line in `check` turns `ok`:
 - Coinbase: `coinbase key: ok (exact on eip155:84532)`;
 - Sales: `sales key: ok (the key was accepted)`.
 
-A key the provider has already revoked shows as `fail` on its line, saying what
-refused it.
+A key the provider has already revoked shows as `fail` on its line, saying
+why.
 
 Why the order matters:
 
@@ -1415,10 +1427,12 @@ Why the order matters:
   the upstream refuses the key, the buyer has paid and gets
   `upstream_auth_refused` with nothing delivered. So the old key stays valid
   until the proxy runs with the new one.
-- **Coinbase key.** A secret that cannot sign refuses startup, so a secret that
-  was cut short when pasted is caught at step 3 or 4, before any buyer.
-- **Sales key.** A sale record in the outbox does not carry a key: it is sent
-  with whatever key the proxy has when it sends it. Records queued while the old
+- **Coinbase key.** A secret that cannot sign refuses startup, and `check`
+  says so, so a secret that was cut short when pasted is caught at step 3,
+  while the old key still serves.
+- **Sales key.** A sale record in the outbox does not carry the Sales key (its
+  `key` field is the payment's): it is sent with whatever Sales key the proxy
+  has when it sends it. Records queued while the old
   key was refused are sent with the new key once the proxy runs with it; the
   outbox's first pass comes about a minute after the start. A refused key is a
   401, and the outbox keeps such a record for 24 hours
@@ -1445,9 +1459,10 @@ move.
      ghcr.io/d-hinders/haven-paywall-proxy:<new-tag> check
    ```
 
-   Its `store` and `outbox` lines then say `will be created at /data/…`: they
-   describe the container's own empty directory, not your volume. Every other
-   line tests your settings and products file against the new image.
+   Its `store` line (and its `outbox` line, when `HAVEN_MERCHANT_KEY` is set)
+   then says `will be created at /data/…`: it describes the container's own
+   empty directory, not your volume. Every other line tests your settings and
+   products file against the new image.
 2. **Stop and remove the old container:**
 
    ```bash
@@ -1471,6 +1486,11 @@ process.`
 tag you moved from. Going back works on the same volume only while the store's
 schema is the same in both tags.
 
+**On Railway**, the tag is in your Dockerfile's `FROM` line
+([Host it on Railway](#host-it-on-railway)): change it and deploy, and Railway
+stops the old container before it starts the new one. Run step 1 as its own
+deploy first, as for the first `check`.
+
 ### Back up and restore `/data`
 
 `/data` holds the payment store (`payments.sqlite`) and the sales outbox
@@ -1479,36 +1499,41 @@ a ledger. Two ways work:
 
 - **A snapshot of the disk or volume**, taken by your host (on Railway, a volume
   backup).
-- **A copy of the directory with the proxy stopped.** The proxy holds an
-  exclusive lock on the store while it runs, so no other process can read it
-  then, `sqlite3 .backup` included. A copy taken from a running proxy is not a
-  backup. The kit has no backup command of its own.
+- **A copy of the directory with the proxy stopped.** The proxy holds
+  SQLite's exclusive lock on the store while it runs, so no SQLite client can
+  open it then, `sqlite3 .backup` included. A plain file copy can still read
+  the bytes, but a copy taken from a running proxy is not a backup. The kit has
+  no backup command of its own. On Railway, use a volume backup.
 
 To copy, with the proxy stopped:
 
 ```bash
 docker stop haven-paywall-proxy && docker rm haven-paywall-proxy
-mkdir -p backup && chmod 777 backup
+BACKUP="backup-$(date +%Y-%m-%d-%H%M)"
+mkdir "$BACKUP" && chmod 777 "$BACKUP"
 docker run --rm --entrypoint sh \
-  -v haven-kit-data:/data -v "$PWD/backup:/backup" \
+  -v haven-kit-data:/data -v "$PWD/$BACKUP:/backup" \
   ghcr.io/d-hinders/haven-paywall-proxy:dev-<short-sha> -c 'cp -a /data/. /backup/'
 ```
 
-The `chmod` lets the container's user (uid 1000) write into the directory. Then
-start the proxy again with the step 7 command.
+A new directory for each copy keeps one backup from mixing with another. The
+`chmod` lets the container's user (uid 1000) write into it. Then start the proxy
+again with the step 7 command.
 
-To restore, with the proxy stopped, onto a new volume, so the old one is left as
-it was:
+To restore, stop and remove the proxy (`docker stop haven-paywall-proxy &&
+docker rm haven-paywall-proxy`), then copy the backup onto a new volume, so the
+old one is left as it was. `BACKUP` is the backup directory you restore from:
 
 ```bash
 docker volume create haven-kit-data-restored
 docker run --rm --entrypoint sh \
-  -v haven-kit-data-restored:/data -v "$PWD/backup:/backup:ro" \
+  -v haven-kit-data-restored:/data -v "$PWD/$BACKUP:/backup:ro" \
   ghcr.io/d-hinders/haven-paywall-proxy:dev-<short-sha> -c 'cp -a /backup/. /data/'
 ```
 
 Then run `check` and start the proxy with `haven-kit-data-restored` in place of
-`haven-kit-data`.
+`haven-kit-data`, and use that name in every later command (`check`,
+`report-sale`, the next backup).
 
 What you should see: `check` prints `store: ok (the file at
 /data/payments.sqlite can take the exclusive lock)`, and the proxy logs
@@ -1528,8 +1553,9 @@ A sale record still waiting in the outbox when the backup was taken is restored
 with it and sent. A sale record queued after the backup and not yet accepted by
 Haven is lost, and `report-sale` cannot rebuild it: it reads the payment from
 the store, and for a payment the restored store never saw it answers
-`PAYMENTS_DB has no payment with transaction hash …`. Records Haven had already
-accepted stay on your Sales page.
+`PAYMENTS_DB has no payment with transaction hash …`. That payment is not reported when its buyer presents
+it again either. Records Haven had already accepted stay on your Sales
+page.
 
 ## Who can pay
 

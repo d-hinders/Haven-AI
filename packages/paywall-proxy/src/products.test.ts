@@ -292,6 +292,12 @@ describe("a route served at one of the proxy's own paths is refused (#5149)", ()
     ])
   })
 
+  it('refuses only the method the proxy answers there: another method on the path reaches the route', () => {
+    expect(reserved(file([{ ...lookup, route: 'POST /healthz' }]))).toEqual([])
+    expect(reserved(file([{ ...lookup, route: 'POST /.well-known/x402' }]))).toEqual([])
+    expect(reserved(file([{ ...lookup, route: 'DELETE /x402' }]), '/.well-known')).toEqual([])
+  })
+
   it('does not refuse a route that is only near a reserved path', () => {
     // Under a BASE_PATH, /healthz is served at /api/healthz, which is reachable.
     expect(reserved(file([{ ...lookup, route: 'GET /healthz' }]), '/api')).toEqual([])

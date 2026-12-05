@@ -560,6 +560,22 @@ describe("startup refuses what the load refuses, and the example file forwards n
     expect((await fetch(`${h.base}/x402`)).status).toBe(402)
   })
 
+  it('a POST product on /healthz and on the discovery path starts and is sold: the proxy answers only GET there', async () => {
+    h = await startHarness({
+      products: [
+        { id: 'health-post', route: 'POST /healthz', price: '20000', description: 'A POST on the health path.' },
+        { id: 'doc-post', route: 'POST /.well-known/x402', price: '20000', description: 'A POST on the discovery path.' },
+      ],
+    })
+    const post = (path: string): Promise<Response> =>
+      fetch(`${h.base}${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
+    expect((await post('/healthz')).status).toBe(402)
+    expect((await post('/.well-known/x402')).status).toBe(402)
+    // The proxy's own answers on GET are untouched.
+    expect((await fetch(`${h.base}/healthz`)).status).toBe(200)
+    expect((await fetch(`${h.base}/.well-known/x402`)).status).toBe(200)
+  })
+
   it('the example file, copied unchanged onto a keyed upstream, forwards no request without payment', async () => {
     const example = JSON.parse(readFileSync(new URL('../products.example.json', import.meta.url), 'utf8')) as {
       products: ProductFixture[]

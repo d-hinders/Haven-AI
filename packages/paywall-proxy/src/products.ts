@@ -675,12 +675,14 @@ export function assertFreeRoutesConfigured(
 }
 
 /**
- * The paths the proxy answers itself, before any route is matched (#5149):
- * the health check and the discovery document. Both sit outside `BASE_PATH`.
+ * What the proxy answers itself, before any route is matched (#5149): the
+ * health check and the discovery document. Both sit outside `BASE_PATH`. The
+ * handler answers them for `GET` (and `HEAD` on the discovery path, which is
+ * not a method a route can have); any other method there reaches the routes.
  */
-export const RESERVED_PATHS: ReadonlyArray<{ path: string; what: string }> = [
-  { path: '/healthz', what: 'its health check' },
-  { path: DISCOVERY_PATH, what: 'the discovery document' },
+export const RESERVED_PATHS: ReadonlyArray<{ method: HttpMethod; path: string; what: string }> = [
+  { method: 'GET', path: '/healthz', what: 'its health check' },
+  { method: 'GET', path: DISCOVERY_PATH, what: 'the discovery document' },
 ]
 
 /**
@@ -696,8 +698,10 @@ function servedPaths(routePath: string, basePath: string): string[] {
 
 /**
  * #5149: refuse a product or a free route that is served at one of the proxy's
- * own paths, naming the route and the path. The handler answers those paths
- * before it matches a route, so such a route would load and never be served.
+ * own paths with the method the proxy answers there, naming the route and the
+ * path. The handler answers those before it matches a route, so such a route
+ * would load and never be served. A route there with another method is
+ * reached, and is not refused.
  * The comparison is on the SERVED path, which needs `BASE_PATH` as well as the
  * file: `BASE_PATH=/.well-known` with the route `/x402` collides, and the file
  * alone cannot show it. A route with a parameter is not refused: it serves
@@ -709,9 +713,9 @@ export function assertRoutesNotReserved(
   basePath: string,
 ): void {
   const problems: string[] = []
-  const check = (what: string, route: string, routePath: string): void => {
+  const check = (what: string, route: string, method: HttpMethod, routePath: string): void => {
     for (const served of servedPaths(routePath, basePath)) {
-      const reserved = RESERVED_PATHS.find((entry) => entry.path === served)
+      const reserved = RESERVED_PATHS.find((entry) => entry.method === method && entry.path === served)
       if (reserved === undefined) continue
       const under = basePath !== '' ? ` (BASE_PATH "${basePath}" + the route's path)` : ''
       problems.push(
@@ -720,8 +724,8 @@ export function assertRoutesNotReserved(
       return
     }
   }
-  for (const product of products) check(`product "${product.id}"`, product.route, product.path)
-  for (const free of freeRoutes) check(`free route "${free.route}"`, free.route, free.path)
+  for (const product of products) check(`product "${product.id}"`, product.route, product.method, product.path)
+  for (const free of freeRoutes) check(`free route "${free.route}"`, free.route, free.method, free.path)
   if (problems.length > 0) throw new ProductsFileError(problems)
 }
 

@@ -351,9 +351,11 @@ wrote.
 
 - **A `*` in the path.** The matcher has no wildcard, so `GET /v1/*` was the
   one literal path `/v1/*`. `readRoute` refuses it, naming the route.
-- **A path the proxy answers itself.** The handler answers `/healthz` and
-  `/.well-known/x402` before it matches a route, so a route served there is
-  never reached. `assertRoutesNotReserved` compares the path the route is
+- **A path the proxy answers itself.** The handler answers `GET /healthz` and
+  `GET` (and `HEAD`, which no route can have) on `/.well-known/x402` before it
+  matches a route, so a `GET` route served there is never reached. A route
+  there with another method is reached and is not refused.
+  `assertRoutesNotReserved` compares the route's method, and the path it is
   served at, the base path followed by the route's path (and the bare base
   path for the route `/`), with those two. That needs the settings as well as
   the file: `BASE_PATH=/.well-known` with the route `/x402` collides and the
@@ -2186,7 +2188,7 @@ What the merchant runs:
   runs with the proxy stopped before real traffic. It prints one line per check
   (`ok`, `fail`, `skipped` or `not verified`, and a reason in words) for the
   settings (the same `loadConfig` refusal startup makes), the products file (the
-  same `loadProductsFile`, then the upstream cross-check of §7), the RPC's `eth_chainId` against `NETWORK`, the
+  same `loadProductsFile`, then the upstream cross-check of §7, the free-route rule and the reserved-path refusal of §3, *Refused routes*), the RPC's `eth_chainId` against `NETWORK`, the
   upstream (one authenticated `GET` to `UPSTREAM_CHECK_PATH`, and one line per
   named upstream to its own check path, classified by the
   live path's own `classifyUpstreamStatus`, so a refused key is named before a

@@ -268,6 +268,8 @@ export interface ProductFixture {
   input_schema?: unknown
   output_example?: unknown
   output_schema?: unknown
+  /** #5155: what each path parameter's value may be, by parameter name. */
+  path_parameters?: Record<string, { allowed?: string[]; pattern?: string }>
   /** #5126: the named upstream this product is forwarded to. */
   upstream?: string
 }
@@ -277,6 +279,8 @@ export interface FreeRouteFixture {
   route: string
   upstream?: string
   rate_per_minute?: number
+  /** #5155: what each path parameter's value may be, by parameter name. */
+  path_parameters?: Record<string, { allowed?: string[]; pattern?: string }>
 }
 
 export const CHAT_PRODUCT: ProductFixture = {

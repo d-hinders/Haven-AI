@@ -1537,3 +1537,109 @@ describe('#5129: path parameters in a product route', () => {
     expect(doc.products[0]).toMatchObject({ id: ITEM.id, route: 'GET /api/v1/items/{id}' })
   })
 })
+
+describe('#5155: a path parameter declaration', () => {
+  const ITEM = { id: 'item', route: 'GET /v1/items/{id}', price: '30000', description: 'One item.' }
+  const ORG = {
+    id: 'org',
+    route: 'GET /v1/orgs/{orgnr}',
+    price: '30000',
+    description: 'One organisation.',
+    path_parameters: { orgnr: { pattern: '[0-9]{6}-[0-9]{4}' } },
+  }
+  const TICKER = {
+    id: 'ticker',
+    route: 'GET /v1/tickers/{symbol}',
+    price: '30000',
+    description: 'One ticker.',
+    path_parameters: { symbol: { allowed: ['AAPL', 'MSFT'] } },
+  }
+
+  it('a product without a declaration behaves exactly as today: any value that decodes is quoted', async () => {
+    h = await startHarness({ products: [ITEM] })
+    const res = await fetch(`${h.base}/v1/items/anything-at-all`)
+    expect(res.status).toBe(402)
+    expect(((await res.json()) as { accepts: { amount: string }[] }).accepts[0]!.amount).toBe(ITEM.price)
+    expect(h.upstream.seen).toHaveLength(0)
+  })
+
+  it('a value outside the allowed list is 400 invalid_path_parameter before any challenge, naming the parameter and what is allowed', async () => {
+    h = await startHarness({ products: [TICKER] })
+    const res = await fetch(`${h.base}/v1/tickers/GOOG`)
+    expect(res.status).toBe(400)
+    expect(res.headers.get('payment-required')).toBeNull()
+    const body = (await res.json()) as { error: string; field: string; next: string; message: string; allowed: string[] }
+    expect(body.error).toBe('invalid_path_parameter')
+    expect(body.field).toBe('path')
+    expect(body.message).toContain('"symbol"')
+    expect(body.message).toContain('not one of the values')
+    expect(body.next).toContain('"AAPL"')
+    expect(body.next).toContain('"MSFT"')
+    expect(body.allowed).toEqual(['AAPL', 'MSFT'])
+    expect(h.upstream.seen).toHaveLength(0)
+    expect(h.facilitator.verifyCalls + h.facilitator.settleCalls).toBe(0)
+  })
+
+  it('an allowed value is quoted as before', async () => {
+    h = await startHarness({ products: [TICKER] })
+    const res = await fetch(`${h.base}/v1/tickers/AAPL`)
+    expect(res.status).toBe(402)
+    expect(((await res.json()) as { accepts: { amount: string }[] }).accepts[0]!.amount).toBe(TICKER.price)
+  })
+
+  it('a value that does not match the pattern is 400 invalid_path_parameter, naming the parameter and the pattern', async () => {
+    h = await startHarness({ products: [ORG] })
+    const res = await fetch(`${h.base}/v1/orgs/5591234567`)
+    expect(res.status).toBe(400)
+    expect(res.headers.get('payment-required')).toBeNull()
+    const body = (await res.json()) as { error: string; field: string; next: string; message: string; pattern: string }
+    expect(body.error).toBe('invalid_path_parameter')
+    expect(body.field).toBe('path')
+    expect(body.message).toContain('"orgnr"')
+    expect(body.message).toContain('does not match the shape')
+    expect(body.next).toContain('[0-9]{6}-[0-9]{4}')
+    expect(body.pattern).toBe('[0-9]{6}-[0-9]{4}')
+    expect(h.upstream.seen).toHaveLength(0)
+    expect(h.facilitator.verifyCalls + h.facilitator.settleCalls).toBe(0)
+  })
+
+  it('a value that matches the pattern is quoted as before', async () => {
+    h = await startHarness({ products: [ORG] })
+    const res = await fetch(`${h.base}/v1/orgs/559123-4567`)
+    expect(res.status).toBe(402)
+    expect(((await res.json()) as { accepts: { amount: string }[] }).accepts[0]!.amount).toBe(ORG.price)
+  })
+
+  it('the declaration is checked on the decoded value, which is what the upstream receives', async () => {
+    h = await startHarness({ products: [TICKER] })
+    // %41 decodes to "A", so %41APL is the allowed value "AAPL".
+    const res = await fetch(`${h.base}/v1/tickers/%41APL`)
+    expect(res.status).toBe(402)
+  })
+
+  it('the refusal is the same for every method, OPTIONS included', async () => {
+    h = await startHarness({ products: [TICKER] })
+    for (const method of ['GET', 'POST', 'DELETE', 'OPTIONS']) {
+      const res = await fetch(`${h.base}/v1/tickers/GOOG`, { method })
+      expect(res.status, method).toBe(400)
+      expect(((await res.json()) as { error: string }).error, method).toBe('invalid_path_parameter')
+    }
+    expect(h.upstream.seen).toHaveLength(0)
+  })
+
+  it("a free route's parameter declaration refuses before the forward", async () => {
+    h = await startHarness({
+      freeRoutes: [{ route: 'GET /docs/{page}', upstream: 'open', path_parameters: { page: { allowed: ['intro', 'install'] } } }],
+      second: { name: 'open', key: '', behaviour: { body: 'a page' } },
+      env: { UPSTREAM_OPEN_AUTH: 'none', UPSTREAM_OPEN_API_KEY: undefined },
+    })
+    const refused = await fetch(`${h.base}/docs/secret`)
+    expect(refused.status).toBe(400)
+    expect(((await refused.json()) as { error: string }).error).toBe('invalid_path_parameter')
+    expect(h.second!.seen).toHaveLength(0)
+
+    const allowed = await fetch(`${h.base}/docs/intro`)
+    expect(allowed.status).toBe(200)
+    expect(h.second!.seen[0]!.url).toBe('/docs/intro')
+  })
+})

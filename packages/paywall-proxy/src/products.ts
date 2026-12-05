@@ -12,6 +12,7 @@
 import { readFileSync } from 'node:fs'
 import { DISCOVERY_PATH } from './discovery.js'
 import { InputSchemaCompileError, inputValidatorFor } from './input-schema.js'
+import { PathPatternError, compilePathPattern, type CompiledPathPattern } from './path-pattern.js'
 
 /** The receipt reader accepts at most this many characters in a line and refuses these characters. */
 export const RECEIPT_LINE_MAX = 300
@@ -22,6 +23,16 @@ export const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const
 export type HttpMethod = (typeof HTTP_METHODS)[number]
 /** Methods whose requests carry no body, so a product on one cannot carry an `input_schema` (#4988). */
 const BODYLESS_METHODS: ReadonlySet<HttpMethod> = new Set(['GET', 'DELETE'])
+
+/**
+ * #5155: what a path parameter's value may be. Either a list of allowed values
+ * or a pattern; the value is checked after percent-decoding, which is what the
+ * upstream receives.
+ */
+export type PathParameterRule = { readonly allowed: readonly string[] } | { readonly pattern: string }
+
+/** #5155: the declarations of one route, by parameter name. */
+export type PathParameterDeclarations = Readonly<Record<string, PathParameterRule>>
 
 export interface Product {
   id: string
@@ -45,6 +56,11 @@ export interface Product {
   /** The shape of the answer, served in the discovery document only, never enforced (#4990). */
   outputSchema?: unknown
   /**
+   * #5155: what each path parameter's value may be, by parameter name. Absent:
+   * every value that decodes is forwarded, as before.
+   */
+  pathParameters?: PathParameterDeclarations
+  /**
    * The upstream this product is forwarded to, by the name `UPSTREAMS` gave it
    * (#5126). Absent: the `default` upstream, the unprefixed `UPSTREAM_*`
    * settings. Never served in the discovery document: it is the merchant's
@@ -67,6 +83,8 @@ export interface FreeRoute {
   path: string
   /** The parameter names, in order (#5129's grammar). */
   paramNames: readonly string[]
+  /** #5155: what each path parameter's value may be, by parameter name. */
+  pathParameters?: PathParameterDeclarations
   /** The upstream this free route is forwarded to, by name. Absent: `default`. */
   upstream?: string
   /**
@@ -112,9 +130,10 @@ const PRODUCT_FIELDS = new Set([
   'input_schema',
   'output_example',
   'output_schema',
+  'path_parameters',
   'upstream',
 ])
-const FREE_ROUTE_FIELDS = new Set(['route', 'upstream', 'rate_per_minute'])
+const FREE_ROUTE_FIELDS = new Set(['route', 'upstream', 'rate_per_minute', 'path_parameters'])
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -154,6 +173,10 @@ export interface IndexedRoute {
   products: readonly Product[]
   /** #5130: the free route, when this route is free. */
   free?: FreeRoute
+  /** #5155: what each parameter's value may be; empty when the route declares nothing. */
+  pathParameters: PathParameterDeclarations
+  /** #5155: the compiled matcher for each declared pattern, by parameter name. */
+  pathParameterMatchers: ReadonlyMap<string, CompiledPathPattern>
 }
 
 /** The products file, indexed for matching. */
@@ -181,7 +204,11 @@ export interface RouteMatch {
 export interface RefusedParameter {
   param: string
   value: string
-  reason: 'encoded_separator' | 'undecodable' | 'unfilled'
+  reason: 'encoded_separator' | 'undecodable' | 'unfilled' | 'not_allowed' | 'pattern_mismatch'
+  /** #5155: the values the route allows, when the reason is `not_allowed`. */
+  allowed?: readonly string[]
+  /** #5155: the pattern the route requires, when the reason is `pattern_mismatch`. */
+  pattern?: string
 }
 
 /** A path's segments: `/a/b` is `['a', 'b']`, `/` is `['']`, `/a/` is `['a', '']`. */
@@ -299,6 +326,90 @@ function readRoute(route: unknown): { method: HttpMethod; path: string; segments
   return { method, path, segments: read.segments, paramNames: read.paramNames }
 }
 
+/**
+ * #5155: read one route's `path_parameters`, or the problems with it. A
+ * declaration names a parameter the route has, and says either the values it
+ * allows or a pattern the value must match. A pattern is compiled here, so a
+ * pattern the language does not support refuses startup rather than the first
+ * request.
+ */
+function parsePathParameters(
+  raw: unknown,
+  paramNames: readonly string[],
+  problem: (message: string) => void,
+): PathParameterDeclarations | undefined {
+  if (raw === undefined) return undefined
+  if (!isRecord(raw)) {
+    problem('"path_parameters" must be an object keyed by parameter name')
+    return undefined
+  }
+  const declarations: Record<string, PathParameterRule> = {}
+  for (const [name, value] of Object.entries(raw)) {
+    const where = `"path_parameters"."${name}"`
+    if (!paramNames.includes(name)) {
+      const known = paramNames.length === 0 ? 'the route has no parameter' : `the route's parameters are ${paramNames.map((one) => `"${one}"`).join(', ')}`
+      problem(`${where} names a parameter the route does not have: ${known}`)
+      continue
+    }
+    if (!isRecord(value)) {
+      problem(`${where} must be an object with either "allowed" or "pattern"`)
+      continue
+    }
+    for (const key of Object.keys(value)) {
+      if (key !== 'allowed' && key !== 'pattern') problem(`${where} has an unknown field "${key}"`)
+    }
+    const hasAllowed = value.allowed !== undefined
+    const hasPattern = value.pattern !== undefined
+    if (hasAllowed === hasPattern) {
+      problem(`${where} must have exactly one of "allowed" and "pattern"`)
+      continue
+    }
+    if (hasAllowed) {
+      const allowed = value.allowed
+      if (!Array.isArray(allowed) || allowed.length === 0) {
+        problem(`${where}."allowed" must be a non-empty array of values`)
+        continue
+      }
+      const seen = new Set<string>()
+      let ok = true
+      for (const entry of allowed) {
+        if (typeof entry !== 'string' || entry === '') {
+          problem(`${where}."allowed" must hold non-empty text values`)
+          ok = false
+          break
+        }
+        if (entry.includes('/')) {
+          problem(`${where}."allowed" holds "${entry}", which contains a slash: a path parameter is one segment, so it can never match`)
+          ok = false
+          break
+        }
+        if (seen.has(entry)) {
+          problem(`${where}."allowed" repeats "${entry}"`)
+          ok = false
+          break
+        }
+        seen.add(entry)
+      }
+      if (ok) declarations[name] = { allowed: [...(allowed as string[])] }
+      continue
+    }
+    const pattern = value.pattern
+    if (typeof pattern !== 'string') {
+      problem(`${where}."pattern" must be text`)
+      continue
+    }
+    try {
+      compilePathPattern(pattern)
+    } catch (err) {
+      if (!(err instanceof PathPatternError)) throw err
+      problem(`${where}."pattern" is not supported: ${err.message}`)
+      continue
+    }
+    declarations[name] = { pattern }
+  }
+  return declarations
+}
+
 /** #5130: the free routes the file lists, or the problems with them. */
 function parseFreeRoutes(raw: unknown, problems: string[]): FreeRoute[] {
   if (raw === undefined) return []
@@ -343,11 +454,15 @@ function parseFreeRoutes(raw: unknown, problems: string[]): FreeRoute[] {
       }
     }
 
+    // #5155: a free route's parameter may carry the same declaration as a product's.
+    const pathParameters = parsePathParameters(entry.path_parameters, paramNames, problem)
+
     freeRoutes.push({
       route: `${method} ${path}`,
       method,
       path,
       paramNames,
+      ...(pathParameters !== undefined ? { pathParameters } : {}),
       ...(typeof upstream === 'string' ? { upstream } : {}),
       ratePerMinute,
     })
@@ -383,6 +498,33 @@ function describeOverlap(left: RouteGroup, right: RouteGroup): string {
     if (group.free !== undefined) parts.push(`free route "${group.route}"`)
   }
   return parts.join(' and ')
+}
+
+/** The path with every parameter written `{}`, whatever the method: two routes on one path share it (#5155). */
+function pathIdentity(segments: readonly RouteSegment[]): string {
+  return `/${segments.map((segment) => ('param' in segment ? '{}' : segment.literal)).join('/')}`
+}
+
+/** The route's segments, re-read from the product's own path (#5155 compares products that spell a parameter differently). */
+function segmentsOf(product: Product): RouteSegment[] {
+  const read = readRoutePath(product.path)
+  return 'segments' in read ? read.segments : [{ literal: product.path }]
+}
+
+/**
+ * #5155: one route's declarations, keyed by segment position rather than by
+ * parameter name, so two routes on one path that spell the parameter
+ * differently compare equal.
+ */
+function declarationKey(segments: readonly RouteSegment[], declarations: PathParameterDeclarations | undefined): string {
+  return segments
+    .map((segment) => {
+      if (!('param' in segment)) return ''
+      const rule = declarations?.[segment.param]
+      if (rule === undefined) return '-'
+      return 'allowed' in rule ? `a:${JSON.stringify(rule.allowed)}` : `p:${rule.pattern}`
+    })
+    .join('\u0000')
 }
 
 /**
@@ -437,12 +579,14 @@ export function parseProductsFile(raw: unknown): ProductsFile {
     let method: HttpMethod = 'POST'
     let path = '/'
     let segments: RouteSegment[] = [{ literal: '' }]
+    let paramNames: string[] = []
     const read = readRoute(entry.route)
     if ('problem' in read) problem(read.problem)
     else {
       method = read.method
       path = read.path
       segments = read.segments
+      paramNames = read.paramNames
     }
 
     const model = entry.model
@@ -490,6 +634,9 @@ export function parseProductsFile(raw: unknown): ProductsFile {
       problem('"upstream" must be an upstream name: lower-case letters, digits and "_", starting with a letter')
     }
 
+    // #5155: what each path parameter's value may be.
+    const pathParameters = parsePathParameters(entry.path_parameters, paramNames, problem)
+
     const product: Product = {
       id: typeof id === 'string' ? id : '',
       ...(typeof name === 'string' ? { name } : {}),
@@ -504,6 +651,7 @@ export function parseProductsFile(raw: unknown): ProductsFile {
       ...(entry.input_schema !== undefined ? { inputSchema: entry.input_schema } : {}),
       ...(entry.output_example !== undefined ? { outputExample: entry.output_example } : {}),
       ...(entry.output_schema !== undefined ? { outputSchema: entry.output_schema } : {}),
+      ...(pathParameters !== undefined ? { pathParameters } : {}),
       ...(typeof upstream === 'string' ? { upstream } : {}),
     }
 
@@ -586,6 +734,47 @@ export function parseProductsFile(raw: unknown): ProductsFile {
       if (a.method !== b.method || !routesOverlap(a.segments, b.segments)) continue
       problems.push(
         `routes "${a.route}" and "${b.route}" can match the same path with ${a.method}: one request would match two routes (${describeOverlap(a, b)})`,
+      )
+    }
+  }
+
+  // #5155: two products on one route (they differ by `model`) must carry the
+  // same declaration, because the route has one answer for a refused value.
+  const groupDeclarations = new Map<RouteGroup, PathParameterDeclarations | undefined>()
+  for (const group of groups.values()) {
+    if (group.products.length < 2) {
+      groupDeclarations.set(group, group.products[0]?.pathParameters ?? group.free?.pathParameters)
+      continue
+    }
+    const first = group.products[0]!.pathParameters
+    const key = declarationKey(segmentsOf(group.products[0]!), first)
+    if (group.products.slice(1).every((product) => declarationKey(segmentsOf(product), product.pathParameters) === key)) {
+      groupDeclarations.set(group, first)
+      continue
+    }
+    problems.push(
+      `route "${group.route}" is shared by ${group.products.map((p) => `"${p.id}"`).join(', ')}: their "path_parameters" must be the same, because the route has one answer for a refused value`,
+    )
+    groupDeclarations.set(group, undefined)
+  }
+
+  // #5155: every route on one path must carry the same declaration, because a
+  // refused parameter is answered before the method is looked at, `OPTIONS`
+  // included. The comparison is by segment position, so two routes that spell
+  // the parameter differently still compare.
+  const byPath = new Map<string, RouteGroup[]>()
+  for (const group of groups.values()) {
+    const key = pathIdentity(group.segments)
+    byPath.set(key, [...(byPath.get(key) ?? []), group])
+  }
+  for (const onPath of byPath.values()) {
+    if (onPath.length < 2) continue
+    const first = onPath[0]!
+    const firstKey = declarationKey(first.segments, groupDeclarations.get(first))
+    for (const other of onPath.slice(1)) {
+      if (declarationKey(other.segments, groupDeclarations.get(other)) === firstKey) continue
+      problems.push(
+        `routes "${first.route}" and "${other.route}" are on one path: their "path_parameters" must be the same, because a refused parameter is answered before the method is looked at`,
       )
     }
   }
@@ -767,6 +956,20 @@ export function indexProducts(products: readonly Product[], freeRoutes: readonly
   const literalByPath = new Map<string, IndexedRoute[]>()
   const templates = new Map<string, IndexedRoute>()
   for (const group of groups.values()) {
+    // #5155: the route's declaration is the products' shared one (startup
+    // refuses products on one route whose declarations differ) or the free
+    // route's. Patterns are compiled once here, not per request.
+    const pathParameters = group.products[0]?.pathParameters ?? group.free?.pathParameters ?? {}
+    const pathParameterMatchers = new Map<string, CompiledPathPattern>()
+    for (const [name, rule] of Object.entries(pathParameters)) {
+      if (!('pattern' in rule)) continue
+      try {
+        pathParameterMatchers.set(name, compilePathPattern(rule.pattern))
+      } catch (err) {
+        if (!(err instanceof PathPatternError)) throw err
+        throw new ProductsFileError([`route "${group.route}": "path_parameters"."${name}"."pattern" is not supported: ${err.message}`])
+      }
+    }
     const entry: IndexedRoute = {
       method: group.method,
       route: group.route,
@@ -774,6 +977,8 @@ export function indexProducts(products: readonly Product[], freeRoutes: readonly
       paramNames: group.segments.flatMap((segment) => ('param' in segment ? [segment.param] : [])),
       products: group.products,
       ...(group.free !== undefined ? { free: group.free } : {}),
+      pathParameters,
+      pathParameterMatchers,
     }
     if (entry.paramNames.length === 0) {
       literal.set(entry.route, entry)
@@ -821,13 +1026,18 @@ export function matchRoutesOnPath(index: RouteIndex, subPath: string): RouteMatc
 }
 
 /**
- * #5129: the parameter value the proxy refuses, when no literal route matches
- * the path and a template fits it in every other segment. Answered before the
- * method is looked at, so it is the same for every method, `OPTIONS` included.
+ * #5129, #5155: the parameter value the proxy refuses, when no literal route
+ * matches the path and a template fits it in every other segment. Answered
+ * before the method is looked at, so it is the same for every method, `OPTIONS`
+ * included.
  *
  * The refused values are a list, not a promise about the upstream: an upstream
  * that decodes a path twice or strips `;` parameters can still be steered by a
  * value the proxy accepts.
+ *
+ * #5155: a route may declare what a parameter's value may be — a list of
+ * allowed values or a pattern. The declaration is checked against the decoded
+ * value, which is what the upstream receives, after the three checks above.
  */
 export function refusedParameter(index: RouteIndex, subPath: string): RefusedParameter | undefined {
   if (index.literalByPath.has(subPath)) return undefined
@@ -848,6 +1058,17 @@ export function refusedParameter(index: RouteIndex, subPath: string): RefusedPar
       }
       // The template sent unfilled: the caller used the route as the discovery document lists it.
       if (decoded === `{${name}}`) return { param: name, value, reason: 'unfilled' }
+      // #5155: the merchant's declaration, checked on the decoded value.
+      const rule = template.pathParameters[name]
+      if (rule === undefined) continue
+      if ('allowed' in rule) {
+        if (!rule.allowed.includes(decoded)) return { param: name, value, reason: 'not_allowed', allowed: rule.allowed }
+        continue
+      }
+      const matcher = template.pathParameterMatchers.get(name)
+      if (matcher !== undefined && !matcher.test(decoded)) {
+        return { param: name, value, reason: 'pattern_mismatch', pattern: rule.pattern }
+      }
     }
   }
   return undefined

@@ -54,6 +54,30 @@ export interface RecordedToolResult {
    * and the FINAL state from the backend probe — a call alone proves nothing.
    */
   taskBudgetStatus?: string
+  /**
+   * The merchant-delivery evidence a hosted settle/complete result carried
+   * (#5135): `delivered` is the result's own boolean `delivered` marker and
+   * `hasResult` says the result carried a non-empty merchant payload. Absent
+   * on every other tool's result. The per-merchant scorecard reads Delivery
+   * from THIS — never from the agent's reply, and never from
+   * `haven_report_delivery_quality`, which is the agent's own claim.
+   */
+  delivery?: { delivered: boolean; hasResult: boolean }
+  /**
+   * The 402 terms a quote result carried (#5135): the atomic amount, the
+   * network and asset the merchant named, and the settlement scheme the
+   * quote reports. Absent on every other tool's result. The per-merchant
+   * scorecard reads Discoverability, Challenge correctness and Scheme
+   * support from it.
+   */
+  quote?: {
+    amountAtomic?: string
+    network?: string
+    asset?: string
+    acceptedScheme?: string
+    erc7710Only?: boolean
+    expectedSettlementScheme?: string
+  }
 }
 
 /**

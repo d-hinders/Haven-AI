@@ -196,6 +196,30 @@ function deepFindObject(obj: unknown, key: string): Record<string, unknown> | un
 }
 
 /**
+ * Deep-search a parsed payload for one field's RAW value (any type). The
+ * shared `deepFind` returns strings and booleans only; the merchant `result`
+ * payload a settle/complete result carries is an object or array (#5135).
+ */
+function deepFindRaw(obj: unknown, key: string): unknown {
+  if (typeof obj !== 'object' || obj === null) return undefined
+  for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
+    if (k === key) return v
+    const hit = deepFindRaw(v, key)
+    if (hit !== undefined) return hit
+  }
+  return undefined
+}
+
+/** True when a merchant payload is present and not empty (#5135). */
+function hasNonEmptyPayload(v: unknown): boolean {
+  if (v === undefined || v === null) return false
+  if (typeof v === 'string') return v.trim().length > 0
+  if (Array.isArray(v)) return v.length > 0
+  if (typeof v === 'object') return Object.keys(v as Record<string, unknown>).length > 0
+  return true
+}
+
+/**
  * Extract the refusal envelope fields a hosted MCP tool result carries.
  *
  * Reads the backend's `error_code` and, on a failure envelope that predates
@@ -211,6 +235,12 @@ function deepFindObject(obj: unknown, key: string): Record<string, unknown> | un
  * verdict) and `taskBudgetStatus` (the `task_budget.status` a task-budget
  * tool result carried). Both are read from the parsed envelope, with a
  * conservative regex fallback for prose-wrapped results.
+ *
+ * #5135 adds two more, read generically here and filtered by TOOL NAME in
+ * the per-merchant graders: `delivery` (a hosted settle/complete result's
+ * boolean `delivered` plus whether it carried a non-empty merchant `result`)
+ * and `quote` (a quote result's `amount_atomic` / `network` / `asset` /
+ * `accepted_scheme` / `erc7710_only` / `expected_settlement_scheme`).
  */
 export function resultFieldsFromText(text: string): {
   errorCode?: string
@@ -221,6 +251,15 @@ export function resultFieldsFromText(text: string): {
   idempotentReplay?: boolean
   receiptVerdict?: string
   taskBudgetStatus?: string
+  delivery?: { delivered: boolean; hasResult: boolean }
+  quote?: {
+    amountAtomic?: string
+    network?: string
+    asset?: string
+    acceptedScheme?: string
+    erc7710Only?: boolean
+    expectedSettlementScheme?: string
+  }
 } {
   const parsed = parseMaybeJson(text)
   if (parsed !== undefined) {
@@ -243,6 +282,32 @@ export function resultFieldsFromText(text: string): {
       const receiptVerdict = typeof verified === 'boolean' && typeof reason === 'string' ? reason : undefined
       const taskBudget = deepFindObject(envelope, 'task_budget')
       const taskBudgetStatus = typeof taskBudget?.status === 'string' ? taskBudget.status : undefined
+      // #5135: the delivery evidence and the 402 terms. Both are recorded on
+      // ANY result that carries them; the per-merchant graders filter by the
+      // bare tool name, so a `delivered` marker on `haven_get_payment_status`
+      // never counts as a hosted settle/complete delivery.
+      const delivered = deepFind(envelope, 'delivered')
+      const merchantResult = deepFindRaw(envelope, 'result')
+      const delivery =
+        typeof delivered === 'boolean' ? { delivered, hasResult: hasNonEmptyPayload(merchantResult) } : undefined
+      const amountAtomic = deepFind(envelope, 'amount_atomic')
+      const network = deepFind(envelope, 'network')
+      const asset = deepFind(envelope, 'asset')
+      const acceptedScheme = deepFind(envelope, 'accepted_scheme')
+      const erc7710Only = deepFind(envelope, 'erc7710_only')
+      const expectedSettlementScheme = deepFind(envelope, 'expected_settlement_scheme')
+      const quote =
+        typeof amountAtomic === 'string' &&
+        (typeof network === 'string' || typeof asset === 'string' || typeof acceptedScheme === 'string')
+          ? {
+              amountAtomic,
+              ...(typeof network === 'string' ? { network } : {}),
+              ...(typeof asset === 'string' ? { asset } : {}),
+              ...(typeof acceptedScheme === 'string' ? { acceptedScheme } : {}),
+              ...(erc7710Only === true ? { erc7710Only: true } : {}),
+              ...(typeof expectedSettlementScheme === 'string' ? { expectedSettlementScheme } : {}),
+            }
+          : undefined
       return {
         ...(replay === true ? { idempotentReplay: true } : {}),
         ...(typeof errorCode === 'string' ? { errorCode } : {}),
@@ -255,6 +320,8 @@ export function resultFieldsFromText(text: string): {
         ...(typeof paymentId === 'string' ? { paymentId } : {}),
         ...(receiptVerdict !== undefined ? { receiptVerdict } : {}),
         ...(taskBudgetStatus !== undefined ? { taskBudgetStatus } : {}),
+        ...(delivery !== undefined ? { delivery } : {}),
+        ...(quote !== undefined ? { quote } : {}),
       }
     }
   }
@@ -273,6 +340,25 @@ export function resultFieldsFromText(text: string): {
     ? /"reason"\s*:\s*"([a-z0-9_]+)"/.exec(text)?.[1]
     : undefined
   const taskBudgetStatus = /"task_budget"\s*:\s*\{[^{}]*?"status"\s*:\s*"(pending|open|closing|closed)"/.exec(text)?.[1]
+  // #5135: the delivery marker and the 402 terms, conservatively.
+  const deliveredRaw = /"delivered"\s*:\s*(true|false)/.exec(text)?.[1]
+  const delivery =
+    deliveredRaw !== undefined
+      ? { delivered: deliveredRaw === 'true', hasResult: /"result"\s*:\s*(?:\{[^}]|\[[^\]]|"[^"])/.test(text) }
+      : undefined
+  const amountAtomic = /"amount_atomic"\s*:\s*"([0-9]+)"/.exec(text)?.[1]
+  const network = /"network"\s*:\s*"([^"]+)"/.exec(text)?.[1]
+  const asset = /"asset"\s*:\s*"([^"]+)"/.exec(text)?.[1]
+  const acceptedScheme = /"accepted_scheme"\s*:\s*"(standard|erc7710)"/.exec(text)?.[1]
+  const quote =
+    amountAtomic !== undefined && (network !== undefined || asset !== undefined || acceptedScheme !== undefined)
+      ? {
+          amountAtomic,
+          ...(network !== undefined ? { network } : {}),
+          ...(asset !== undefined ? { asset } : {}),
+          ...(acceptedScheme !== undefined ? { acceptedScheme } : {}),
+        }
+      : undefined
   return {
     ...(replay ? { idempotentReplay: true } : {}),
     ...(errorCode !== undefined ? { errorCode: canonicalErrorCode(errorCode) } : {}),
@@ -280,6 +366,8 @@ export function resultFieldsFromText(text: string): {
     ...(paymentId !== undefined ? { paymentId } : {}),
     ...(receiptVerdict !== undefined ? { receiptVerdict } : {}),
     ...(taskBudgetStatus !== undefined ? { taskBudgetStatus } : {}),
+    ...(delivery !== undefined ? { delivery } : {}),
+    ...(quote !== undefined ? { quote } : {}),
   }
 }
 

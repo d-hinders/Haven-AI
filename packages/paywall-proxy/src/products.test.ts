@@ -296,6 +296,7 @@ describe("a route served at one of the proxy's own paths is refused (#5149)", ()
     expect(reserved(file([{ ...lookup, route: 'POST /healthz' }]))).toEqual([])
     expect(reserved(file([{ ...lookup, route: 'POST /.well-known/x402' }]))).toEqual([])
     expect(reserved(file([{ ...lookup, route: 'DELETE /x402' }]), '/.well-known')).toEqual([])
+    expect(reserved(file([lookup], { free_routes: [{ route: 'POST /healthz' }] }))).toEqual([])
   })
 
   it('does not refuse a route that is only near a reserved path', () => {

@@ -703,7 +703,8 @@ function servedPaths(routePath: string, basePath: string): string[] {
  * would load and not be served there. A route there with another method is
  * reached, and is not refused. Under a bare `BASE_PATH` the route `/` is also
  * served at `BASE_PATH/`, which the handler does reach; it is refused all the
- * same, because the path a buyer is given for it is the one the proxy answers.
+ * same, because a `GET` request for the bare `BASE_PATH` gets the proxy's own
+ * answer and not the route.
  * The comparison is on the SERVED path, which needs `BASE_PATH` as well as the
  * file: `BASE_PATH=/.well-known` with the route `/x402` collides, and the file
  * alone cannot show it. A route with a parameter is not refused: it serves

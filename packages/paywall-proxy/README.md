@@ -394,7 +394,7 @@ Remove them.
 The proxy answers two requests before it looks at your routes: `GET /healthz`,
 its readiness probe, and `GET /.well-known/x402`, the discovery document. Both
 sit outside `BASE_PATH`. A `GET` product or a `GET` free route served at either
-path would load and never receive a request, so the proxy refuses to start,
+path would load and not be served there, so the proxy refuses to start,
 `check` prints `products: fail`, and the refusal names the route and the path.
 A route there with another method, such as `POST /healthz`, does receive its
 requests and is not refused.
@@ -800,7 +800,7 @@ What each line means:
 | Line | What it checks |
 |---|---|
 | `settings` | The same validation startup runs. A missing or invalid setting prints its problem, one line each, and the checks that need it print `skipped (settings invalid)`. |
-| `products` | The products file, with the same validation startup runs: the products, and the free routes with their upstreams and the no-path-parameters rule, and no route on a path the proxy answers itself. On success it prints the product count and ids, the free-route count, and one indented line per free route with its rate and whether its upstream carries the key. |
+| `products` | The products file, with the same validation startup runs: the products, and the free routes with their upstreams and the no-path-parameters rule, and no `GET` route on a path the proxy answers itself. On success it prints the product count and ids, the free-route count, and one indented line per free route with its rate and whether its upstream carries the key. |
 | `rpc` | `eth_chainId` on `RPC_URL` (or the Base Sepolia default), compared with `NETWORK`. A wrong chain fails. An unreachable node fails naming the host only, because a provider URL can embed a key. |
 | `upstream` | One authenticated `GET` to `UPSTREAM_CHECK_PATH` on `UPSTREAM_BASE_URL`, with the same header a paid call carries. `ok` is a 2xx. `401`, `402`, `403` and `407` print `refused the key (<status>)`; with `UPSTREAM_AUTH=none` they print `refused a call without a key (<status>)`. `408`, `429` and `5xx` print `answered <status>`. Any other status, such as a `404`, prints `answered <status> to GET <path>; check UPSTREAM_CHECK_PATH`. An unreachable upstream prints `did not answer`, naming the host only. It never prints the key or the response body, and a `GET` buys no inference call. `skipped` when `UPSTREAM_CHECK_PATH` is unset. With `UPSTREAMS`, each named upstream has its own line, `upstream <name>`, that works the same way and names its own variable (`UPSTREAM_<NAME>_CHECK_PATH`). |
 | `coinbase key` | A local signing dry run with `CDP_API_KEY_ID` and `CDP_API_KEY_SECRET` (no network call), then one authenticated `GET …/supported`, and that the facilitator lists `exact` on your network. A secret that cannot sign prints `CDP_API_KEY_SECRET cannot sign a request (not a usable Ed25519 or EC key)`; a key the facilitator refuses prints `refused the key (401)`; a facilitator that cannot be reached prints `did not answer`. `not verified` means the client could not exercise the key, and says why. |

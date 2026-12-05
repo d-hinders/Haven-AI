@@ -113,8 +113,8 @@ export async function startProxy(env: Readonly<Record<string, string | undefined
   assertUpstreamsConfigured(products, Object.keys(config.upstreams), freeRoutes)
   // #5130: a free route on a keyed upstream may not carry a path parameter.
   assertFreeRoutesConfigured(freeRoutes, config.upstreams)
-  // #5149: a route served at /healthz or the discovery path would never be
-  // reached. Refused here, before the store is opened, so a refused start
+  // #5149: a GET route served at /healthz or the discovery path would never
+  // be reached. Refused here, before the store is opened, so a refused start
   // leaves no payments file behind.
   assertRoutesNotReserved(products, freeRoutes, config.basePath)
   const updated = productsFileUpdatedAt(config.productsFile)

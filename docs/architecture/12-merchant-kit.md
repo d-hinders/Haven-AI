@@ -361,7 +361,9 @@ wrote.
   the file: `BASE_PATH=/.well-known` with the route `/x402` collides and the
   file alone cannot show it. So the refusal is made where both are known, in
   `startProxy` (before the store is opened) and `check`'s products line, beside
-  the upstream refusals. A route with a parameter in that position is not refused,
+  the upstream refusals. The route `GET /` under a reserved base path was still
+  served at the base path with a trailing slash; it is refused all the same.
+  A route with a parameter in that position is not refused,
   because it serves every other value.
 
 ### Free routes (#5130)

@@ -230,11 +230,13 @@ nobody.
 | `products[].input_schema` | No | A JSON Schema (draft 2020-12) the request body must pass before the proxy quotes or settles (#4988), also carried into the same block. See *The input schema* below. |
 | `products[].output_example` | No | An example response body, for the same block. |
 | `products[].output_schema` | No | A JSON object describing the shape of the answer (#4990). Carried into the discovery document only: it is served, never enforced. A value that is not a JSON object is refused at startup, naming the product. |
+| `products[].path_parameters` | No | What each path parameter's value may be, by parameter name (#5155, section 3, *Path parameters*). Each entry is either `{ "allowed": ["…"] }` or `{ "pattern": "…" }`. A declaration for a parameter the route does not have, an empty list, and a pattern the language does not support refuse startup, naming the product. |
 | `products[].upstream` | No | The name of the upstream this product is forwarded to (section 7, *Named upstreams*, #5126). Absent: `default`, the unprefixed `UPSTREAM_*` settings. A name the deployment does not configure refuses startup, `check` and `report-sale` alike, naming the product and the upstream. It is the merchant's private wiring and is never served in the discovery document. |
-| `free_routes[]` | No | Routes the proxy forwards **without** a payment (#5130, section 3, *Free routes*). Each entry names its `route` and, optionally, its `upstream` and `rate_per_minute`. A route that is neither a product nor a listed free route is still answered 404. |
+| `free_routes[]` | No | Routes the proxy forwards **without** a payment (#5130, section 3, *Free routes*). Each entry names its `route` and, optionally, its `upstream`, `rate_per_minute` and `path_parameters`. A route that is neither a product nor a listed free route is still answered 404. |
 | `free_routes[].route` | Yes | `METHOD /path`, with the same grammar and the same `{name}` path parameters as a product's route. Matched as one set with the products: a route that is both, or two templates that can match the same path with one method, refuse startup and name both. |
 | `free_routes[].upstream` | No | The name of the upstream this free route is forwarded to. Absent: `default`. A name the deployment does not configure refuses startup and `check`, naming the route. A free route with a `{name}` parameter may not name an upstream whose auth is not `none`. Never served in the discovery document. |
 | `free_routes[].rate_per_minute` | No | At most this many forwards to the upstream in any 60 seconds for this route, across all callers, with no burst above it. A whole number from 1 to 100000. Default `60`. |
+| `free_routes[].path_parameters` | No | The same declaration as `products[].path_parameters`, for a free route's parameter (#5155). |
 
 ### The input schema
 
@@ -320,17 +322,53 @@ segment, before the method is looked at, so it is the same for every method,
 the matcher: URL parsing removes it, so `/v1/items/%2e%2e/other` arrives as
 `/v1/other` and is matched, quoted and forwarded as that path.
 
+**A declaration (#5155).** A route may declare, per parameter, either the values
+it allows or a pattern the value must match, under `path_parameters`, keyed by
+the parameter's name: `{ "orgnr": { "pattern": "[0-9]{6}-[0-9]{4}" } }` or
+`{ "symbol": { "allowed": ["AAPL", "MSFT"] } }`. The declaration is checked
+against the value after percent-decoding, which is what the upstream receives,
+after the three refusals above. A value that is not allowed is answered 400
+`invalid_path_parameter` before any challenge, verify or settle call and with no
+upstream call, with `field: "path"`, a `next` that names the parameter and says
+what is allowed, and `allowed` or `pattern` carrying the declaration. It is not
+answered 402.
+
+The pattern language is a small regular-expression subset: literals, `.`,
+`[...]` classes with ranges and `^` negation, `\d \D \w \W \s \S`, `\` escaping,
+`*`, `+`, `?`, `{n}`, `{n,m}`, `{n,}`, `(...)` groups and `|` alternation, with
+the whole value required to match. The value comes from an unpaid caller, so the
+matcher must not backtrack: the pattern is compiled to a Thompson NFA and
+simulated as a set of states, so matching is O(len(value) × states), linear in
+the value for a fixed pattern, and `states` is bounded at load. A pattern the
+language does not support (`^`, `$`, a backreference, lookaround, an unbalanced
+bracket, a quantifier with nothing before it, or one above the state limit) is
+refused when the products file is loaded, naming the product.
+
+Startup refuses, naming the product: a declaration for a parameter the route
+does not have; an empty `allowed` list; a repeated or slash-containing allowed
+value; a pattern the language does not support. Two products on one route (they
+differ by `model`) must carry the same declaration, and so must two routes on
+one path that differ by method (`GET /items/{id}` and `DELETE /items/{id}`),
+because a refused parameter is answered before the method is looked at, so the
+declaration has to be the same for every method, `OPTIONS` included. The
+comparison is by segment position, so two routes that spell the parameter
+differently still compare. A free route's parameter may carry the same
+declaration (section 3, *Free routes*).
+
+`path_parameters` is a new field under `version: 1`, so an older image given a
+file that carries it refuses startup (it refuses an unknown field); the README
+says to upgrade the image first, as it does for `free_routes`.
+
 The refused values are a list, not a promise about the upstream: an upstream
 that decodes a path twice or strips `;` parameters can still be steered by a
-value the proxy accepts. The products file has no way to restrict a parameter's
-value — no pattern, no list — so an id of the wrong shape cannot be refused
-before the challenge; a per-parameter pattern would be a follow-up, not this
-release.
+value the proxy accepts.
 
 An upstream 3xx, or a 4xx other than 401, 402, 403, 407, 408 and 429, is a
 delivered call and the payment is used (section 6). With a literal route a 404
 from the upstream meant the merchant listed a wrong path; with a parameter it is
-the ordinary answer to an unknown id, and the buyer has paid for it.
+the ordinary answer to an unknown id, and the buyer has paid for it. A merchant
+whose identifier has a known shape declares it under `path_parameters`, so a
+value that cannot be right is refused before the buyer is asked to pay.
 
 The buyer's receipt and the sale record name the product, not the concrete path,
 and wherever either shows a route it is the route as listed, template included.
@@ -560,7 +598,9 @@ route, or refused when it is not a product route.
 | `products[]` | Yes | The products-file objects, with one change: `route` carries the deployment's `BASE_PATH` in front of the path, so it is the absolute path a buyer calls (#5034). A path parameter is listed as the file writes it, `{name}`, and the buyer replaces it with a value (#5129). The other fields are as the products file spells them: `id`, `name`, `model`, `price`, `price_usdc`, `output_token_cap`, `description`, and the optional `input_example`, `input_schema`, `output_example` and `output_schema`. |
 | `products[].price_usdc` | Yes | The same price as a decimal USDC string with no trailing zeros: `"0.01"` for `"10000"`, `"0.018"` for `"18000"`, `"0.0001"` for `"100"`. `price` stays the atomic string, unchanged. |
 | `products[].output_schema` | No | The shape of the answer, when the products file carries one beside `output_example`. Served only, never enforced. |
+| `products[].path_parameters` | No | What each path parameter's value may be, by parameter name (#5155), so an agent can check a value before it calls: `{ "allowed": ["…"] }` or `{ "pattern": "…" }` per parameter. Omitted when the route declares nothing, so a document for a route without a declaration is unchanged. |
 | `free_routes[]` | No | The routes the proxy forwards without a payment (#5130), listed apart from the products. Each entry is `{ "route": "METHOD /path" }`, with `BASE_PATH` in front, so it is the absolute path a buyer calls. The field is omitted when the products file lists no free route, so a document for a deployment with no free route is unchanged. The upstream is never listed: it is the merchant's private wiring. |
+| `free_routes[].path_parameters` | No | The same declaration as `products[].path_parameters`, for a free route's parameter (#5155). Omitted when the route declares nothing. |
 | `updated` | No | RFC 3339 timestamp of the last change, for caches. |
 
 Every field #4990 adds is optional for readers: a reader that knows version 1
@@ -1812,7 +1852,7 @@ into a network error), so it is answered as a failed call. Each free forward
 logs one `free_forward` line with the route as listed (never the query string)
 and either `upstream_status` or the `reason` there is none, and never a secret.
 
-### A refused path parameter (#5129)
+### A refused path parameter (#5129, #5155)
 
 A parameter segment that contains an encoded slash or backslash (`%2F`, `%5C`,
 any case), does not decode, or decodes to exactly the route's own parameter in
@@ -1824,6 +1864,15 @@ value"). It is answered when no route without parameters matches the path and
 the path fits a template in every other segment, before the method is looked at,
 so it is the same for every method, `OPTIONS` included. Any other value in
 braces, such as a GUID written `{…}`, is an ordinary value.
+
+#5155 adds a fourth reason: the route declares what the parameter's value may be
+(section 3, *Path parameters*), and the decoded value is neither in the allowed
+list nor matched by the pattern. The answer is the same 400
+`invalid_path_parameter`, with `field: "path"`, a `next` that names the
+parameter and says what is allowed, and `allowed` or `pattern` carrying the
+declaration. It is answered at the same point, before the method is looked at,
+which is why startup requires every route on one path to carry the same
+declaration.
 
 ### The shape of a refusal (#4989)
 
@@ -1859,7 +1908,7 @@ is still encoded from the challenge itself, whose `error` stays the sentence
 | The free forwards in flight are at the cap | 503 | `free_at_capacity`, with `retry_after_seconds` and `Retry-After` | No | No payment yet | Retry shortly |
 | A free call's upstream answered 401, 402 or 403 | 502 | `free_upstream_auth_refused`, with no upstream body or headers | No | No payment yet | Nothing was delivered; the merchant's key was refused |
 | A free call's upstream failed, timed out, answered 407, or its body was over 5 MiB | 502 | `free_upstream_failed`, with no upstream body or headers | No | No payment yet | Retry shortly |
-| A path parameter is refused: it contains `%2F` or `%5C`, does not decode, or is the route's own `{name}` sent unfilled (#5129) | 400 | `invalid_path_parameter`, with `field: "path"` and `next` | No | Rejected after funding if paid | Replace the parameter with a value; verify, then sweep the delegate |
+| A path parameter is refused: it contains `%2F` or `%5C`, does not decode, is the route's own `{name}` sent unfilled, or is not one of the values the route declares (#5129, #5155) | 400 | `invalid_path_parameter`, with `field: "path"` and `next`; `allowed` or `pattern` when the route declares one | No | Rejected after funding if paid | Replace the parameter with a value; verify, then sweep the delegate |
 | The path is sold, but not with this method | 405 | `method_not_allowed`, with `expected` and an `Allow` header | No | Rejected after funding if paid | Retry with a method in `Allow`; verify, then sweep the delegate |
 | The product has an `input_schema` and the body fails it: not JSON, a non-JSON Content-Type, or a schema rule (section 3) | 400 | `invalid_request_body`, with `errors` | No | Rejected after funding if paid | Fix the body named by `errors`; if funded, verify, then sweep the delegate |
 | Body is not JSON (the product, or on a shared route any product on it, has no `input_schema`) | 400 | `bad_request` | No | Rejected after funding if paid | Verify, then sweep the delegate |

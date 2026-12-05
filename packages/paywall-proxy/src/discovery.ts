@@ -16,7 +16,7 @@
  */
 import type { Address } from 'viem'
 import type { ProxyConfig } from './config.js'
-import type { Product, FreeRoute } from './products.js'
+import type { PathParameterDeclarations, Product, FreeRoute } from './products.js'
 
 /** The x402 well-known path (§4). */
 export const DISCOVERY_PATH = '/.well-known/x402'
@@ -30,6 +30,18 @@ export const PAYMENT_HEADERS = ['PAYMENT-SIGNATURE', 'X-PAYMENT'] as const
 export const ASSET_SYMBOL = 'USDC'
 /** USDC's decimals on every chain the kit sells on. */
 export const ASSET_DECIMALS = 6
+
+/**
+ * #5155: what a path parameter's value may be, as the document lists it, so an
+ * agent can check a value before it calls. Exactly one of the two fields is
+ * present, matching the products file's declaration.
+ */
+export interface DiscoveryPathParameter {
+  /** The values the route allows, when it declares a list. */
+  allowed?: string[]
+  /** The pattern the value must match, when it declares one. */
+  pattern?: string
+}
 
 /**
  * One product, as the document lists it (§4): the products-file fields (§3),
@@ -58,6 +70,12 @@ export interface DiscoveryProduct {
   output_example?: unknown
   /** The shape of the answer, when the products file carries one. Served only, never enforced. */
   output_schema?: unknown
+  /**
+   * #5155: what each path parameter's value may be, by parameter name. Omitted
+   * when the route declares nothing, so a document for a route without a
+   * declaration is unchanged.
+   */
+  path_parameters?: Record<string, DiscoveryPathParameter>
 }
 
 /** One statement of the sale: the handler's `error` code for the case, and one sentence. */
@@ -140,6 +158,11 @@ export interface DiscoveryFreeRoute {
    * listed as the products file writes it, `{name}`.
    */
   route: string
+  /**
+   * #5155: what each path parameter's value may be, by parameter name. Omitted
+   * when the route declares nothing.
+   */
+  path_parameters?: Record<string, DiscoveryPathParameter>
 }
 
 /**
@@ -216,6 +239,24 @@ export function listedRoute(product: Pick<Product, 'method' | 'path'>, basePath:
 }
 
 /**
+ * #5155: the declarations as the document lists them, or `undefined` when the
+ * route declares nothing, so the field is omitted and an older document shape
+ * is unchanged.
+ */
+function listedPathParameters(
+  declarations: PathParameterDeclarations | undefined,
+): Record<string, DiscoveryPathParameter> | undefined {
+  if (declarations === undefined) return undefined
+  const entries = Object.entries(declarations)
+  if (entries.length === 0) return undefined
+  const listed: Record<string, DiscoveryPathParameter> = {}
+  for (const [name, rule] of entries) {
+    listed[name] = 'allowed' in rule ? { allowed: [...rule.allowed] } : { pattern: rule.pattern }
+  }
+  return listed
+}
+
+/**
  * Build the document from the products file, the deployment's settings and the
  * kit's own constants (`terms`, `payment`). `updated` is the products file's
  * last change; the caller reads it once at startup, so the document changes
@@ -253,24 +294,37 @@ export function buildDiscoveryDocument(params: {
       x402_version: 2,
       spec: X402_SPEC_URL,
     },
-    products: products.map((product) => ({
-      id: product.id,
-      ...(product.name !== undefined ? { name: product.name } : {}),
-      route: listedRoute(product, config.basePath),
-      ...(product.model !== undefined ? { model: product.model } : {}),
-      price: product.price.toString(),
-      price_usdc: formatUsdcPrice(product.price),
-      ...(product.outputTokenCap !== undefined ? { output_token_cap: product.outputTokenCap } : {}),
-      description: product.description,
-      ...(product.inputExample !== undefined ? { input_example: product.inputExample } : {}),
-      ...(product.inputSchema !== undefined ? { input_schema: product.inputSchema } : {}),
-      ...(product.outputExample !== undefined ? { output_example: product.outputExample } : {}),
-      ...(product.outputSchema !== undefined ? { output_schema: product.outputSchema } : {}),
-    })),
+    products: products.map((product) => {
+      const pathParameters = listedPathParameters(product.pathParameters)
+      return {
+        id: product.id,
+        ...(product.name !== undefined ? { name: product.name } : {}),
+        route: listedRoute(product, config.basePath),
+        ...(product.model !== undefined ? { model: product.model } : {}),
+        price: product.price.toString(),
+        price_usdc: formatUsdcPrice(product.price),
+        ...(product.outputTokenCap !== undefined ? { output_token_cap: product.outputTokenCap } : {}),
+        description: product.description,
+        ...(product.inputExample !== undefined ? { input_example: product.inputExample } : {}),
+        ...(product.inputSchema !== undefined ? { input_schema: product.inputSchema } : {}),
+        ...(product.outputExample !== undefined ? { output_example: product.outputExample } : {}),
+        ...(product.outputSchema !== undefined ? { output_schema: product.outputSchema } : {}),
+        ...(pathParameters !== undefined ? { path_parameters: pathParameters } : {}),
+      }
+    }),
     // #5130: free routes are listed apart from the products, with BASE_PATH in
-    // front, and the field is omitted when there are none.
+    // front, and the field is omitted when there are none. #5155: a free
+    // route's parameter declaration is listed the same way.
     ...(freeRoutes.length > 0
-      ? { free_routes: freeRoutes.map((free) => ({ route: listedRoute(free, config.basePath) })) }
+      ? {
+          free_routes: freeRoutes.map((free) => {
+            const pathParameters = listedPathParameters(free.pathParameters)
+            return {
+              route: listedRoute(free, config.basePath),
+              ...(pathParameters !== undefined ? { path_parameters: pathParameters } : {}),
+            }
+          }),
+        }
       : {}),
     ...(updated !== undefined ? { updated } : {}),
     ...(config.iconUrl !== undefined ? { icon_url: config.iconUrl } : {}),

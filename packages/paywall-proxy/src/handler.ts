@@ -1467,27 +1467,45 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
   }
 
   /**
-   * #5129: a parameter value the proxy refuses, before any challenge and with
-   * no upstream call. The refusal shape is #4989's: `field` names the path and
-   * `next` says what to send. When the value is the route's own parameter in
+   * #5129, #5155: a parameter value the proxy refuses, before any challenge and
+   * with no upstream call. The refusal shape is #4989's: `field` names the path
+   * and `next` says what to send. When the value is the route's own parameter in
    * braces, `next` names it, because an agent that calls the route as the
-   * discovery document lists it is the caller this refusal exists for.
+   * discovery document lists it is the caller this refusal exists for. When the
+   * route declares what the value may be, the refusal says what is allowed.
    */
   function refuseInvalidPathParameter(res: ServerResponse, refused: RefusedParameter): void {
     const { param, reason } = refused
-    const message =
-      reason === 'unfilled'
-        ? `The path carries the route's parameter "{${param}}" in braces, not a value.`
-        : reason === 'encoded_separator'
-          ? `The path parameter "${param}" contains an encoded slash or backslash, which the proxy does not forward.`
-          : `The path parameter "${param}" is not valid percent-encoding.`
-    const next =
-      reason === 'unfilled'
-        ? `replace \`{${param}}\` in the path with a value`
-        : reason === 'encoded_separator'
-          ? 'Send the value without %2F or %5C.'
-          : 'Send the value percent-encoded correctly.'
-    refuse(res, 400, 'invalid_path_parameter', message, { field: 'path', next })
+    let message: string
+    let next: string
+    const extra: Record<string, unknown> = {}
+    switch (reason) {
+      case 'unfilled':
+        message = `The path carries the route's parameter "{${param}}" in braces, not a value.`
+        next = `replace \`{${param}}\` in the path with a value`
+        break
+      case 'encoded_separator':
+        message = `The path parameter "${param}" contains an encoded slash or backslash, which the proxy does not forward.`
+        next = 'Send the value without %2F or %5C.'
+        break
+      case 'undecodable':
+        message = `The path parameter "${param}" is not valid percent-encoding.`
+        next = 'Send the value percent-encoded correctly.'
+        break
+      case 'not_allowed': {
+        const allowed = refused.allowed ?? []
+        message = `The path parameter "${param}" is not one of the values this route accepts.`
+        next = `Send one of: ${allowed.map((value) => JSON.stringify(value)).join(', ')}.`
+        extra.allowed = allowed
+        break
+      }
+      case 'pattern_mismatch':
+        message = `The path parameter "${param}" does not match the shape this route accepts.`
+        next = `Send a value matching the pattern \`${refused.pattern ?? ''}\`.`
+        extra.pattern = refused.pattern
+        break
+    }
+    refuse(res, 400, 'invalid_path_parameter', message, { field: 'path', next, ...extra })
   }
 
   async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {

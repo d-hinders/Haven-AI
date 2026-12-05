@@ -198,6 +198,85 @@ describe('path parameters in a route (#5129)', () => {
   })
 })
 
+describe('a path parameter declaration (#5155)', () => {
+  const item = { id: 'item', route: 'GET /v1/items/{id}', price: '30000', description: 'One item.' }
+
+  it('accepts a list of allowed values and a pattern, and keeps them on the product', () => {
+    const [allowed] = parseProducts(file([{ ...item, path_parameters: { id: { allowed: ['a', 'b'] } } }]))
+    expect(allowed!.pathParameters).toEqual({ id: { allowed: ['a', 'b'] } })
+    const [pattern] = parseProducts(file([{ ...item, path_parameters: { id: { pattern: '[0-9]{6}-[0-9]{4}' } } }]))
+    expect(pattern!.pathParameters).toEqual({ id: { pattern: '[0-9]{6}-[0-9]{4}' } })
+  })
+
+  it('leaves a product without a declaration exactly as it was', () => {
+    const [p] = parseProducts(file([item]))
+    expect(p!.pathParameters).toBeUndefined()
+  })
+
+  it('refuses a declaration for a parameter the route does not have, naming the product', () => {
+    expect(problems(file([{ ...item, path_parameters: { other: { allowed: ['a'] } } }]))).toEqual([
+      expect.stringContaining('product "item": "path_parameters"."other" names a parameter the route does not have'),
+    ])
+    expect(problems(file([{ ...item, route: 'GET /v1/items', path_parameters: { id: { allowed: ['a'] } } }]))[0]).toContain(
+      'the route has no parameter',
+    )
+  })
+
+  it('refuses an empty list, a repeated value, a non-text value and a value with a slash', () => {
+    expect(problems(file([{ ...item, path_parameters: { id: { allowed: [] } } }]))[0]).toContain('must be a non-empty array')
+    expect(problems(file([{ ...item, path_parameters: { id: { allowed: ['a', 'a'] } } }]))[0]).toContain('repeats "a"')
+    expect(problems(file([{ ...item, path_parameters: { id: { allowed: ['a', 3] } } }]))[0]).toContain('non-empty text values')
+    expect(problems(file([{ ...item, path_parameters: { id: { allowed: ['a/b'] } } }]))[0]).toContain('contains a slash')
+  })
+
+  it('refuses a declaration with both fields, neither field, or an unknown field', () => {
+    expect(problems(file([{ ...item, path_parameters: { id: { allowed: ['a'], pattern: 'a' } } }]))[0]).toContain(
+      'exactly one of "allowed" and "pattern"',
+    )
+    expect(problems(file([{ ...item, path_parameters: { id: {} } }]))[0]).toContain('exactly one of "allowed" and "pattern"')
+    expect(problems(file([{ ...item, path_parameters: { id: { allowed: ['a'], typo: 1 } } }]))[0]).toContain('unknown field "typo"')
+    expect(problems(file([{ ...item, path_parameters: { id: 'a' } }]))[0]).toContain('must be an object with either')
+    expect(problems(file([{ ...item, path_parameters: ['a'] }]))[0]).toContain('must be an object keyed by parameter name')
+  })
+
+  it('refuses a pattern the language does not support when the file is loaded, naming the product', () => {
+    const [problem] = problems(file([{ ...item, path_parameters: { id: { pattern: '^(a+)+$' } } }]))
+    expect(problem).toContain('product "item": "path_parameters"."id"."pattern" is not supported')
+    expect(problem).toContain('anchors are not needed')
+  })
+
+  it('refuses two products on one route whose declarations differ, naming both', () => {
+    const left = { ...item, id: 'a', route: 'POST /a/{x}', model: 'm1', path_parameters: { x: { allowed: ['1'] } } }
+    const right = { ...item, id: 'b', route: 'POST /a/{y}', model: 'm2', path_parameters: { y: { allowed: ['2'] } } }
+    expect(problems(file([left, right]))[0]).toContain('route "POST /a/{x}" is shared by "a", "b"')
+    expect(problems(file([left, right]))[0]).toContain('their "path_parameters" must be the same')
+    // The same declaration, spelled with the route's own parameter name, is shared.
+    expect(problems(file([left, { ...right, path_parameters: { y: { allowed: ['1'] } } }]))).toEqual([])
+  })
+
+  it('refuses two routes on one path whose declarations differ, because a refused parameter is answered before the method', () => {
+    const get = { ...item, id: 'get', route: 'GET /v1/items/{id}', path_parameters: { id: { allowed: ['a'] } } }
+    const del = { ...item, id: 'del', route: 'DELETE /v1/items/{id}' }
+    const [problem] = problems(file([get, del]))
+    expect(problem).toContain('routes "GET /v1/items/{id}" and "DELETE /v1/items/{id}" are on one path')
+    expect(problem).toContain('answered before the method is looked at')
+    // The same declaration on both methods is allowed.
+    expect(problems(file([get, { ...del, path_parameters: { id: { allowed: ['a'] } } }]))).toEqual([])
+    // Two routes on one path that spell the parameter differently still compare by position.
+    expect(problems(file([get, { ...del, route: 'DELETE /v1/items/{item_id}', path_parameters: { item_id: { allowed: ['a'] } } }]))).toEqual([])
+  })
+
+  it("a free route's parameter may carry the same declaration", () => {
+    const parsed = parseProductsFile(
+      file([item], { free_routes: [{ route: 'GET /v1/docs/{page}', path_parameters: { page: { pattern: '[a-z]+' } } }] }),
+    )
+    expect(parsed.freeRoutes[0]!.pathParameters).toEqual({ page: { pattern: '[a-z]+' } })
+    expect(problems(file([item], { free_routes: [{ route: 'GET /v1/docs/{page}', path_parameters: { page: { allowed: [] } } }] }))[0]).toContain(
+      'free route "GET /v1/docs/{page}"',
+    )
+  })
+})
+
 describe('the Haven-run Opper demo products file (#4892)', () => {
   const demo = fileURLToPath(new URL('../demo/opper-products.json', import.meta.url))
 

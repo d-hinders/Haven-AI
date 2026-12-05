@@ -31,7 +31,9 @@ packages/*
 
 # Haven's own demo configuration is not part of the published kit. The image
 # carries the kit's compiled output; a merchant supplies its own products file
-# at `/config/products.json`, and `products.example.json` stays in the
-# repository, where the README's Step 3 links to it. This is also why the #4892
-# demo service keeps building from source (docs/operations/railway-services.md).
+# at `/config/products.json`. `products.example.json` and `.env.example` are
+# baked into that compiled output (#5151), so the image prints the examples of
+# the commit it was built from (`docker run … example-products`), not the ones
+# on the repository's default branch (#5152). This is also why the #4892 demo
+# service keeps building from source (docs/operations/railway-services.md).
 packages/paywall-proxy/demo

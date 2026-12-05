@@ -55,12 +55,29 @@ Then:
    ([Sales reporting](#sales-reporting)).
    What you should see: `sales key: ok (the key was accepted)` when you run the
    check in step 6.
-4. **Write the products file.** Copy
-   [`products.example.json`](products.example.json) to `products.json` and set
-   your routes, prices and descriptions ([The products file](#the-products-file)).
+4. **Write the products file.** Running the image, print the example the image
+   carries — the one that matches the build you pinned — and edit it:
+
+   ```bash
+   docker run --rm ghcr.io/d-hinders/haven-paywall-proxy:dev-<short-sha> \
+     example-products > products.json
+   ```
+
+   `<short-sha>` is the tag you pin ([Which tag to pin](#which-tag-to-pin)).
+   Running from source, copy [`products.example.json`](products.example.json)
+   instead. Then set your routes, prices and descriptions
+   ([The products file](#the-products-file)).
    What you should see: the proxy starts, and its `started` log line lists your
    product ids under `products`.
-5. **Write the settings.** Copy [`.env.example`](.env.example) to `.env`. Docker
+5. **Write the settings.** Running the image, print the settings example the
+   image carries:
+
+   ```bash
+   docker run --rm ghcr.io/d-hinders/haven-paywall-proxy:dev-<short-sha> \
+     example-settings > .env
+   ```
+
+   Running from source, copy [`.env.example`](.env.example) instead. Docker
    reads it with `--env-file`; running from source, load it with
    `node --env-file=.env` ([Running from source](#running-from-source)). Inside
    the image, the proxy refuses to start without these:
@@ -948,6 +965,15 @@ docker inspect ghcr.io/d-hinders/haven-paywall-proxy:dev-<short-sha> \
   --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}'
 ```
 
+The image prints the same commit, so a merchant who reports a problem can name
+the build without `docker inspect`:
+
+```bash
+docker run --rm ghcr.io/d-hinders/haven-paywall-proxy:dev-<short-sha> --version
+```
+
+`--help` lists every command the image answers.
+
 **Apple Silicon.** The image is published for `linux/amd64` only. On an Apple
 Silicon Mac, add `--platform linux/amd64` to `docker run`; the image then runs
 under emulation, and Docker warns about the platform.
@@ -976,6 +1002,10 @@ The image's entrypoint is the CLI, so the subcommands run through it:
 docker run --rm --env-file .env -v haven-kit-data:/data \
   ghcr.io/d-hinders/haven-paywall-proxy:dev-<short-sha> report-sale 0x<transaction-hash>
 ```
+
+`--help` lists them all: `check`, `report-sale`, `example-products`,
+`example-settings`, `--version` and `--help`. The last four read no setting and
+open no store, so they run without `--env-file` or a volume.
 
 `dev-<short-sha>` is the tag you pin ([Which tag to pin](#which-tag-to-pin)).
 

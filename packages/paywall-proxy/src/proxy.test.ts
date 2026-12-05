@@ -97,6 +97,14 @@ describe('unpaid requests', () => {
     expect(await res.json()).toMatchObject({ status: 'ok', network: 'eip155:84532' })
   })
 
+  it('GET /healthz carries the build commit, the same value the started line carries (#5151)', async () => {
+    h = await startHarness()
+    const body = (await (await fetch(`${h.base}/healthz`)).json()) as Record<string, unknown>
+    const started = h.logs.find((line) => line.event === 'started')!
+    expect(typeof body.commit).toBe('string')
+    expect(body.commit).toBe(started.commit)
+  })
+
   it('routes are matched under BASE_PATH', async () => {
     h = await startHarness({ env: { BASE_PATH: '/api/' } })
     expect((await fetch(`${h.base}/api/v1/lookup`)).status).toBe(402)

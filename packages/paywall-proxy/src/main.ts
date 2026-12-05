@@ -19,6 +19,7 @@ import {
   type SaleRecord,
   type SaleReportOutcome,
 } from '@haven_ai/merchant-payments'
+import { buildVersion } from './build.js'
 import { ConfigError, loadConfig, secretValues, upstreamFor, type ProxyConfig } from './config.js'
 import { createProxyHandler } from './handler.js'
 import type { LimitSettings } from './limits.js'
@@ -214,6 +215,10 @@ export async function startProxy(env: Readonly<Record<string, string | undefined
     for (const warning of config.warnings) log('warning', { message: warning })
     log('started', {
       port,
+      // #5151: the commit this build was made from — the same value `--version`
+      // prints and `/healthz` carries, so a merchant reporting a problem can
+      // name the build without `docker inspect`.
+      commit: buildVersion(),
       network: config.chain.network,
       network_label: config.chain.label,
       pay_to: config.payTo,

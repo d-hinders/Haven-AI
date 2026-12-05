@@ -35,8 +35,10 @@
 # (`.github/workflows/ci.yml`, the MCP-server job). It also keeps Haven's own
 # demo configuration (`demo/`) out of the published image: the image carries the
 # kit's compiled output, and a merchant supplies its own products file at
-# `/config/products.json`. `products.example.json` stays in the repository,
-# where the README's Step 3 links to it.
+# `/config/products.json`. `products.example.json` and `.env.example` are baked
+# into that compiled output (#5151), so the image prints the examples of the
+# commit it was built from — `docker run … example-products > products.json` —
+# rather than the ones on the repository's default branch (#5152).
 
 # ── Builder ────────────────────────────────────────────────────────
 FROM node:24-alpine AS builder
@@ -59,6 +61,16 @@ RUN npm ci --workspace=packages/paywall-proxy --workspace=packages/merchant-paym
 COPY packages/sdk ./packages/sdk
 COPY packages/merchant-payments ./packages/merchant-payments
 COPY packages/paywall-proxy ./packages/paywall-proxy
+
+# #5151: the commit this image was built from, baked into the bundle so
+# `--version`, the `started` line and `/healthz` can name it. The publish
+# workflow passes the same value it puts in the
+# `org.opencontainers.image.revision` label, so the two agree. A build that
+# passes nothing falls back to `git rev-parse HEAD`; this context has no
+# `.git`, so such a build carries no commit and `--version` says so rather
+# than inventing one.
+ARG BUILD_COMMIT=""
+ENV BUILD_COMMIT=${BUILD_COMMIT}
 
 RUN npm run build -w packages/paywall-proxy
 
@@ -122,5 +134,9 @@ LABEL org.opencontainers.image.title="Haven paywall proxy" \
 # The existing CLI is the entrypoint, so the subcommands run through it:
 #   docker run … <image> report-sale 0x…
 #   docker run … <image> check
+#   docker run … <image> example-products > products.json   (#5151)
+#   docker run … <image> example-settings > .env            (#5151)
+#   docker run … <image> --version                          (#5151)
+#   docker run … <image> --help
 #   docker run … <image> nonsense   → the usage line, exit 2
 ENTRYPOINT ["node", "packages/paywall-proxy/dist/index.js"]

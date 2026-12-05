@@ -48,6 +48,7 @@ import {
   type Eip3009Authorization,
   type InvoiceJson,
 } from '@haven_ai/merchant-payments'
+import { buildVersion } from './build.js'
 import { buildChallenge, refusalWithChallenge } from './challenge.js'
 import { secretValues, upstreamFor, type ProxyConfig } from './config.js'
 import { DISCOVERY_PATH, buildDiscoveryDocument } from './discovery.js'
@@ -1521,10 +1522,14 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
       const ready = store.isWritable()
       // §12: readiness includes the sales outbox's depth when reporting is on.
       const salesBlock = sales !== undefined ? { sales: { reporting: 'on', outbox_depth: sales.outboxDepth() } } : {}
+      // #5151: the commit this build was made from, the same value `--version`
+      // prints and the `started` line carries. A commit of a public repository
+      // is not a secret, and the body carries nothing else new.
+      const commit = buildVersion()
       return send(
         res,
         ready ? 200 : 503,
-        ready ? { status: 'ok', network: config.chain.network, ...salesBlock } : { status: 'not_ready' },
+        ready ? { status: 'ok', commit, network: config.chain.network, ...salesBlock } : { status: 'not_ready', commit },
       )
     }
     if ((method === 'GET' || method === 'HEAD') && url.pathname === DISCOVERY_PATH) {

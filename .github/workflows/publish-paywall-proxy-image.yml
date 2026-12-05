@@ -111,6 +111,11 @@ jobs:
           file: packages/paywall-proxy/Dockerfile
           push: true
           tags: ${{ steps.tags.outputs.tags }}
+          # #5151: the commit reaches the bundle as a build argument, so
+          # `--version`, the `started` line and `/healthz` name the same commit
+          # this label carries.
+          build-args: |
+            BUILD_COMMIT=${{ github.sha }}
           # #5060: the commit the image was built from, readable with
           # `docker inspect`. It merges with the Dockerfile's LABELs.
           labels: |
@@ -160,6 +165,11 @@ jobs:
           file: packages/paywall-proxy/Dockerfile
           push: true
           tags: ${{ steps.tags.outputs.tags }}
+          # #5151: the commit reaches the bundle as a build argument, so
+          # `--version`, the `started` line and `/healthz` name the same commit
+          # this label carries.
+          build-args: |
+            BUILD_COMMIT=${{ github.sha }}
           # #5060: the commit the image was built from, readable with
           # `docker inspect`. It merges with the Dockerfile's LABELs.
           labels: |

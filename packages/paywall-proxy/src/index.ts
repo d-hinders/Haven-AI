@@ -4,7 +4,7 @@
  * that names what is wrong and never prints a secret, when configuration is
  * missing or invalid.
  *
- * Two subcommands:
+ * The commands, each listed by `--help` (`cli.ts`):
  *
  * - `check` (#5008): before any real traffic, tell a developer whether the
  *   deployment will work — settings, products file, RPC, Coinbase key, Sales
@@ -14,31 +14,52 @@
  *   for a sale whose record was cleared or never recorded. It is named in the
  *   README, and it needs the proxy stopped because it opens `PAYMENTS_DB` (§6:
  *   one process per store).
+ * - `example-products`, `example-settings` (#5151): print the two example files
+ *   as they were at the commit this build was made from, so a merchant who
+ *   runs the image writes `products.json` and `.env` without a clone — and
+ *   gets the examples that match the build they pinned, not the ones on the
+ *   repository's default branch (#5152).
+ * - `--version` (#5151): the commit this build was made from, the same value
+ *   the image's `org.opencontainers.image.revision` label carries.
+ * - `--help`: the commands.
+ *
+ * The last three read no setting, open no store and make no network call.
  */
+import { buildVersion, exampleText } from './build.js'
 import { runCheckCommand } from './check.js'
+import { parseCommand, USAGE } from './cli.js'
 import { ConfigError } from './config.js'
 import { startProxy } from './main.js'
 import { ProductsFileError } from './products.js'
 import { runReportSaleCommand } from './report-sale.js'
 import { StoreLockedError, StorePermissionError } from './sqlite-store.js'
 
-const USAGE =
-  'Usage: haven-paywall-proxy [check | report-sale <tx-hash> [--vat-treatment SE_25|REVERSE_CHARGE] [--new-reference]]'
-
 async function run(): Promise<void> {
-  const [command, ...args] = process.argv.slice(2)
-  if (command === 'check') {
-    process.exitCode = await runCheckCommand(args, process.env)
-    return
-  }
-  if (command === 'report-sale') {
-    process.exitCode = await runReportSaleCommand(args, process.env)
-    return
-  }
-  if (command !== undefined) {
-    console.error(`Unknown command "${command}". ${USAGE}`)
-    process.exitCode = 2
-    return
+  const command = parseCommand(process.argv.slice(2))
+  switch (command.kind) {
+    case 'help':
+      process.stdout.write(USAGE)
+      return
+    case 'version':
+      process.stdout.write(`${buildVersion()}\n`)
+      return
+    case 'example':
+      // The file's bytes and nothing else: `docker run … example-products >
+      // products.json` has to write a usable file.
+      process.stdout.write(exampleText(command.name))
+      return
+    case 'check':
+      process.exitCode = await runCheckCommand(command.args, process.env)
+      return
+    case 'report-sale':
+      process.exitCode = await runReportSaleCommand(command.args, process.env)
+      return
+    case 'unknown':
+      console.error(`Unknown command "${command.command}". Run "haven-paywall-proxy --help" for the commands.`)
+      process.exitCode = 2
+      return
+    case 'proxy':
+      break
   }
 
   let proxy

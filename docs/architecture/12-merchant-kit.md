@@ -2237,7 +2237,8 @@ What the merchant runs:
   `PAYMENTS_DB`: two stores on one receiving address would each owe the payer
   a proof-backed call;
 - a health route, `GET /healthz`, which needs no payment and reports
-  readiness (the upstream key present, the store and outbox writable);
+  readiness (the upstream key present, the store and outbox writable) and the
+  commit the build was made from (#5151);
 - a pre-flight check, `haven-paywall-proxy check` (#5008), which the merchant
   runs with the proxy stopped before real traffic. It prints one line per check
   (`ok`, `fail`, `skipped` or `not verified`, and a reason in words) for the
@@ -2255,6 +2256,18 @@ What the merchant runs:
   It exits non-zero when any check fails, makes no call that can move money or
   settle, and never prints a secret or an error's message. It does not replace
   `/healthz`, which stays the running proxy's readiness probe;
+- the command line's own answers (#5151): `--help` (and `help`) prints the
+  commands, one line each, and exits 0; `--version` (and `version`) prints the
+  commit the build was made from — the same value the image's
+  `org.opencontainers.image.revision` label carries, and the same value the
+  `started` log line and `/healthz` carry, so a merchant reporting a problem
+  can name the build without `docker inspect`; and `example-products` /
+  `example-settings` print the two example files as they were at that commit,
+  to standard output and nothing else, so `docker run … example-products >
+  products.json` writes a usable file. The image carries the examples of the
+  commit it was built from, not the ones on the repository's default branch
+  (#5152). None of these reads a setting, opens `PAYMENTS_DB` or makes a
+  network call, and none requires a setting to be present;
 - a Haven account that receives the money, with Sales turned on (#4885) when
   the sales should appear on Haven's Sales page.
 

@@ -36,7 +36,7 @@ covers:
   - packages/backend/src/modules/mpp/merchant-receipt.ts
   - packages/sdk/src/x402.ts
   - packages/signer/src/siwx.ts
-last-verified: "2026-12-03"
+last-verified: "2026-12-05"
 ---
 
 # Merchant kit: design
@@ -217,7 +217,7 @@ nobody.
 | `version` | Yes | The products-file schema version. `1` is the only version. An unknown version refuses startup. |
 | `products[].id` | Yes | Stable, unique, lower-case identifier. It is the `product_id` in the sale record and the key the discovery document lists. |
 | `products[].name` | No | Human name. When present it is the sale record's `product_name`; when absent the proxy sends the `id`. Part of the receipt line (section 11), so it is under the same character rule as `description`. |
-| `products[].route` | Yes | `METHOD /path`, matched exactly against the request's method and path after the proxy's base path. A product is selected by its route. The discovery document lists it with the base path in front, so the listed route is the one a buyer calls (#5034). |
+| `products[].route` | Yes | `METHOD /path`, matched against the request's method and path after the proxy's base path. A product is selected by its route. A whole segment written `{name}` is a path parameter, so one product can sell a family of paths such as `GET /v1/items/{id}` (section 3, *Path parameters*, #5129); a route with no brace is matched exactly, as before. The discovery document lists it with the base path in front, so the listed route is the one a buyer calls (#5034). |
 | `products[].model` | No | When present, the request body's `model` must equal it, or the request is refused before settlement. This is how an inference product is pinned to one model. |
 | `products[].price` | Yes | The price in whole atomic USDC units, as a decimal string. USDC has 6 decimals, so `"10000"` is $0.01. Never a float and never a dollar string: a JSON number is refused, because a float cannot represent every atomic amount exactly. |
 | `products[].output_token_cap` | No | The maximum output tokens one purchase buys. Required for an inference product; absent for a product that is not token-priced. |
@@ -274,6 +274,66 @@ Two products may share a route when they differ by `model`; the proxy selects
 the product whose `model` matches the body. Two products with the same route
 and the same model are refused at startup, because the price would be
 ambiguous.
+
+### Path parameters (#5129)
+
+A route can sell a family of paths instead of one. A parameter is a whole
+segment written `{name}`, where `name` matches `[A-Za-z_][A-Za-z0-9_]*`, so
+`GET /v1/items/{id}` sells `GET /v1/items/123`. A brace anywhere else refuses
+startup, naming the product: an unclosed or stray brace, an empty name, a
+parameter that is only part of a segment (`/items/x{id}`), and the same name
+twice in one route. There is no way to write a literal brace. The check lives in
+the products-file load, so `haven-paywall-proxy check` refuses the same file.
+
+A parameter matches exactly one non-empty path segment, so `GET /v1/items`,
+`GET /v1/items/` and `GET /v1/items/1/extra` are 404 `unknown_route` for
+`GET /v1/items/{id}`. For one method, a route without parameters wins over a
+route with them: with `GET /v1/items/latest` and `GET /v1/items/{id}` both in
+the file, `GET /v1/items/latest` is quoted the literal product's price. The 405
+and `OPTIONS` answers count every route that matches the path, literal or not,
+so `Allow` lists every method the path is sold with.
+
+Two routes that are the same up to parameter names (`POST /a/{x}` and
+`POST /a/{y}`) are one route, so the rule above applies: each product must name
+a different `model`. Two different routes with parameters that can match the
+same path with the same method (`GET /a/{x}/b` and `GET /a/c/{y}`) refuse
+startup and name both products, because the price would be ambiguous.
+
+The proxy refuses, before any challenge and with no upstream call, a parameter
+segment that contains an encoded slash or backslash (`%2F`, `%5C`, any case),
+does not decode, or decodes to exactly the route's own parameter in braces
+(`%7Bid%7D` on `/v1/items/{id}`: the template sent unfilled). Any other value in
+braces, such as a GUID written `{…}`, is an ordinary value. The refusal is 400
+`invalid_path_parameter` (section 8), with `field: "path"` and a `next`; when the
+value is the unfilled parameter, `next` names it. It is answered when no route
+without parameters matches the path and the path fits a template in every other
+segment, before the method is looked at, so it is the same for every method,
+`OPTIONS` included. A segment that is `.` or `..`, encoded or not, never reaches
+the matcher: URL parsing removes it, so `/v1/items/%2e%2e/other` arrives as
+`/v1/other` and is matched, quoted and forwarded as that path.
+
+The refused values are a list, not a promise about the upstream: an upstream
+that decodes a path twice or strips `;` parameters can still be steered by a
+value the proxy accepts. The products file has no way to restrict a parameter's
+value — no pattern, no list — so an id of the wrong shape cannot be refused
+before the challenge; a per-parameter pattern would be a follow-up, not this
+release.
+
+An upstream 3xx, or a 4xx other than 401, 402, 403, 407, 408 and 429, is a
+delivered call and the payment is used (section 6). With a literal route a 404
+from the upstream meant the merchant listed a wrong path; with a parameter it is
+the ordinary answer to an unknown id, and the buyer has paid for it.
+
+The buyer's receipt and the sale record name the product, not the concrete path,
+and wherever either shows a route it is the route as listed, template included.
+The `payment_settled` and `payment_delivered` log lines carry the concrete path,
+without the query, so the merchant can see which path a payment bought.
+
+A settled payment is not bound to the first path it was presented on: a payment
+that settled on `/v1/items/1` and whose upstream call failed can be presented
+again with its proof on `/v1/items/2` and is forwarded there once, and it still
+buys one delivered call of that product (section 6). Binding it would need a
+place to keep the path, and the store's schema has no migration path (#5032).
 
 ## 4. The discovery document
 
@@ -373,7 +433,7 @@ route, or refused when it is not a product route.
 | `settlement.methods` | Yes | `["eip3009"]`. The kit advertises EIP-3009 only; ERC-7710 is later work (#4887). |
 | `terms` | Yes | The rules of the sale, stated by the kit and true for every product. See *The rules of the sale* below. |
 | `payment` | Yes | How to pay: the accepted headers, the x402 version and the specification. See *How to pay* below. |
-| `products[]` | Yes | The products-file objects, with one change: `route` carries the deployment's `BASE_PATH` in front of the path, so it is the absolute path a buyer calls (#5034). The other fields are as the products file spells them: `id`, `name`, `model`, `price`, `price_usdc`, `output_token_cap`, `description`, and the optional `input_example`, `input_schema`, `output_example` and `output_schema`. |
+| `products[]` | Yes | The products-file objects, with one change: `route` carries the deployment's `BASE_PATH` in front of the path, so it is the absolute path a buyer calls (#5034). A path parameter is listed as the file writes it, `{name}`, and the buyer replaces it with a value (#5129). The other fields are as the products file spells them: `id`, `name`, `model`, `price`, `price_usdc`, `output_token_cap`, `description`, and the optional `input_example`, `input_schema`, `output_example` and `output_schema`. |
 | `products[].price_usdc` | Yes | The same price as a decimal USDC string with no trailing zeros: `"0.01"` for `"10000"`, `"0.018"` for `"18000"`, `"0.0001"` for `"100"`. `price` stays the atomic string, unchanged. |
 | `products[].output_schema` | No | The shape of the answer, when the products file carries one beside `output_example`. Served only, never enforced. |
 | `updated` | No | RFC 3339 timestamp of the last change, for caches. |
@@ -434,7 +494,9 @@ handler does for every product and are not products-file content. Everything
 else is either a field of the products file or a setting of the deployment —
 there is no field the kit invents per product. The one field the deployment
 changes is `route`: it carries `BASE_PATH` in front of the products-file path,
-so the document lists the path the handler serves (#5034).
+so the document lists the path the handler serves (#5034). A path parameter is
+listed as the file writes it, `{name}`, and the buyer replaces it with a value
+(#5129).
 
 The document starts from the one the demo merchant serves today
 (`packages/demo-merchant-mcp/src/http.ts`, built from
@@ -517,7 +579,7 @@ What those pages say decides where the directory fields go:
 
 | Directory field | Where it lives | Kit source |
 |---|---|---|
-| Route key, `METHOD /path` with a specific method and absolute path | the challenge's `extensions.bazaar` (`method`) and the resource URL | `products[].route` |
+| Route key, `METHOD /path` with a specific method and absolute path | the challenge's `extensions.bazaar` (`method`) and the resource URL | `products[].route`. A templated product lists the route as the file writes it, `{name}` included, with `BASE_PATH` in front — the same rule as the discovery document (#5129). The concrete path is the buyer's, so the merchant cannot list it; a directory that needs one probes the route with `input_example`. |
 | `description`, at most 500 characters | the route's challenge; verify and settle reject a longer one | `products[].description`, which the kit already caps at 300 (section 3) |
 | `info.input` (an example request body) and its schema | `extensions.bazaar` | `products[].input_example`, `products[].input_schema` |
 | `output.example` | `extensions.bazaar` | `products[].output_example` |
@@ -1530,7 +1592,22 @@ A path that is sold, but not with the request's method, is a 405
 and `expected` carrying the same list. `HEAD` is not a sold method (the products
 file's methods are `GET`, `POST`, `PUT`, `PATCH` and `DELETE`), so it gets the
 405 too. `OPTIONS` answers 204 with the same `Allow` and no body. Neither makes
-a facilitator call.
+a facilitator call. Every route that matches the path counts, literal or not
+(#5129), so a path sold by `GET /v1/items/latest` and `DELETE /v1/items/{id}`
+answers `Allow: GET, DELETE`.
+
+### A refused path parameter (#5129)
+
+A parameter segment that contains an encoded slash or backslash (`%2F`, `%5C`,
+any case), does not decode, or decodes to exactly the route's own parameter in
+braces (`%7Bid%7D` on `/v1/items/{id}`: the template sent unfilled) is refused
+before any challenge and makes no upstream call. The answer is 400
+`invalid_path_parameter`, with `field: "path"` and a `next`; when the value is
+the unfilled parameter, `next` names it ("replace `{id}` in the path with a
+value"). It is answered when no route without parameters matches the path and
+the path fits a template in every other segment, before the method is looked at,
+so it is the same for every method, `OPTIONS` included. Any other value in
+braces, such as a GUID written `{…}`, is an ordinary value.
 
 ### The shape of a refusal (#4989)
 
@@ -1561,6 +1638,7 @@ is still encoded from the challenge itself, whose `error` stays the sentence
 | The facilitator rejects the payment at verify | 402 | `payment_invalid` | Yes | Rejected after funding if funded | Verify, then sweep the delegate |
 | Settle failed and the authorization is unused (the facilitator answered a definite failure, and no transfer is found on the chain) | 402 | `settle_failed` | Yes | Rejected after funding if funded | Verify, then sweep the delegate |
 | Route is not in the products file, including `GET /` | 404 | `unknown_route`, with `discovery_url` | No | Rejected after funding if paid | Read the products at `discovery_url`; verify, then sweep the delegate |
+| A path parameter is refused: it contains `%2F` or `%5C`, does not decode, or is the route's own `{name}` sent unfilled (#5129) | 400 | `invalid_path_parameter`, with `field: "path"` and `next` | No | Rejected after funding if paid | Replace the parameter with a value; verify, then sweep the delegate |
 | The path is sold, but not with this method | 405 | `method_not_allowed`, with `expected` and an `Allow` header | No | Rejected after funding if paid | Retry with a method in `Allow`; verify, then sweep the delegate |
 | The product has an `input_schema` and the body fails it: not JSON, a non-JSON Content-Type, or a schema rule (section 3) | 400 | `invalid_request_body`, with `errors` | No | Rejected after funding if paid | Fix the body named by `errors`; if funded, verify, then sweep the delegate |
 | Body is not JSON (the product, or on a shared route any product on it, has no `input_schema`) | 400 | `bad_request` | No | Rejected after funding if paid | Verify, then sweep the delegate |

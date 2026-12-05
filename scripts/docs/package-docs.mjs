@@ -797,7 +797,14 @@ export const GOVERNED_PACKAGE_DOCS = [
     // says `railway init` links the folder and every later `railway up` must run
     // from it. The `upstream` row's texts are read from `check.ts`'s
     // `checkUpstream`; the event's fields from `handler.ts`'s `logEmptyAnswer`.
-    'last-verified': '2026-11-28',
+    // Re-verified 2026-12-05 (#5129): § "Path parameters" is new and was read
+    // from `products.ts` (`readRoutePath`, `routeIdentity`, `routesOverlap`,
+    // `refusedParameter`), `handler.ts` (`refuseInvalidPathParameter`, the
+    // literal-first match and the 405/`OPTIONS` answer) and `discovery.ts`
+    // (`listedRoute`); the `products[].route` row, the discovery `products[]`
+    // row, Quickstart step 5 and the answer table's `invalid_path_parameter`
+    // row point at it.
+    'last-verified': '2026-12-05',
   },
   {
     doc: 'packages/backend/src/modules/accounting/README.md',

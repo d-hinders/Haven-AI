@@ -21,9 +21,12 @@ export interface Product {
   id: string
   name?: string
   method: HttpMethod
-  /** The path after the proxy's base path. */
+  /**
+   * The path after the proxy's base path, as the products file wrote it: a
+   * `{name}` segment is a path parameter (#5129).
+   */
   path: string
-  /** `METHOD /path`, the products-file spelling. */
+  /** `METHOD /path`, the products-file spelling, template included. */
   route: string
   model?: string
   /** Atomic USDC units. */
@@ -71,6 +74,139 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
+// ---- route templates (#5129) ---------------------------------------------
+
+/**
+ * One segment of a route path: a literal, or a `{name}` parameter. A parameter
+ * is a whole segment, so there is no way to write a literal brace.
+ */
+export type RouteSegment = { literal: string } | { param: string }
+
+/** A route with at least one parameter, as the products file wrote it. */
+export interface TemplateRoute {
+  method: HttpMethod
+  /** `METHOD /path`, the products-file spelling, template included. */
+  route: string
+  segments: readonly RouteSegment[]
+  /** The parameter names, in order. */
+  paramNames: readonly string[]
+  products: Product[]
+}
+
+/** The products file, indexed for matching. */
+export interface RouteIndex {
+  /** Products by the literal `METHOD /path` spelling: routes with no parameter. */
+  literal: ReadonlyMap<string, readonly Product[]>
+  /** Products by the literal path, whatever their method: the 405 and `OPTIONS` answer. */
+  literalByPath: ReadonlyMap<string, readonly Product[]>
+  /** Routes with parameters, in file order. */
+  templates: readonly TemplateRoute[]
+}
+
+/** A route that matched a concrete path: its products and the raw parameter values. */
+export interface RouteMatch {
+  products: readonly Product[]
+  /** The raw, still percent-encoded value of each parameter, by name. */
+  params: Readonly<Record<string, string>>
+}
+
+/** Why a parameter value is refused before any challenge. */
+export interface RefusedParameter {
+  param: string
+  value: string
+  reason: 'encoded_separator' | 'undecodable' | 'unfilled'
+}
+
+/** A path's segments: `/a/b` is `['a', 'b']`, `/` is `['']`, `/a/` is `['a', '']`. */
+export function pathSegments(path: string): string[] {
+  return path.split('/').slice(1)
+}
+
+const PARAMETER_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
+const BRACED_SEGMENT = /^\{([^}]*)\}$/
+
+/**
+ * Read a route path into segments. A parameter is a whole segment written
+ * `{name}`, where `name` matches `[A-Za-z_][A-Za-z0-9_]*`; a brace anywhere
+ * else is a products-file mistake, because there is no way to write a literal
+ * brace.
+ */
+function readRoutePath(path: string): { segments: RouteSegment[]; paramNames: string[] } | { problem: string } {
+  const segments: RouteSegment[] = []
+  const paramNames: string[] = []
+  for (const segment of pathSegments(path)) {
+    if (!segment.includes('{') && !segment.includes('}')) {
+      segments.push({ literal: segment })
+      continue
+    }
+    const braced = BRACED_SEGMENT.exec(segment)
+    if (!braced) {
+      return {
+        problem:
+          '"route" has a brace outside a whole-segment parameter: a parameter is a whole segment written "{name}", and there is no way to write a literal brace',
+      }
+    }
+    const name = braced[1]!
+    if (name === '') {
+      return { problem: '"route" has a parameter with an empty name: a parameter is a whole segment written "{name}"' }
+    }
+    if (!PARAMETER_NAME.test(name)) {
+      return {
+        problem: `"route" has a parameter name "${name}" that is not a letter, digit or "_", starting with a letter or "_"`,
+      }
+    }
+    if (paramNames.includes(name)) return { problem: `"route" names the parameter "{${name}}" twice` }
+    paramNames.push(name)
+    segments.push({ param: name })
+  }
+  return { segments, paramNames }
+}
+
+/**
+ * The route's identity: `METHOD /path` with every parameter written `{}`, so
+ * two routes that differ only in parameter names are one route.
+ */
+export function routeIdentity(method: string, segments: readonly RouteSegment[]): string {
+  return `${method} /${segments.map((segment) => ('param' in segment ? '{}' : segment.literal)).join('/')}`
+}
+
+/** The literal text of a segment, or `undefined` when it is a parameter. */
+function literalOf(segment: RouteSegment): string | undefined {
+  return 'param' in segment ? undefined : segment.literal
+}
+
+/** Whether two routes can match the same path: same length, and every segment compatible. */
+function routesOverlap(left: readonly RouteSegment[], right: readonly RouteSegment[]): boolean {
+  if (left.length !== right.length) return false
+  return left.every((segment, index) => {
+    const mine = literalOf(segment)
+    const theirs = literalOf(right[index]!)
+    if (mine === undefined && theirs === undefined) return true
+    // A parameter matches one non-empty segment, so an empty literal is no overlap.
+    if (mine === undefined) return theirs !== ''
+    if (theirs === undefined) return mine !== ''
+    return mine === theirs
+  })
+}
+
+/** The parameter values when the path fits the route in every segment, or `undefined` when it does not. */
+function matchSegments(segments: readonly RouteSegment[], path: readonly string[]): Record<string, string> | undefined {
+  if (segments.length !== path.length) return undefined
+  const params: Record<string, string> = {}
+  for (let index = 0; index < segments.length; index++) {
+    const segment = segments[index]!
+    const value = path[index]!
+    if ('param' in segment) {
+      // A parameter matches exactly one non-empty segment.
+      if (value === '') return undefined
+      params[segment.param] = value
+    } else if (segment.literal !== value) {
+      return undefined
+    }
+  }
+  return params
+}
+
 export function parseProducts(raw: unknown): Product[] {
   const problems: string[] = []
   if (!isRecord(raw)) throw new ProductsFileError(['the file must be a JSON object'])
@@ -90,6 +226,8 @@ export function parseProducts(raw: unknown): Product[] {
   }
 
   const products: Product[] = []
+  /** Each product's route segments, so the route rules below do not re-read the path. */
+  const routes: { product: Product; segments: RouteSegment[] }[] = []
   const ids = new Set<string>()
   raw.products.forEach((entry: unknown, index: number) => {
     const where = isRecord(entry) && typeof entry.id === 'string' ? `product "${entry.id}"` : `product #${index + 1}`
@@ -115,6 +253,8 @@ export function parseProducts(raw: unknown): Product[] {
 
     let method: HttpMethod = 'POST'
     let path = '/'
+    let segments: RouteSegment[] = [{ literal: '' }]
+    let paramNames: string[] = []
     if (typeof entry.route !== 'string') {
       problem('"route" is required: "METHOD /path"')
     } else {
@@ -126,6 +266,14 @@ export function parseProducts(raw: unknown): Product[] {
       } else {
         method = match[1] as HttpMethod
         path = match[2]!
+        // #5129: a `{name}` segment is a path parameter; a brace anywhere else is refused.
+        const read = readRoutePath(path)
+        if ('problem' in read) {
+          problem(read.problem)
+        } else {
+          segments = read.segments
+          paramNames = read.paramNames
+        }
       }
     }
 
@@ -209,20 +357,39 @@ export function parseProducts(raw: unknown): Product[] {
       }
     }
     products.push(product)
+    routes.push({ product, segments })
   })
 
   // Two products may share a route only when each pins a different model.
-  const byRoute = new Map<string, Product[]>()
-  for (const product of products) {
-    byRoute.set(product.route, [...(byRoute.get(product.route) ?? []), product])
+  // #5129: two routes that differ only in parameter names are one route.
+  const byRoute = new Map<string, { route: string; method: HttpMethod; segments: RouteSegment[]; products: Product[] }>()
+  for (const { product, segments } of routes) {
+    const key = routeIdentity(product.method, segments)
+    const group = byRoute.get(key)
+    if (group) group.products.push(product)
+    else byRoute.set(key, { route: product.route, method: product.method, segments, products: [product] })
   }
-  for (const [route, sharing] of byRoute) {
+  for (const { route, products: sharing } of byRoute.values()) {
     if (sharing.length < 2) continue
     const models = sharing.map((p) => p.model)
     if (models.some((m) => m === undefined)) {
       problems.push(`route "${route}" is shared by ${sharing.map((p) => `"${p.id}"`).join(', ')}: products on one route must each name a "model"`)
     } else if (new Set(models).size !== models.length) {
       problems.push(`route "${route}" has two products with the same model: the price would be ambiguous`)
+    }
+  }
+
+  // #5129: two different routes with parameters that can match the same path
+  // with the same method would quote two prices for one request.
+  const templates = [...byRoute.values()].filter((group) => group.segments.some((segment) => 'param' in segment))
+  for (let left = 0; left < templates.length; left++) {
+    for (let right = left + 1; right < templates.length; right++) {
+      const a = templates[left]!
+      const b = templates[right]!
+      if (a.method !== b.method || !routesOverlap(a.segments, b.segments)) continue
+      problems.push(
+        `routes "${a.route}" and "${b.route}" can match the same path with ${a.method}: the price would be ambiguous (products ${a.products.map((p) => `"${p.id}"`).join(', ')} and ${b.products.map((p) => `"${p.id}"`).join(', ')})`,
+      )
     }
   }
 
@@ -267,11 +434,92 @@ export function assertUpstreamsConfigured(products: readonly Product[], configur
   if (problems.length > 0) throw new ProductsFileError(problems)
 }
 
-/** The products on a route, by exact method and path. */
-export function indexProducts(products: readonly Product[]): Map<string, Product[]> {
-  const index = new Map<string, Product[]>()
+/**
+ * The products file, indexed for matching (#5129). A route with no parameter is
+ * looked up by its literal `METHOD /path`; a route with parameters is matched
+ * segment by segment, and a literal route wins over a template for one method.
+ */
+export function indexProducts(products: readonly Product[]): RouteIndex {
+  const literal = new Map<string, Product[]>()
+  const literalByPath = new Map<string, Product[]>()
+  const templates = new Map<string, TemplateRoute>()
   for (const product of products) {
-    index.set(product.route, [...(index.get(product.route) ?? []), product])
+    const read = readRoutePath(product.path)
+    // A product that reached here came through `parseProducts`, so its path is valid.
+    const segments = 'segments' in read ? read.segments : [{ literal: product.path }]
+    const paramNames = 'paramNames' in read ? read.paramNames : []
+    if (paramNames.length === 0) {
+      literal.set(product.route, [...(literal.get(product.route) ?? []), product])
+      literalByPath.set(product.path, [...(literalByPath.get(product.path) ?? []), product])
+      continue
+    }
+    const key = routeIdentity(product.method, segments)
+    const template = templates.get(key)
+    if (template) template.products.push(product)
+    else templates.set(key, { method: product.method, route: product.route, segments, paramNames, products: [product] })
   }
-  return index
+  return { literal, literalByPath, templates: [...templates.values()] }
+}
+
+/**
+ * The route that sells this method and path: a literal route first, then the
+ * one template that fits (#5129). Startup refuses two templates that can match
+ * the same path with one method, so at most one template fits.
+ */
+export function matchRoute(index: RouteIndex, method: string, subPath: string): RouteMatch | undefined {
+  const literal = index.literal.get(`${method} ${subPath}`)
+  if (literal) return { products: literal, params: {} }
+  const path = pathSegments(subPath)
+  for (const template of index.templates) {
+    if (template.method !== method) continue
+    const params = matchSegments(template.segments, path)
+    if (params) return { products: template.products, params }
+  }
+  return undefined
+}
+
+/** Every route that matches the path, whatever its method: the 405 and `OPTIONS` answer (#5129). */
+export function matchRoutesOnPath(index: RouteIndex, subPath: string): RouteMatch[] {
+  const matches: RouteMatch[] = []
+  const literal = index.literalByPath.get(subPath)
+  if (literal) matches.push({ products: literal, params: {} })
+  const path = pathSegments(subPath)
+  for (const template of index.templates) {
+    const params = matchSegments(template.segments, path)
+    if (params) matches.push({ products: template.products, params })
+  }
+  return matches
+}
+
+/**
+ * #5129: the parameter value the proxy refuses, when no literal route matches
+ * the path and a template fits it in every other segment. Answered before the
+ * method is looked at, so it is the same for every method, `OPTIONS` included.
+ *
+ * The refused values are a list, not a promise about the upstream: an upstream
+ * that decodes a path twice or strips `;` parameters can still be steered by a
+ * value the proxy accepts.
+ */
+export function refusedParameter(index: RouteIndex, subPath: string): RefusedParameter | undefined {
+  if (index.literalByPath.has(subPath)) return undefined
+  const path = pathSegments(subPath)
+  for (const template of index.templates) {
+    const params = matchSegments(template.segments, path)
+    if (!params) continue
+    for (const name of template.paramNames) {
+      const value = params[name]!
+      // `new URL` leaves `%2F` and `%5C` in a segment as they are, so an upstream
+      // that decodes them would serve another path.
+      if (/%2f|%5c/i.test(value)) return { param: name, value, reason: 'encoded_separator' }
+      let decoded: string
+      try {
+        decoded = decodeURIComponent(value)
+      } catch {
+        return { param: name, value, reason: 'undecodable' }
+      }
+      // The template sent unfilled: the caller used the route as the discovery document lists it.
+      if (decoded === `{${name}}`) return { param: name, value, reason: 'unfilled' }
+    }
+  }
+  return undefined
 }

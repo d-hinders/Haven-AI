@@ -3,7 +3,11 @@
  * line is passed through `redact`, which replaces any occurrence of a
  * configured secret (the upstream key, the Coinbase secret) with a marker, so
  * a secret that reached a field by mistake still never reaches the log. Fields
- * carry identifiers and outcomes only; never a request header or a body.
+ * carry identifiers and outcomes only; never a request header or a body. The
+ * one field that is neither is the concrete path a paid call bought, which
+ * `payment_settled` and `payment_delivered` carry so the merchant can see which
+ * path a payment bought (#5129): it is the buyer's path, never a header or a
+ * body.
  */
 export type LogFn = (event: string, fields?: Record<string, unknown>) => void
 

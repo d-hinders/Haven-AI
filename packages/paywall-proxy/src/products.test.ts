@@ -117,6 +117,68 @@ describe('products file (design 12 section 3)', () => {
   })
 })
 
+describe('path parameters in a route (#5129)', () => {
+  const item = { id: 'item', route: 'GET /v1/items/{id}', price: '30000', description: 'One item.' }
+
+  it('accepts a whole-segment parameter and keeps the path and route as written', () => {
+    const [p] = parseProducts(file([item]))
+    expect(p).toMatchObject({ method: 'GET', path: '/v1/items/{id}', route: 'GET /v1/items/{id}' })
+  })
+
+  it('accepts several parameters, and a name of letters, digits and "_" starting with a letter or "_"', () => {
+    expect(problems(file([{ ...item, route: 'GET /v1/{_a}/b/{c2}' }]))).toEqual([])
+  })
+
+  it('refuses a brace anywhere but a whole-segment parameter, naming the product', () => {
+    for (const route of ['GET /v1/items/{id', 'GET /v1/items/id}', 'GET /v1/items/x{id}', 'GET /v1/items/{id}x']) {
+      expect(problems(file([{ ...item, route }])), route).toEqual([
+        expect.stringContaining(`product "item": "route" has a brace outside a whole-segment parameter`),
+      ])
+    }
+  })
+
+  it('refuses an empty parameter name and a name outside the grammar, naming the product', () => {
+    expect(problems(file([{ ...item, route: 'GET /v1/items/{}' }]))).toEqual([
+      expect.stringContaining('"route" has a parameter with an empty name'),
+    ])
+    expect(problems(file([{ ...item, route: 'GET /v1/items/{1id}' }]))).toEqual([
+      expect.stringContaining('"route" has a parameter name "1id"'),
+    ])
+  })
+
+  it('refuses the same parameter name twice in one route, naming the product', () => {
+    expect(problems(file([{ ...item, route: 'GET /v1/{id}/b/{id}' }]))).toEqual([
+      expect.stringContaining('"route" names the parameter "{id}" twice'),
+    ])
+  })
+
+  it('treats two routes that differ only in parameter names as one route, with the existing rule and messages', () => {
+    const x = { ...item, id: 'a', route: 'POST /a/{x}', model: 'm1' }
+    const y = { ...item, id: 'b', route: 'POST /a/{y}', model: 'm2' }
+    expect(problems(file([x, y]))).toEqual([])
+    expect(problems(file([x, { ...y, model: 'm1' }]))[0]).toContain('has two products with the same model')
+    const { model: _m, ...noModel } = y
+    expect(problems(file([x, noModel]))[0]).toContain('must each name a "model"')
+  })
+
+  it('refuses two different routes with parameters that can match the same path with one method, naming both products', () => {
+    const left = { ...item, id: 'left', route: 'GET /a/{x}/b' }
+    const right = { ...item, id: 'right', route: 'GET /a/c/{y}' }
+    const [problem] = problems(file([left, right]))
+    expect(problem).toContain('routes "GET /a/{x}/b" and "GET /a/c/{y}" can match the same path with GET')
+    expect(problem).toContain('products "left" and "right"')
+  })
+
+  it('allows a literal route beside a template that can match it: the literal route wins', () => {
+    expect(problems(file([{ ...item, id: 'latest', route: 'GET /v1/items/latest' }, item]))).toEqual([])
+  })
+
+  it('allows two templates that cannot match the same path: a different method, or a different segment count', () => {
+    expect(problems(file([{ ...item, id: 'a', route: 'GET /a/{x}' }, { ...item, id: 'b', route: 'POST /a/{y}' }]))).toEqual([])
+    expect(problems(file([{ ...item, id: 'a', route: 'GET /a/{x}' }, { ...item, id: 'b', route: 'GET /a/{y}/b' }]))).toEqual([])
+  })
+})
+
 describe('the Haven-run Opper demo products file (#4892)', () => {
   const demo = fileURLToPath(new URL('../demo/opper-products.json', import.meta.url))
 

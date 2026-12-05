@@ -700,8 +700,10 @@ function servedPaths(routePath: string, basePath: string): string[] {
  * #5149: refuse a product or a free route that is served at one of the proxy's
  * own paths with the method the proxy answers there, naming the route and the
  * path. The handler answers those before it matches a route, so such a route
- * would load and never be served. A route there with another method is
- * reached, and is not refused.
+ * would load and not be served there. A route there with another method is
+ * reached, and is not refused. Under a bare `BASE_PATH` the route `/` is also
+ * served at `BASE_PATH/`, which the handler does reach; it is refused all the
+ * same, because the path a buyer is given for it is the one the proxy answers.
  * The comparison is on the SERVED path, which needs `BASE_PATH` as well as the
  * file: `BASE_PATH=/.well-known` with the route `/x402` collides, and the file
  * alone cannot show it. A route with a parameter is not refused: it serves
@@ -717,9 +719,10 @@ export function assertRoutesNotReserved(
     for (const served of servedPaths(routePath, basePath)) {
       const reserved = RESERVED_PATHS.find((entry) => entry.method === method && entry.path === served)
       if (reserved === undefined) continue
-      const under = basePath !== '' ? ` (BASE_PATH "${basePath}" + the route's path)` : ''
+      const under =
+        basePath === '' ? '' : served === basePath ? ` (the bare BASE_PATH "${basePath}")` : ` (BASE_PATH "${basePath}" + the route's path)`
       problems.push(
-        `${what}: route "${route}" is served at ${served}${under}, a path the proxy answers itself (${reserved.what}): no request would reach this route; use another path`,
+        `${what}: route "${route}" is served at ${served}${under}, a path the proxy answers itself (${reserved.what}): a ${method} request for ${served} would never reach this route; use another path`,
       )
       return
     }

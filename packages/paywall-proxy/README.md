@@ -348,7 +348,7 @@ product and the field.
 | `version` | Yes | The products-file schema version. `1` is the only version. |
 | `products[].id` | Yes | Stable, unique, lower-case identifier. It is the key the discovery document lists. |
 | `products[].name` | No | Human name. When absent the document omits it; the receipt line and the sale record use the `id`. |
-| `products[].route` | Yes | `METHOD /path`, matched against the request's method and path after `BASE_PATH`. A whole segment written `{name}` is a path parameter, so one product can sell a family of paths such as `GET /v1/items/{id}` ([Path parameters](#path-parameters)). A route with no brace is matched exactly, as before. There is no wildcard: a `*` in the path is refused when the file is loaded, and the refusal names the route. A route that would be served at `/healthz` or `/.well-known/x402` is refused too ([Paths the proxy answers itself](#paths-the-proxy-answers-itself)). The discovery document lists it with `BASE_PATH` in front, so the listed route is how a buyer calls the product. |
+| `products[].route` | Yes | `METHOD /path`, matched against the request's method and path after `BASE_PATH`. A whole segment written `{name}` is a path parameter, so one product can sell a family of paths such as `GET /v1/items/{id}` ([Path parameters](#path-parameters)). A route with no brace is matched exactly, as before. There is no wildcard: a `*` in the path is refused when the file is loaded, and the refusal names the route, so a path with a literal `*` in it cannot be sold. A `GET` route that would be served at `/healthz` or `/.well-known/x402` is refused too ([Paths the proxy answers itself](#paths-the-proxy-answers-itself)). The discovery document lists it with `BASE_PATH` in front, so the listed route is how a buyer calls the product. |
 | `products[].model` | No | When present, the request body's `model` must equal it, or the request is refused before settlement. |
 | `products[].price` | Yes | The price in whole atomic USDC units, as a decimal string. USDC has 6 decimals, so `"10000"` is $0.01. A JSON number is refused. |
 | `products[].output_token_cap` | No | The maximum output tokens one purchase buys. Required for an inference product. |
@@ -401,7 +401,9 @@ requests and is not refused.
 
 What is compared is the path the route is **served** at, which is `BASE_PATH`
 followed by the route's path. So `BASE_PATH=/.well-known` with the route
-`GET /x402` is refused, and so is `BASE_PATH=/healthz` with the route `GET /`.
+`GET /x402` is refused, and so is `BASE_PATH=/healthz` with the route `GET /`
+(that route would still answer at `/healthz/`, with the trailing slash, but
+`/healthz` itself is the health answer, so it is refused).
 With `BASE_PATH=/api`, the route `GET /healthz` is served at `/api/healthz` and
 is fine. A route with a parameter in that position, such as `GET /{page}`, is
 not refused: it serves every other value, and a request for `/healthz` still

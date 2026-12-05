@@ -265,22 +265,22 @@ describe("a route served at one of the proxy's own paths is refused (#5149)", ()
 
   it('refuses a product on /healthz and on the discovery path, naming the route and the path', () => {
     expect(reserved(file([{ ...lookup, route: 'GET /healthz' }]))).toEqual([
-      'product "lookup": route "GET /healthz" is served at /healthz, a path the proxy answers itself (its health check): no request would reach this route; use another path',
+      'product "lookup": route "GET /healthz" is served at /healthz, a path the proxy answers itself (its health check): a GET request for /healthz would never reach this route; use another path',
     ])
     expect(reserved(file([{ ...lookup, route: 'GET /.well-known/x402' }]))).toEqual([
-      'product "lookup": route "GET /.well-known/x402" is served at /.well-known/x402, a path the proxy answers itself (the discovery document): no request would reach this route; use another path',
+      'product "lookup": route "GET /.well-known/x402" is served at /.well-known/x402, a path the proxy answers itself (the discovery document): a GET request for /.well-known/x402 would never reach this route; use another path',
     ])
   })
 
   it('refuses a free route on /healthz', () => {
     expect(reserved(file([lookup], { free_routes: [{ route: 'GET /healthz' }] }))).toEqual([
-      'free route "GET /healthz": route "GET /healthz" is served at /healthz, a path the proxy answers itself (its health check): no request would reach this route; use another path',
+      'free route "GET /healthz": route "GET /healthz" is served at /healthz, a path the proxy answers itself (its health check): a GET request for /healthz would never reach this route; use another path',
     ])
   })
 
   it('compares the served path: BASE_PATH=/.well-known with the route /x402 collides', () => {
     expect(reserved(file([{ ...lookup, route: 'GET /x402' }]), '/.well-known')).toEqual([
-      'product "lookup": route "GET /x402" is served at /.well-known/x402 (BASE_PATH "/.well-known" + the route\'s path), a path the proxy answers itself (the discovery document): no request would reach this route; use another path',
+      'product "lookup": route "GET /x402" is served at /.well-known/x402 (BASE_PATH "/.well-known" + the route\'s path), a path the proxy answers itself (the discovery document): a GET request for /.well-known/x402 would never reach this route; use another path',
     ])
     // The same route with no BASE_PATH is an ordinary path.
     expect(reserved(file([{ ...lookup, route: 'GET /x402' }]))).toEqual([])
@@ -288,7 +288,7 @@ describe("a route served at one of the proxy's own paths is refused (#5149)", ()
 
   it('BASE_PATH=/healthz with the route / collides, because the bare BASE_PATH serves it', () => {
     expect(reserved(file([{ ...lookup, route: 'GET /' }]), '/healthz')).toEqual([
-      'product "lookup": route "GET /" is served at /healthz (BASE_PATH "/healthz" + the route\'s path), a path the proxy answers itself (its health check): no request would reach this route; use another path',
+      'product "lookup": route "GET /" is served at /healthz (the bare BASE_PATH "/healthz"), a path the proxy answers itself (its health check): a GET request for /healthz would never reach this route; use another path',
     ])
   })
 

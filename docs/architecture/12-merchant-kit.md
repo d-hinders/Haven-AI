@@ -342,7 +342,10 @@ simulated as a set of states, so matching is O(len(value) × states), linear in
 the value for a fixed pattern, and `states` is bounded at load. A pattern the
 language does not support (`^`, `$`, a backreference, lookaround, an unbalanced
 bracket, a quantifier with nothing before it, or one above the state limit) is
-refused when the products file is loaded, naming the product.
+refused when the products file is loaded, naming the product. The state count is
+checked as the pattern is compiled, so a nested repetition is refused rather
+than expanded; a pattern whose expansion visits more nodes than the compiler
+will visit is refused too.
 
 Startup refuses, naming the product: a declaration for a parameter the route
 does not have; an empty `allowed` list; a repeated or slash-containing allowed

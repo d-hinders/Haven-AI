@@ -508,7 +508,9 @@ the pattern: a value from an unpaid caller cannot make the proxy backtrack. A
 pattern the language does not support (`^`, `$`, a backreference, lookaround, an
 unbalanced bracket, a quantifier with nothing before it, or one that compiles to
 more than 1,000 states) is refused when the products file is loaded, naming the
-product.
+product. The state count is checked as the pattern is compiled, so a nested
+repetition is refused rather than expanded; a pattern whose expansion visits
+more nodes than the compiler will visit is refused too.
 
 **Startup rules for a declaration.** A declaration for a parameter the route
 does not have, an empty `allowed` list, a repeated or slash-containing allowed
@@ -518,7 +520,9 @@ carry the same declaration, and so must two routes on one path that differ by
 method (`GET /items/{id}` and `DELETE /items/{id}`): a refused parameter is
 answered before the method is looked at, so the declaration has to be the same
 for every method, `OPTIONS` included. Startup refuses the file otherwise, naming
-both routes. A free route's parameter may carry the same declaration.
+both routes. A free route's parameter may carry the same declaration. The
+comparison is exact, so two declarations that list the same values in a
+different order are treated as different and refused.
 
 **An older image refuses the field.** `path_parameters` is a new field under
 `version: 1`, so an older proxy image given a file that carries it refuses

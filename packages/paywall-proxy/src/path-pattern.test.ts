@@ -98,6 +98,24 @@ describe('the pattern language (#5155)', () => {
   it(`refuses a repetition above ${MAX_PATTERN_REPEAT} and a pattern above ${MAX_PATTERN_STATES} states`, () => {
     expect(refusal(`a{${MAX_PATTERN_REPEAT + 1}}`)).toContain(`may not exceed ${MAX_PATTERN_REPEAT}`)
     expect(refusal('a'.repeat(MAX_PATTERN_STATES + 1))).toContain(`the limit is ${MAX_PATTERN_STATES}`)
+    // The limit is inclusive: a pattern that compiles to exactly the limit is
+    // still accepted, so the check did not move the boundary.
+    expect(() => compilePathPattern('a'.repeat(MAX_PATTERN_STATES - 1))).not.toThrow()
+  })
+
+  it('refuses a nested repetition while compiling, rather than exhausting the heap', () => {
+    // `{n}` nesting multiplies before the whole AST is expanded: this shape is
+    // 10^9 states if the limit is only checked after compilation. The limit is
+    // checked as each instruction is pushed, so the refusal is immediate.
+    const started = Date.now()
+    expect(refusal('((a{1000}){1000}){1000}')).toContain(`the limit is ${MAX_PATTERN_STATES}`)
+    expect(Date.now() - started).toBeLessThan(2_000)
+  })
+
+  it('refuses an expansion that visits more nodes than the work budget, even when it pushes no states', () => {
+    // Every node here is empty, so the state count stays at one; only the
+    // number of nodes visited grows, and that is bounded too.
+    expect(refusal('((){1000}){1000}')).toContain('expands to more than')
   })
 
   it('is linear in the value: a hostile value against a nested-quantifier pattern finishes quickly', () => {

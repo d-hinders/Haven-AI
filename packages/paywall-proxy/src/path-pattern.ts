@@ -16,13 +16,26 @@
  * Refused at load: `^` and `$`, backreferences, lookaround and any other `(?`
  * group, an unbalanced bracket, a quantifier with nothing before it, a
  * quantifier after a quantifier, `\d`-style classes inside `[...]`, and a
- * pattern that compiles to more than `MAX_PATTERN_STATES` states.
+ * pattern that compiles to more than `MAX_PATTERN_STATES` states. The state
+ * count is checked as each instruction is pushed, so a nested repetition is
+ * refused before it expands; a pattern that expands to more nodes than the
+ * work budget is refused too, so an all-empty expansion cannot spin either.
  */
 
 /** The largest NFA a pattern may compile to; bounds the work per value. */
 export const MAX_PATTERN_STATES = 1000
 /** The largest repetition count `{n}`, `{n,m}` or `{n,}` may name. */
 export const MAX_PATTERN_REPEAT = 1000
+/**
+ * The most compile steps a pattern may take: one per instruction pushed and one
+ * per empty node visited. `MAX_PATTERN_STATES` alone bounds the result, not the
+ * work — a nested repetition such as `((a{1000}){1000}){1000}` multiplies the
+ * expansion before the result is known, and an all-empty expansion such as
+ * `((){1000}){1000}` visits a million nodes while pushing none. This bounds
+ * both, so a pattern the language does not support is refused at load instead
+ * of exhausting the heap or the event loop.
+ */
+const MAX_PATTERN_WORK = MAX_PATTERN_STATES * 4
 
 /** A pattern the language does not support, or one that is malformed. */
 export class PathPatternError extends Error {
@@ -257,47 +270,70 @@ type Instruction =
   | { op: 'split'; out: number; out2: number }
   | { op: 'match' }
 
+/** The compile budget: instructions pushed plus nodes visited. */
+interface CompileBudget {
+  work: number
+}
+
+/** Spend one compile step, refusing a pattern that expands past the budget. */
+function spend(budget: CompileBudget): void {
+  budget.work++
+  if (budget.work > MAX_PATTERN_WORK) {
+    throw new PathPatternError(
+      `the pattern expands to more than ${MAX_PATTERN_WORK} nodes; the limit is ${MAX_PATTERN_STATES} states`,
+    )
+  }
+}
+
+/** Push one instruction, refusing a pattern that compiles past the state limit. */
+function push(program: Instruction[], instruction: Instruction): number {
+  if (program.length >= MAX_PATTERN_STATES) {
+    throw new PathPatternError(
+      `the pattern compiles to more than ${MAX_PATTERN_STATES} states; the limit is ${MAX_PATTERN_STATES}`,
+    )
+  }
+  program.push(instruction)
+  return program.length - 1
+}
+
 /** Compile one node so that it continues at `next`; returns the entry state. */
-function compileNode(node: Node, next: number, program: Instruction[]): number {
+function compileNode(node: Node, next: number, program: Instruction[], budget: CompileBudget): number {
+  spend(budget)
   switch (node.kind) {
     case 'empty':
       return next
-    case 'char': {
-      program.push({ op: 'char', test: node.test, next })
-      return program.length - 1
-    }
+    case 'char':
+      return push(program, { op: 'char', test: node.test, next })
     case 'seq': {
       let entry = next
-      for (let index = node.parts.length - 1; index >= 0; index--) entry = compileNode(node.parts[index]!, entry, program)
+      for (let index = node.parts.length - 1; index >= 0; index--) {
+        entry = compileNode(node.parts[index]!, entry, program, budget)
+      }
       return entry
     }
     case 'alt': {
-      let entry = compileNode(node.options[node.options.length - 1]!, next, program)
+      let entry = compileNode(node.options[node.options.length - 1]!, next, program, budget)
       for (let index = node.options.length - 2; index >= 0; index--) {
-        const out = compileNode(node.options[index]!, next, program)
-        program.push({ op: 'split', out, out2: entry })
-        entry = program.length - 1
+        const out = compileNode(node.options[index]!, next, program, budget)
+        entry = push(program, { op: 'split', out, out2: entry })
       }
       return entry
     }
     case 'star': {
-      const split = program.length
-      program.push({ op: 'split', out: -1, out2: next })
-      const body = compileNode(node.body, split, program)
+      const split = push(program, { op: 'split', out: -1, out2: next })
+      const body = compileNode(node.body, split, program, budget)
       program[split] = { op: 'split', out: body, out2: next }
       return split
     }
     case 'plus': {
-      const split = program.length
-      program.push({ op: 'split', out: -1, out2: next })
-      const body = compileNode(node.body, split, program)
+      const split = push(program, { op: 'split', out: -1, out2: next })
+      const body = compileNode(node.body, split, program, budget)
       program[split] = { op: 'split', out: body, out2: next }
       return body
     }
     case 'opt': {
-      const body = compileNode(node.body, next, program)
-      program.push({ op: 'split', out: body, out2: next })
-      return program.length - 1
+      const body = compileNode(node.body, next, program, budget)
+      return push(program, { op: 'split', out: body, out2: next })
     }
   }
 }
@@ -334,10 +370,7 @@ export function compilePathPattern(source: string): CompiledPathPattern {
   const program: Instruction[] = []
   const match = program.length
   program.push({ op: 'match' })
-  const start = compileNode(ast, match, program)
-  if (program.length > MAX_PATTERN_STATES) {
-    throw new PathPatternError(`the pattern compiles to ${program.length} states; the limit is ${MAX_PATTERN_STATES}`)
-  }
+  const start = compileNode(ast, match, program, { work: 0 })
   const visited = new Uint8Array(program.length)
   return {
     source,

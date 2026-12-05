@@ -264,6 +264,12 @@ You monitor:
 - **Upstream health.** The rate of `upstream_failed_after_settlement`,
   `payment_exhausted` and `payment_in_flight` answers, and any
   `upstream_auth_refused`, which means your own upstream key is wrong.
+- **Buyers asked to pay.** The `unpaid_traffic` lines: how many buyers were
+  asked to pay for each product, and how many requests were answered 404, 405
+  or 429 ([Log output](#log-output)). Challenges with no settled calls after
+  them mean buyers see your prices and do not pay; a run of
+  `rate_limited.unpaid_per_address` can be hosted Haven buyers, who all reach
+  you from one address.
 - **Retry proofs.** The rate of `payment_retry_needs_proof` answers.
 - **Overage.** `overage` log lines, when an upstream answer runs past the
   product's output-token cap.
@@ -272,8 +278,9 @@ You monitor:
   model means the hidden reasoning spent the whole output-token cap. The line
   carries `completion_tokens` and `reasoning_tokens` when the upstream reports
   them, never the content. A streamed answer is not inspected.
-- **Sales reporting.** The outbox depth (`/healthz` and the `sales_outbox_*`
-  lines) and `sales_report_refused` lines. The depth counts the records waiting
+- **Sales reporting.** What Haven says about the key (`sales_key` lines and
+  `sales.reporting` on `/healthz`), the outbox depth (`/healthz` and the
+  `sales_outbox_*` lines) and `sales_report_refused` lines. The depth counts the records waiting
   for a replay — a record in its first delivery round is in the file but not
   counted — so a growing depth means Haven is not receiving the sales. A refused
   record with a 401 or 403 means the key is wrong or Sales is off for the
@@ -365,7 +372,9 @@ check ([Check the deployment before real traffic](#check-the-deployment-before-r
 Copy [`products.example.json`](products.example.json) and edit it. The file is
 JSON, read from `PRODUCTS_FILE`. The proxy refuses to start when the file is
 missing, is not valid JSON, or fails validation, and the refusal names the
-product and the field.
+product and the field. A file it cannot read says which way: no file at the
+path (check the path, and that the file is mounted into the container), a
+directory instead of a file, or a file this user may not read.
 
 | Field | Required | Meaning |
 |---|---|---|
@@ -730,8 +739,10 @@ first is `started`, with `port`, `network`, `network_label`, `pay_to`,
 `operator`, `products`, `base_path`, `rpc` (`"default (public Base Sepolia)"`
 when `RPC_URL` is unset on Base Sepolia, otherwise `"configured"` — the line
 never prints the URL itself, because a provider URL can embed a key),
-`upstream_auth` (`"key"` or `"none"`; the default upstream's, left out when `UPSTREAMS` is set and there is no default), `upstreams` (only when `UPSTREAMS` is set: the names, never a key or a host), `sales_reporting` (`"on"` or
-`"off (no HAVEN_MERCHANT_KEY)"`), `sales_outbox_depth` when reporting is on (the
+`upstream_auth` (`"key"` or `"none"`; the default upstream's, left out when `UPSTREAMS` is set and there is no default), `upstreams` (only when `UPSTREAMS` is set: the names, never a key or a host), `sales_reporting`
+(`"off (no HAVEN_MERCHANT_KEY)"`, or, with the key set, `"not verified"`: the
+proxy asks Haven about the key just after it starts listening, and the answer
+follows as a `sales_key` line, [Log output](#log-output)), `sales_outbox_depth` when reporting is on (the
 records waiting for a replay), and
 `receipt` (`"on"`, `"off (no VAT_RULE)"` or `"off (seller details missing)"`). A
 missing or invalid setting refuses startup and names every problem at once,
@@ -858,6 +869,42 @@ lists free routes, `free_routes`: one entry per route with its `route`,
 one `free_forward` line with the route as listed (never the query string) and
 either `upstream_status` or the `reason` there is none.
 
+**Requests answered without a payment.** The proxy counts the requests it
+answers without taking a payment and writes the counts as one `unpaid_traffic`
+line a minute, and one more when it stops. A minute with none writes nothing, so
+however many such requests arrive the log grows by at most one line a minute.
+The line carries `window_seconds` and, each only when it is not zero:
+
+- `challenges`: the 402s that asked for a payment (the request carried no
+  payment header), by product id, such as `{"lookup":12,"chat":3}`. A 402 that
+  refuses a payment header the buyer sent is not counted here (one refused
+  at verify or settle is its own `payment_refused` line);
+- `unknown_route`: 404s; `method_not_allowed`: 405s;
+- `rate_limited`: 429s, by the limit that answered them: `unpaid_per_address`
+  (unpaid and unverified requests from one address), `free_per_address` (free
+  forwards from one address) and `free_per_route` (a free route's own rate).
+
+It never carries a client address, a path, a query string, a header or a body.
+Every hosted Haven buyer reaches you from Haven's servers, one shared address,
+so `rate_limited.unpaid_per_address` is where Haven buyers being throttled would
+show. The counts are in the log, not on `/healthz`, because `/healthz` is public
+and per-product counts there would publish your demand.
+
+**What Haven says about the Sales key.** With `HAVEN_MERCHANT_KEY` set, the
+proxy makes `check`'s Sales-key call once, just after it starts listening
+(`POST {HAVEN_SALES_URL}/merchant/sales` with the body `{}`, which writes
+nothing; it does not hold up startup), and logs the answer as a `sales_key`
+line with `state`, `source` (`startup_probe`) and `reason`. `state` is one of
+`check`'s four answers: `accepted`, `refused`, `Sales off for the account`, or
+`not verified` (Haven did not answer, answered 429, or `HAVEN_SALES_URL` is not
+Haven's API origin; the reason says which). A `refused` line also carries
+`setting: "HAVEN_MERCHANT_KEY"`. After that, each sale report Haven answers
+about the key keeps the state current, with `source: "sale_report"`: a start
+that left it `not verified` is settled by the first such report, and a key
+revoked while the proxy runs shows as `refused` at the next. A line is written
+only when the state changes. `/healthz` carries the same words as
+`sales.reporting`.
+
 ## Check the deployment before real traffic
 
 Before you take a real payment, run the check. It reads the same settings the
@@ -901,7 +948,9 @@ What each line means:
 Run it with the proxy stopped: the store check takes the same exclusive lock the
 proxy takes, so a running proxy makes it fail. The check makes no call that can
 move money or settle (no verify, no settle, no sale record), and it never prints
-a secret or an error's message.
+a secret or an error's message. A failing line ends with what to look at, in
+the kit's own words: which setting to check, or what this machine must be able
+to reach.
 
 `GET /healthz` is a different thing: it is the running proxy's readiness probe.
 `check` is what you run before you start it.
@@ -1065,7 +1114,9 @@ Then check it:
 ```bash
 curl -s http://127.0.0.1:8080/healthz
 # {"status":"ok","network":"eip155:84532"}
-# with sales reporting on, it also carries "sales":{"reporting":"on","outbox_depth":0}
+# with HAVEN_MERCHANT_KEY set, it also carries "sales":{"reporting":"accepted","outbox_depth":0}
+# ("reporting" is what Haven said about the key: accepted, refused,
+#  Sales off for the account, or not verified)
 
 curl -s http://127.0.0.1:8080/.well-known/x402
 # the discovery document: your products, prices, network, asset, pay_to, operator

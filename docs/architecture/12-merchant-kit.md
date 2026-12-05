@@ -2230,12 +2230,15 @@ What the merchant runs:
   stops the old process before it starts the new one and never runs a second
   replica on the same store. Losing `PAYMENTS_DB` loses the one-call rule
   for payments already delivered, so it is backed up like any other
-  ledger, by an in-process backup (the `backup()` function of `node:sqlite`) or a disk
-  snapshot: the exclusive lock shuts every other process out of the file,
-  readers included, so an external `sqlite3 .backup` cannot run while the
-  proxy does. A restored backup is safe for payments delivered after it: a
-  later presentation finds the settlement on the chain and, never having sent
-  it, does not forward it without a proof (section 6). One `PAY_TO` per
+  ledger, by a disk snapshot or by a copy taken with the proxy stopped: the
+  exclusive lock shuts every other process out of the file, readers included,
+  so an external `sqlite3 .backup` cannot run while the proxy does, and the kit
+  has no backup command of its own (#5158). A restored backup does not charge
+  again for payments delivered after it: a later presentation finds the
+  settlement on the chain and, never having sent it, does not forward it
+  without a proof (section 6). With the payer's proof it forwards it once more,
+  so such a payment can be served one more time than it was paid for, to its
+  own payer only (observed for #5158). One `PAY_TO` per
   `PAYMENTS_DB`: two stores on one receiving address would each owe the payer
   a proof-backed call;
 - a health route, `GET /healthz`, which needs no payment and reports
@@ -2333,8 +2336,13 @@ What the merchant monitors:
   10,000-record bound.
 
 Secrets (`UPSTREAM_API_KEY` and each `UPSTREAM_<NAME>_API_KEY`, the Coinbase credentials, `HAVEN_MERCHANT_KEY`)
-are rotated by the merchant. The proxy never logs them, and a rotated Haven
-merchant key takes effect on the next sales report.
+are rotated by the merchant. The proxy never logs them. It reads them once, at
+startup, so a rotated key — the Haven merchant key included — takes effect only
+when the proxy is started again; a container must be created again, because
+`docker restart` keeps the environment it was created with. Sale records in the
+outbox carry no key and are sent with the key the proxy has at the time, so
+records queued under a refused key go out after the restart. The README's
+*Changing a running deployment* has the routine (#5158).
 
 ## 13. What this document does not decide
 

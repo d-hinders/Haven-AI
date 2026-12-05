@@ -56,12 +56,21 @@ export const SELLING_WITHOUT_KIT_URL =
 
 /**
  * The merchant kit's container image (#5007). The setup prompt's first step
- * runs it, so a developer never clones or builds (#5009). Pin a
- * `dev-<short-sha>` tag until the kit's first production release, and the
- * newest `pilot-<short-sha>` once that release lists one: the README's
- * Quickstart says why (#5058).
+ * runs it, so a developer never clones or builds (#5009). Pin the newest
+ * `pilot-<short-sha>` tag when the package page lists one, otherwise the newest
+ * `dev-<short-sha>` (#5058). A `pilot-` image is older than the README on `dev`,
+ * so its README and example files come from the repository at the commit in
+ * the tag's name: the README's "Which tag to pin" and "The files that match
+ * your image" say how (#5152).
  */
 export const MERCHANT_KIT_IMAGE = 'ghcr.io/d-hinders/haven-paywall-proxy'
+
+/**
+ * The repository tree a pilot merchant reads at their image's commit (#5152):
+ * the prompt appends `<short-sha>/packages/paywall-proxy`, the same link the
+ * README's "The files that match your image" gives.
+ */
+export const MERCHANT_KIT_REPO_TREE_URL = 'https://github.com/d-hinders/Haven-AI/tree/'
 
 /**
  * The package page that lists the merchant kit image's tags (#5058). The setup
@@ -95,7 +104,7 @@ export function merchantKitSetupPrompt(params: { accountAddress: string; salesUr
   return [
     'Set up Haven’s merchant kit so my Sales account can take payments.',
     '',
-    `1. Run the merchant kit from its container image, ${MERCHANT_KIT_IMAGE}, pinned to the newest pilot-<short-sha> tag if the package page lists one, otherwise the newest dev-<short-sha> tag. The pilot-<short-sha> tag arrives with the kit’s first production release. The tags are listed at ${MERCHANT_KIT_TAGS_URL}, but that page does not order them by date: the setup guide’s “Which tag to pin” section has a command that prints the newest tag, and its quickstart shows the run command.`,
+    `1. Run the merchant kit from its container image, ${MERCHANT_KIT_IMAGE}, pinned to the newest pilot-<short-sha> tag if the package page lists one, otherwise the newest dev-<short-sha> tag. The tags are listed at ${MERCHANT_KIT_TAGS_URL}, but that page does not order them by date: the setup guide’s “Which tag to pin” section has a command that prints the tag to pin, and its quickstart shows the run command. The setup guide on dev can describe features a pilot- image does not have yet, so take the README and example files from the repository at the commit in the tag’s name: ${MERCHANT_KIT_REPO_TREE_URL}<short-sha>/packages/paywall-proxy`,
     `2. Read the merchant kit’s setup guide: ${MERCHANT_KIT_README_URL}`,
     `3. ${MERCHANT_KIT_PILOT_LINE}`,
     '4. Ask me where I host the merchant kit. Any host with HTTPS and a persistent disk works; the setup guide has Railway as a worked example.',

@@ -11,9 +11,11 @@
  *   - the README must carry the same URL, so the prompt and the setup guide
  *     cannot drift apart. The README is the merchant's other path to the tags.
  *
- * The rule the line states is the one that stays true across the kit's first
- * production release: pin the newest `pilot-<short-sha>` if the package page
- * lists one, otherwise the newest `dev-<short-sha>`.
+ * The rule the line states: pin the newest `pilot-<short-sha>` if the package
+ * page lists one, otherwise the newest `dev-<short-sha>`. A `pilot-` image is
+ * older than the README on `dev`, so the line also sends the merchant to the
+ * repository at the tag's commit for the README and example files that match
+ * the image (#5152), and the README must give the same link.
  */
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
@@ -27,7 +29,9 @@ const PACKAGE_PAGE =
   'https://github.com/d-hinders/Haven-AI/pkgs/container/haven-paywall-proxy'
 
 const STEP_1 =
-  '1. Run the merchant kit from its container image, ghcr.io/d-hinders/haven-paywall-proxy, pinned to the newest pilot-<short-sha> tag if the package page lists one, otherwise the newest dev-<short-sha> tag. The pilot-<short-sha> tag arrives with the kit’s first production release. The tags are listed at https://github.com/d-hinders/Haven-AI/pkgs/container/haven-paywall-proxy, but that page does not order them by date: the setup guide’s “Which tag to pin” section has a command that prints the newest tag, and its quickstart shows the run command.'
+  '1. Run the merchant kit from its container image, ghcr.io/d-hinders/haven-paywall-proxy, pinned to the newest pilot-<short-sha> tag if the package page lists one, otherwise the newest dev-<short-sha> tag. The tags are listed at https://github.com/d-hinders/Haven-AI/pkgs/container/haven-paywall-proxy, but that page does not order them by date: the setup guide’s “Which tag to pin” section has a command that prints the tag to pin, and its quickstart shows the run command. The setup guide on dev can describe features a pilot- image does not have yet, so take the README and example files from the repository at the commit in the tag’s name: https://github.com/d-hinders/Haven-AI/tree/<short-sha>/packages/paywall-proxy'
+
+const MATCHING_FILES = 'https://github.com/d-hinders/Haven-AI/tree/<short-sha>/packages/paywall-proxy'
 
 describe('the merchant kit setup prompt (#5058)', () => {
   const prompt = merchantKitSetupPrompt({
@@ -43,6 +47,12 @@ describe('the merchant kit setup prompt (#5058)', () => {
     expect(MERCHANT_KIT_TAGS_URL).toBe(PACKAGE_PAGE)
     expect(readFileSync(README, 'utf8')).toContain(PACKAGE_PAGE)
     expect(readFileSync(README, 'utf8')).toContain('### Which tag to pin')
+  })
+
+  it('sends a pilot merchant to the files at the tag’s commit, the same link as the README (#5152)', () => {
+    expect(prompt.split('\n')[2]).toContain(MATCHING_FILES)
+    expect(readFileSync(README, 'utf8')).toContain('### The files that match your image')
+    expect(readFileSync(README, 'utf8')).toContain(MATCHING_FILES)
   })
 })
 

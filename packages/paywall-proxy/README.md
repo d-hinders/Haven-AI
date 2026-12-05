@@ -870,11 +870,31 @@ for the time it is up.
 
 ## Who can pay
 
-**Any x402 buyer that pays USDC on your `NETWORK` can pay**, with one exception:
-a payment from the merchant's own agent or account is a move between your
-accounts. Haven shows it as "Moved between your accounts" and it is **not a
-sale**, so it does not appear as revenue on the Sales page. The proxy does not
-ask who the buyer is; it accepts any wallet that signs the EIP-3009
+**Any x402 buyer that pays USDC on your `NETWORK` can pay, provided the
+authorization it signs has a validity window (`validBefore - validAfter`) of at
+most 42,600 s (just under 12 h).** A longer window is refused before any chain
+read or facilitator call: the recovery search that proves a payment did not land
+could not cover it in full, and an incomplete search would serve a payer who
+cancelled the nonce. The refusal is 402 `payment_invalid`, and it names the
+field (`payload.authorization.validAfter`), the longest window accepted and what
+to do.
+
+**x402's own v2 EVM client is refused today.** The exact EVM scheme's client in
+`@x402/evm` — tested on **2.29.0**, the version this repository pins — signs
+`validAfter: "0"` and `validBefore: now + maxTimeoutSeconds`, so its window is
+the whole unix epoch. A buyer using it gets the 402 above and cannot pay this
+kit. The same package's V1 client signs `validAfter` as now minus 600 s and
+would pass the rule, but it cannot pay the kit either: the kit challenges with
+`x402Version: 2` and the core requires the payment to echo that version. Haven's
+own SDK signs with a different library and is unaffected. Whether the kit should
+accept `validAfter: "0"` is an open owner decision on
+[#4884](https://github.com/d-hinders/Haven-AI/issues/4884); this release does not
+change the rule.
+
+Beyond that, a payment from the merchant's own agent or account is a move
+between your accounts. Haven shows it as "Moved between your accounts" and it is
+**not a sale**, so it does not appear as revenue on the Sales page. The proxy
+does not ask who the buyer is; it accepts any wallet that signs the EIP-3009
 authorization its challenge asks for, and the sale record's `payer` is that
 wallet's address.
 
@@ -882,7 +902,8 @@ What has been tested: every live paid call so far, on Haven's own runs, came
 from a Haven agent. The kit's own tests pay with a plain wallet that signs the
 authorization, against a stand-in for Coinbase's facilitator. A buyer outside
 Haven is expected to work the same way, but no live payment from one has been
-exercised yet.
+exercised yet — and a buyer using x402's own v2 EVM client is refused on the
+window, as above.
 
 **A Haven agent needs an open budget.** An agent whose budget is pinned to one
 recipient cannot pay an arbitrary merchant, because the pin restricts the
@@ -1051,6 +1072,7 @@ readable body, so Haven never reads a payment that reached you as rejected.
 | No payment header, route is a product | 402 | `payment_required`, with `message`; the challenge is in `PAYMENT-REQUIRED` |
 | Payment does not match the challenge | 402 | `payment_mismatch`, with `field` and `expected` when exactly one quoted option shares the payment's method, scheme and network |
 | The payment header cannot be read, or decodes without the payload fields | 402 | `payment_invalid`; when it decodes, `field` names the missing field (`payload`, `payload.authorization`, `payload.signature`, `payload.authorization.<field>`) and `next` says what to send |
+| The signed validity window (`validBefore - validAfter`) is longer than 42,600 s | 402 | `payment_invalid`, with `field: "payload.authorization.validAfter"`, `expected` (the longest window accepted, in seconds) and `next` (sign with a `validAfter` close to now) |
 | The facilitator rejects the payment at verify | 402 | `payment_invalid` |
 | Settle failed and the authorization is unused | 402 | `settle_failed` |
 | Route is not in the products file, including `GET /` | 404 | `unknown_route`, with `discovery_url` |
@@ -1215,10 +1237,13 @@ the key.
 
 ## Haven's own demo on Base Sepolia
 
-Haven runs one deployment of this proxy itself: an internal technical demo in
-front of Opper's inference API, on Base Sepolia, with test money only. It is not
-listed in any directory or catalogue, and it is not Haven selling: it receives
-into a Haven dev account until Opper has its own, and then into Opper's.
+The demo this section describes was parked: [#4892](https://github.com/d-hinders/Haven-AI/issues/4892)
+was closed as not planned on 2026-11-26, and nothing is deployed. Haven has run
+a private test of this proxy in front of Opper's inference API on `dev`, on Base
+Sepolia, with test money only. It is not listed in any directory or catalogue,
+it is not Haven selling, and it may be taken down without notice: it is not an
+endpoint a reader can call. It receives into a Haven dev account until Opper has
+its own, and then into Opper's.
 
 - Products: [`demo/opper-products.json`](demo/opper-products.json). Two models
   on Opper's one chat-completions route (`POST /v3/compat/chat/completions`),
@@ -1232,7 +1257,7 @@ into a Haven dev account until Opper has its own, and then into Opper's.
   lower, so raising the cap alone will not fix that case. Size the cap with
   headroom and check a paid call. The proxy logs `empty_answer` when a capped
   answer comes back empty, and a streamed answer is not inspected.
-- Where it runs and what it is set to:
+- Where it was configured and what it is set to:
   [`docs/operations/railway-services.md`](../../docs/operations/railway-services.md)
   § *Paywall-proxy (the #4892 demo)*. The secrets are listed in
   [`docs/operations/secret-rotation.md`](../../docs/operations/secret-rotation.md).
@@ -1241,7 +1266,7 @@ into a Haven dev account until Opper has its own, and then into Opper's.
   demo file starts the same way, so the 402 challenge and the discovery
   document both say so.
 - Its receipts carry Haven's demo seller (Haven Demo AB, the demo merchant's
-  `DEMO_SELLER`) for as long as Haven runs the endpoint, never the pilot
+  `DEMO_SELLER`) for as long as Haven keeps the test up, never the pilot
   partner's details.
 
 ### Running the same thing yourself

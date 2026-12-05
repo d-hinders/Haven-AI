@@ -39,7 +39,7 @@ import {
   listVerifiedCatalogSubmissions,
   type VerifiedCatalogListingRow,
 } from '../infra/repositories/catalog-submissions.js'
-import { marketplaceChainIds } from '../modules/catalog/index.js'
+import { catalogListedOn, marketplaceChainIds } from '../modules/catalog/index.js'
 import { CATALOG_ROW_WITH_MERCHANT_SELECT, type CatalogRowWithMerchant } from '../infra/repositories/merchants.js'
 import { escapeLikeContains } from '../infra/sql-like.js'
 
@@ -94,7 +94,7 @@ const PUBLIC_CATALOG_FIELDS = [
   'verified_at',
   'source',
   'domain_verified',
-  'verified_payable',
+  'verified_payable', 'listed_on', // listed_on: migration 136, the index that listed it
   // #3078: the merchant an entry belongs to — id, slug, name, listing
   // status, test flag. Merchant metadata, never per-agent data.
   'merchant',
@@ -215,13 +215,12 @@ export function serialize(row: CatalogRow & CatalogRowWithMerchant) {
     body_example: row.body_example ?? null,
     status: row.status,
     verified_at: row.verified_at,
-    // #4245: from the row, never assumed, and fail closed: only a row that
-    // SAYS `'operator'` is labelled operator-curated. A row read without the
-    // column (a SELECT that omits it) gets the least-trusted label rather than
-    // the vouching one.
+    // #4245: from the row, never assumed, and fail closed: only a row that SAYS `'operator'` is
+    // labelled operator-curated. A row read without the column (a SELECT that omits it) gets the
+    // least-trusted label rather than the vouching one.
     source: row.source === 'operator' ? ('operator' as const) : ('bazaar' as const),
-    // #2978: no ownership proof runs for an operator row — nor for a Bazaar
-    // row — so this badge must never claim one.
+    listed_on: catalogListedOn(row.listed_on), // migration 136: discovery writes it, else null
+    // #2978: no ownership proof runs for an operator row — nor for a Bazaar row — so never claim one.
     domain_verified: false,
     // #2978: `refreshCatalog` (merchant-catalog.ts) probes every non-delisted
     // row and expects a real x402/MPP 402 challenge, exactly the observation
@@ -266,6 +265,7 @@ export function serializeIngestion(row: VerifiedCatalogListingRow) {
     status: 'active' as const,
     verified_at: row.last_verified_at,
     source: 'ingestion' as const,
+    listed_on: null,
     domain_verified: true,
     verified_payable: true,
     merchant: merchantOf(row),

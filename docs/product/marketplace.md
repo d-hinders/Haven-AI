@@ -87,6 +87,43 @@ Sepolia sandbox host and on the Base host, 0.001 USDC per call) is seeded by
 088 as one merchant with six offers, `verified_at NULL`: the catalog probe is
 what vouches for them, not the seed.
 
+## Where discovered listings come from
+
+With discovery on, offers also arrive from two public x402 indexes: the
+Coinbase x402 Bazaar and Circle Agent Marketplace
+([`catalog-ingestion.md`](../operations/catalog-ingestion.md), *Two
+indexes*). Only what Haven can pay is listed: every offer passed the same
+402 probe as a curated one, on a chain this deployment lists, and a seller
+that accepts only Circle's Gateway-batched payments is never listed. Each
+such offer carries `listed_on` (`x402_bazaar` or `circle`, migration 136), and
+each merchant the indexes it was listed on (`Merchant.listed_on`), but only
+when every counted offer is an index listing: a curated merchant that an index
+row joined by host is not credited, because its description is the
+operator's, not the seller's.
+
+The screens credit the index by name and link back to it, with no index's
+logo or branding and nothing that suggests a partnership:
+
+- the grid card says "Listed on Circle Agent Marketplace" in plain ink-3
+  text at the end of its chip row (the card is already a link);
+- the merchant page says the same with a link to the index, and says the
+  description is the seller's own;
+- the grid's list summary line carries the offer total of the merchants
+  shown ("12 offers", the sum of the cards' offer counts, so a degraded
+  offer that is still listed counts) in the toolbar's `summary` slot, beside the merchant
+  count, and a hedge under it names the indexes some of them came from and
+  that Haven checks each one accepts payment before listing it
+  (`marketplaceOfferSummary`, `lib/marketplace.ts`). Both follow search and
+  filters, like the count;
+- the Verified meaning of a merchant credited to an index (every offer an
+  index listing, so `listed_on` is non-empty) claims only that
+  its offers accept payment, never that it controls a website: no ownership
+  proof runs for an index listing (`verifiedMeaning`).
+
+Most index listings are paid through the EIP-3009 bridge, so they take an
+open budget: a merchant-locked budget needs every offer to be ERC-7710
+(*Merchant-locked budgets*, below), which no Circle seller offers today.
+
 ## What a reader sees, and on which chains
 
 `GET /merchants` lists every live merchant with at least one non-delisted

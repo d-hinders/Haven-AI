@@ -1273,6 +1273,22 @@ key, and sponsorship can pay gas but never move value. The scheme is recorded
 per intent (`machine_metadata.settlement_scheme`) so 3009-mode usage is
 auditable and its retirement measurable.
 
+**2026-12-02: an option verified by another contract is not a 3009 option.**
+The bridge's header is signed over the token's own EIP-712 domain
+(`verifyingContract` = the option's `asset`). Circle Gateway's batched options
+look like standard Base USDC `exact` options but name the Gateway wallet as
+`extra.verifyingContract`, so a header signed for them is refused after the
+funding hop has already moved the amount to the delegate EOA (control 2's
+stranded case, by construction rather than by a merchant's failure). The SDK's
+standard selector (`selectStandardPaymentOption`, used by
+`selectX402SettlementScheme`) now skips any option whose
+`extra.verifyingContract` is present and not its `asset`, or whose
+`extra.name` is `GatewayWalletBatched`. A merchant that
+offers only such options gets the ordinary no-compatible-option refusal
+before intent creation or funding; one that also offers a plain option is
+paid through that one. Selection only: no caveat, authority or custody
+change.
+
 **Since #3888 the 3009 header's nonce is derived, not random** — and neither
 half of that adds authority. The delegate's signed header carries
 `nonce = keccak256(utf8("haven-x402-payment-nonce:") || utf8(payment_id))`

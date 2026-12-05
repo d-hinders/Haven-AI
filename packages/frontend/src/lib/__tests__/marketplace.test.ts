@@ -18,6 +18,8 @@ import {
   type AgentsThatCanPayInput,
   type BudgetAgent,
   type BudgetAgentAnswer,
+  listingIndexNames,
+  marketplaceOfferSummary,
 } from '@/lib/marketplace'
 // #3839: the SDK's discovery hint, by relative path — the frontend keeps no
 // @haven_ai/* runtime dependency (standalone Vercel deploys), the same pattern
@@ -57,6 +59,7 @@ function entry(overrides: Partial<CatalogEntry> = {}): CatalogEntry {
     status: 'active',
     verified_at: new Date().toISOString(),
     source: 'operator',
+    listed_on: null,
     domain_verified: false,
     verified_payable: false,
     ...overrides,
@@ -765,5 +768,36 @@ describe('openBudgetCoversOffers (#4015 owner decision (a))', () => {
 
   it('is false for a paused agent, however large its budget', () => {
     expect(run({ agents: [agent({ status: 'paused' })] })).toBe(false)
+  })
+})
+
+describe('marketplaceOfferSummary', () => {
+  type Row = Parameters<typeof marketplaceOfferSummary>[0][number]
+  const row = (over: Partial<Row> = {}): Row => ({ listing_status: 'live', offer_count: 3, listed_on: [], ...over })
+
+  it('totals the offers of the merchants it is given, leaving prospects out, and names their indexes in a stable order', () => {
+    expect(
+      marketplaceOfferSummary([
+        row({ offer_count: 4, listed_on: ['circle'] }),
+        row({ offer_count: 2, listed_on: ['x402_bazaar', 'circle'] }),
+        row({ offer_count: 0, listing_status: 'coming_soon', listed_on: ['x402_bazaar'] }),
+      ]),
+    ).toEqual({
+      offers: 6,
+      indexes: [
+        { id: 'circle', name: 'Circle Agent Marketplace', url: 'https://agents.circle.com/services' },
+        { id: 'x402_bazaar', name: 'x402 Bazaar', url: 'https://docs.cdp.coinbase.com/x402/bazaar' },
+      ],
+    })
+  })
+
+  it('is zero offers and no indexes for an empty set', () => {
+    expect(marketplaceOfferSummary([])).toEqual({ offers: 0, indexes: [] })
+  })
+
+  it('names one index plainly and several with "and"', () => {
+    expect(listingIndexNames([{ name: 'A' }])).toBe('A')
+    expect(listingIndexNames([{ name: 'A' }, { name: 'B' }])).toBe('A and B')
+    expect(listingIndexNames([{ name: 'A' }, { name: 'B' }, { name: 'C' }])).toBe('A, B and C')
   })
 })

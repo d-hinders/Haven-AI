@@ -676,7 +676,32 @@ function isEip3009ConstructibleOption(option: X402PaymentOption): boolean {
   if (rawMethod !== undefined && rawMethod !== 'eip3009') return false
   const rawFlow = option.extra?.paymentFlow
   if (rawFlow !== undefined && rawFlow !== 'authorization') return false
+  if (namesForeignVerifyingContract(option)) return false
   return true
+}
+
+/**
+ * True when an entry names an EIP-712 `extra.verifyingContract` other than
+ * its own `asset`. Haven signs the EIP-3009 authorization against the token's
+ * domain (`verifyingContract` = `asset`), so an entry whose signature is
+ * verified by a different contract cannot be paid with that payload. Circle
+ * Gateway's batched entries are the live case: `scheme: 'exact'`, Base USDC
+ * as `asset`, and no `assetTransferMethod`, but `extra.name:
+ * 'GatewayWalletBatched'` and the Gateway wallet as `verifyingContract`.
+ * Before, they read as plain EIP-3009 entries, and a Gateway-only seller
+ * would have been paid with a signature its verifier refuses after the
+ * bridge's funding leg had moved funds. A value that is present but not a
+ * string is treated as foreign, the same fail-closed reading as the keys
+ * above.
+ */
+function namesForeignVerifyingContract(option: X402PaymentOption): boolean {
+  // Defence in depth: a Gateway entry that omits `verifyingContract` is
+  // still named.
+  if (option.extra?.name === 'GatewayWalletBatched') return true
+  const raw = option.extra?.verifyingContract
+  if (raw === undefined) return false
+  if (typeof raw !== 'string' || typeof option.asset !== 'string') return true
+  return raw.toLowerCase() !== option.asset.toLowerCase()
 }
 
 /**
@@ -926,7 +951,8 @@ export function toStandardPaymentRequirements(
     throw new Error(
       'Unsupported x402 payment requirements: this SDK constructs EIP-3009 ' +
         'authorization payments only. The merchant advertised a different ' +
-        'extra.assetTransferMethod or an unrecognized extra.paymentFlow.',
+        'extra.assetTransferMethod, an unrecognized extra.paymentFlow, or an ' +
+        'entry verified by a contract other than its asset (e.g. Circle Gateway).',
     )
   }
 

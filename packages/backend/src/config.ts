@@ -5,6 +5,7 @@
  */
 import dotenv from 'dotenv'
 import { parseBooleanFlag } from './config/boolean-flag.js'
+import { parseDiscoveryMaxItems, parseDiscoverySources } from './config/discovery-sources.js'
 import { parseOpsConfig, parseOpsDatabaseUrl } from './config/ops.js'
 import path from 'path'
 
@@ -490,6 +491,15 @@ export const config = {
     'CATALOG_DISCOVERY_URL',
     'https://api.cdp.coinbase.com/platform/v2/x402/discovery/resources',
   ),
+  // Which indexes a discovery run reads: the Bazaar (default) and/or Circle's
+  // Agent Marketplace Discovery API. Unknown values refuse the boot.
+  catalogDiscoverySources: parseDiscoverySources(process.env.CATALOG_DISCOVERY_SOURCES),
+  catalogDiscoveryCircleUrl: optionalEnv(
+    'CATALOG_DISCOVERY_CIRCLE_URL',
+    'https://api.circle.com/v2/x402/discovery/resources',
+  ),
+  // Resources one run reads from EACH index (1–500, default 50).
+  catalogDiscoveryMaxItems: parseDiscoveryMaxItems(process.env.CATALOG_DISCOVERY_MAX_ITEMS),
 
   // HMAC key behind the catalogue domain-ownership proof (epic #1717, #1712).
   // Deliberately NOT `requireEnv`: an existing deployment must not fail to

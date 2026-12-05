@@ -16,7 +16,7 @@
  */
 import pool from '../../db.js'
 import type { Executor } from '../transaction.js'
-import { HOST_OF_URL_SQL, hostOfUrl } from '../../db/url-host.js'
+import { HOST_OF_URL_SQL, hostOfUrl, siteOfColumnSql, siteOfUrl } from '../../db/url-host.js'
 import { CHAIN_REGISTRY } from '@haven_ai/core'
 
 export type MerchantListingStatus = 'live' | 'coming_soon'
@@ -121,6 +121,15 @@ export interface MerchantListingRow extends MerchantRow {
    * when none of them names one — the marketplace card's "From <price> USDC".
    */
   lowest_price_atomic: string | null
+  /**
+   * The public indexes those offers were listed on (migration 136), sorted —
+   * the marketplace's "Listed on Circle Agent Marketplace" credit. Empty
+   * unless every catalog row the merchant has, on any chain and in any status,
+   * is an index listing (`source = 'bazaar'`) and it has no submission: the credit comes with "the description is the
+   * seller's own", which is false for a curated merchant an index row joined
+   * by host.
+   */
+  listed_on: string[]
 }
 
 /**
@@ -182,6 +191,7 @@ const OFFER_AGGREGATES_SQL = `
     SELECT merchant_id,
            count(*)::int AS n,
            array_remove(array_agg(DISTINCT network), NULL) AS networks,
+           array_remove(array_agg(DISTINCT listed_on ORDER BY listed_on), NULL) AS listed_on,
            bool_or(status = 'active' AND verified_at IS NOT NULL) AS any_verified,
            (array_agg(price_atomic ORDER BY price_atomic::numeric ASC) FILTER (
               WHERE price_atomic IS NOT NULL
@@ -205,6 +215,9 @@ const LIST_MERCHANTS_SQL = `
   SELECT ${MERCHANT_COLUMNS},
          (COALESCE(o.n, 0) + COALESCE(i.n, 0)) AS offer_count,
          COALESCE(o.networks, ARRAY[]::text[]) AS networks,
+         CASE WHEN NOT EXISTS (SELECT 1 FROM merchant_catalog c WHERE c.merchant_id = m.id AND c.source <> 'bazaar')
+               AND NOT EXISTS (SELECT 1 FROM catalog_submissions s WHERE s.merchant_id = m.id)
+              THEN COALESCE(o.listed_on, ARRAY[]::text[]) ELSE ARRAY[]::text[] END AS listed_on,
          (COALESCE(o.any_verified, false) OR COALESCE(i.n, 0) > 0) AS verified_payable,
          o.lowest_price_atomic
   FROM merchants m
@@ -219,6 +232,9 @@ const GET_MERCHANT_BY_SLUG_SQL = `
   SELECT ${MERCHANT_COLUMNS},
          (COALESCE(o.n, 0) + COALESCE(i.n, 0)) AS offer_count,
          COALESCE(o.networks, ARRAY[]::text[]) AS networks,
+         CASE WHEN NOT EXISTS (SELECT 1 FROM merchant_catalog c WHERE c.merchant_id = m.id AND c.source <> 'bazaar')
+               AND NOT EXISTS (SELECT 1 FROM catalog_submissions s WHERE s.merchant_id = m.id)
+              THEN COALESCE(o.listed_on, ARRAY[]::text[]) ELSE ARRAY[]::text[] END AS listed_on,
          (COALESCE(o.any_verified, false) OR COALESCE(i.n, 0) > 0) AS verified_payable,
          o.lowest_price_atomic
   FROM merchants m
@@ -399,6 +415,70 @@ export async function findOrCreateMerchantByHost(
     }
   }
   throw new Error(`findOrCreateMerchantByHost: no free slug for ${JSON.stringify(seed.name)} after ${MAX_SLUG_ATTEMPTS} attempts`)
+}
+
+/**
+ * A merchant founded from Circle's Agent Marketplace listings whose website is
+ * `site`, and that holds nothing else: every one of its catalog rows is an
+ * index listing (`source = 'bazaar'`), at least one came from Circle, and no
+ * self-submission belongs to it.
+ *
+ * Why: Circle lists a provider once and its endpoints on several hosts
+ * (`aero.` and `africa.lonestaroracle.xyz`, `arc.` and `nano.blockrun.ai`).
+ * Keyed by host alone, each host would found its own merchant under the same
+ * provider name. The website is the provider's own claim, so it is a grouping
+ * key only when the listing's host is that site or under it, and only AMONG
+ * CIRCLE-FOUNDED MERCHANTS. It is never a key
+ * into an operator-curated or self-submitted merchant: a listing that only
+ * claims a curated merchant's website must not list under that merchant's
+ * name (the #3078 rule the host key already keeps).
+ */
+const FIND_DISCOVERED_MERCHANT_BY_SITE_SQL = `
+  SELECT ${MERCHANT_COLUMNS}
+  FROM merchants m
+  WHERE m.listing_status = 'live'
+    AND m.website IS NOT NULL
+    AND ${siteOfColumnSql('m.website')} = $1
+    AND EXISTS (SELECT 1 FROM merchant_catalog c WHERE c.merchant_id = m.id AND c.listed_on = 'circle')
+    AND NOT EXISTS (SELECT 1 FROM merchant_catalog c WHERE c.merchant_id = m.id AND c.source <> 'bazaar')
+    AND NOT EXISTS (SELECT 1 FROM catalog_submissions s WHERE s.merchant_id = m.id)
+  ORDER BY m.created_at ASC, m.id ASC
+  LIMIT 1`
+
+/**
+ * The merchant writer for a Circle listing: the merchant that owns `host`
+ * (the ordinary rule, `findOrCreateMerchantByHost`), else a Circle-founded
+ * merchant with the same website (see above), else a new one from `seed`.
+ * The host rule is asked first so a listing on a host a curated merchant
+ * already answers on still joins that merchant, exactly as before.
+ */
+export async function findOrCreateDiscoveredMerchant(
+  host: string,
+  seed: NewMerchantSeed,
+  db: Executor = pool,
+): Promise<MerchantRow> {
+  const key = host.trim().toLowerCase()
+  if (!key) throw new Error('findOrCreateDiscoveredMerchant: host is empty')
+  const byHost = await db.query<MerchantRow>(FIND_MERCHANT_BY_HOST_SQL, [key])
+  if (byHost.rows[0]) {
+    await assertMerchantAcceptsOffers(byHost.rows[0].id, db)
+    return byHost.rows[0]
+  }
+  // The provider's website is the provider's own claim. It is a grouping key
+  // only when the listing is served from that site (the host is the site or
+  // under it), so a seller cannot list under another provider's name by
+  // naming its website. A claim the host does not back is dropped from the
+  // seed too: kept, it would make the claimant's merchant the one the real
+  // provider's later hosts group into.
+  const claimed = seed.website ? siteOfUrl(seed.website) : null
+  const site = claimed && (key === claimed || key.endsWith(`.${claimed}`)) ? claimed : null
+  if (!site) return findOrCreateMerchantByHost(key, { ...seed, website: null }, db)
+  const bySite = await db.query<MerchantRow>(FIND_DISCOVERED_MERCHANT_BY_SITE_SQL, [site])
+  if (bySite.rows[0]) {
+    await assertMerchantAcceptsOffers(bySite.rows[0].id, db)
+    return bySite.rows[0]
+  }
+  return findOrCreateMerchantByHost(key, seed, db)
 }
 
 /**

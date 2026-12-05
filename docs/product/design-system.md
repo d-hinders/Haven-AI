@@ -3600,7 +3600,9 @@ above the list; the card is never repeated inside a parent card.
    account Activity tab's "In · Out" (short visible labels, so the line fits a
    phone beside the count; sr-only "Money in" / "Money out" before each
    figure), and Transactions' "In · Out" too (#4266; a Direction filter shows
-   only its half). Transactions' Direction facet also offers **Sales** (#5001)
+   only its half). Marketplace puts the shown merchants' offer total there
+   ("12 offers"), with the public indexes some of them came from as a hedge
+   under the line. Transactions' Direction facet also offers **Sales** (#5001)
    to a user with a Sales account: choosing it shows one figure, "Sales
    <amount>" (sr-only "Money from sales"), and choosing Incoming splits the
    line into "In <amount> · of which sales <amount>" when the filtered set

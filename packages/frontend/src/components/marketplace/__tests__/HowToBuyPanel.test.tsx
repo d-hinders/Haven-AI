@@ -58,6 +58,7 @@ function offer(overrides: Partial<CatalogEntry> = {}): CatalogEntry {
     status: 'active',
     verified_at: new Date().toISOString(),
     source: 'operator',
+    listed_on: null,
     domain_verified: false,
     verified_payable: true,
     ...overrides,

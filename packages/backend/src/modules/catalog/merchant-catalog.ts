@@ -89,12 +89,26 @@ export interface CatalogRow {
    * Optional because a test fixture may predate it.
    */
   source?: CatalogRowSource
+  /**
+   * Which public x402 index listed the row (migration 136): `'x402_bazaar'`,
+   * `'circle'`, or null for a row discovery did not write. Optional because a
+   * test fixture may predate it.
+   */
+  listed_on?: CatalogListedOn | null
   created_at: string
   updated_at: string
 }
 
 /** The closed vocabulary of `merchant_catalog.source` (migration 117's CHECK). */
 export type CatalogRowSource = 'operator' | 'bazaar'
+
+/** The closed vocabulary of `merchant_catalog.listed_on` (migration 136's CHECK). */
+export type CatalogListedOn = 'x402_bazaar' | 'circle'
+
+/** A `listed_on` value read from a row, or null when it is not one Haven knows. */
+export function catalogListedOn(value: unknown): CatalogListedOn | null {
+  return value === 'x402_bazaar' || value === 'circle' ? value : null
+}
 
 /**
  * Consecutive failed probes before an entry is shown as degraded. A single

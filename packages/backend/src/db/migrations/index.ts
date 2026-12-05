@@ -136,6 +136,8 @@ import * as inboundTransfersOwnFlagBackfill from './133_inbound_transfers_own_fl
 import * as merchantDepositAddresses from './134_merchant_deposit_addresses.js'
 // #4871: the per-agent checkout-details sharing switch (epic #4868).
 import * as agentCheckoutDetailsSharing from './135_agent_checkout_details_sharing.js'
+// Which public x402 index a discovered catalog row came from (Circle beside the Bazaar).
+import * as merchantCatalogListedOn from './136_merchant_catalog_listed_on.js'
 
 /**
  * The shape every entry in `migrations` must have.
@@ -336,4 +338,5 @@ export const migrations: Migration[] = [
   merchantDepositAddresses,
   // #4871: the per-agent checkout-details sharing switch (epic #4868).
   agentCheckoutDetailsSharing,
+  merchantCatalogListedOn,
 ]

@@ -37,7 +37,7 @@ import {
 } from '@haven_ai/merchant-payments'
 import type { LogFn } from './log.js'
 import type { Product } from './products.js'
-import type { SalesOutbox } from './sales-outbox.js'
+import { SALES_OUTBOX_KEPT_STATUSES, type SalesOutbox } from './sales-outbox.js'
 import type { SqliteConsumedPaymentStore } from './sqlite-store.js'
 
 /** The Sales key's prefix (#4896); a value without it is not a Sales key. */
@@ -157,10 +157,15 @@ export function createSalesReporter(deps: SalesReporterDeps): SalesReporter {
         counts.reported += 1
         return
       }
-      // A 429 is the route's rate limit, not a judgement on the record: it is
-      // "could not be sent", so the outbox keeps it. Every other 4xx is a
-      // refusal and resending it changes nothing.
-      if (outcome.outcome === 'gave_up' || (outcome.outcome === 'refused' && outcome.status === 429)) {
+      // #5128: a 401 or 403 is Haven's auth door, not a judgement on the
+      // record — the key is wrong or Sales is off for the account — so the
+      // record is kept under the same 24-hour rule as a 5xx. A 429 is the
+      // route's rate limit. Every other 4xx is a refusal and resending it
+      // changes nothing.
+      if (
+        outcome.outcome === 'gave_up' ||
+        (outcome.outcome === 'refused' && SALES_OUTBOX_KEPT_STATUSES.has(outcome.status))
+      ) {
         await outbox.release(key, outcome)
         counts.queued += 1
         return

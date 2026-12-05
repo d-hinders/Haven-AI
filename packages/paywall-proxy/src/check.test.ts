@@ -12,7 +12,7 @@
  * configured `RPC_URL` beyond its host), and `check` makes no call that can
  * move money — no `verify`, no `settle`, no sale record.
  */
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -664,6 +664,7 @@ describe('the pre-flight check (#5008)', () => {
       })}\n`,
     )
 
+    const before = readFileSync(outboxPath)
     const { lines, exitCode } = await run(env)
     expect(line(lines, 'store')).toMatchObject({
       status: 'ok',
@@ -671,6 +672,9 @@ describe('the pre-flight check (#5008)', () => {
     })
     expect(line(lines, 'outbox')).toMatchObject({ status: 'ok', reason: `1 record waiting at ${outboxPath}` })
     expect(exitCode).toBe(0)
+    // #5128: the age check lives in the replay, so opening the outbox to read
+    // its depth leaves the file byte-identical.
+    expect(readFileSync(outboxPath)).toEqual(before)
   })
 
   it('a PAYMENTS_DB directory that does not exist fails the store and the outbox', async () => {

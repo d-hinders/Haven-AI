@@ -251,8 +251,12 @@ You monitor:
 - **Sales reporting.** The outbox depth (`/healthz` and the `sales_outbox_*`
   lines) and `sales_report_refused` lines. The depth counts the records waiting
   for a replay — a record in its first delivery round is in the file but not
-  counted — so a growing depth means Haven is not receiving the sales; a refused
-  record means its shape or your key is wrong.
+  counted — so a growing depth means Haven is not receiving the sales. A refused
+  record with a 401 or 403 means the key is wrong or Sales is off for the
+  account, and the record is kept; a refused record with any other status means
+  its shape is wrong and it was dropped. The depth can stay above zero for up to
+  an hour after Haven recovers, because the wait between replays grows to one
+  hour, and `sales_outbox_gave_up.attempts` rises to up to 40.
 - **Cost.** Coinbase facilitator usage against the 1,000 free transactions a
   month, and your upstream provider's spend.
 - **Money.** The receiving account's balance in Haven against the settled calls
@@ -1156,21 +1160,53 @@ with a 5xx, a timeout, a network failure, or the route's one retry answer (425
 `transaction_not_visible`, which is normal straight after settlement: Haven
 accepts a record once the transaction has three confirmations) after 1 s, 4 s
 and 16 s. A record still undelivered after those three resends stays in the
-outbox, which replays it every 60 s. **The outbox replays one record at most 5
-times, then logs `sales_outbox_gave_up` and drops it** — so a record is
-attempted at most 4 + 5 times in total. A record Haven accepts, or refuses for
-good, is removed from the outbox by key, so no restart sends it again. Any other
-4xx is a refusal: the record's shape or your key is wrong, resending it changes
-nothing, and the proxy logs `sales_report_refused` once with the answer's status
-and error code. A 429 (Haven's 120-a-minute limit per key) is not a refusal: the
-record stays in the outbox like a 5xx.
+outbox, which replays it at growing intervals — every 60 s at first, then 2, 4,
+8, 16 and 32 minutes, and every hour after that — until it is 24 hours old.
+**The outbox drops a record only after an attempt made by the running proxy
+finds it over 24 hours old; it logs `sales_outbox_gave_up` and drops it then.**
+So a record is attempted at most 4 + 30 times in total, and never more than 40
+outbox replays in its 24 hours. A record Haven accepts, or refuses for good, is
+removed from the outbox by key, so no restart sends it again.
+
+A 401 or a 403 is not a refusal of the record: Haven's auth door answers 401
+when the key is missing, wrong or revoked (or the account is no longer a
+merchant account), and 403 when Sales is turned off for the account. Neither
+says anything about the record, so the outbox keeps it under the same 24-hour
+rule as a 5xx, and sends it once the key is accepted. While such an answer
+persists the outbox tries one record a pass — every remaining record would get
+the same answer — so a record is dropped at its first refused attempt after 24
+hours, which can be later than 24 hours. `sales_report_refused` with a 401 or
+403 is written on every attempt and does not mean the record was dropped. A 429
+(Haven's 120-a-minute limit per key) is kept the same way and also ends the
+pass. Every other 4xx is a refusal: the record's shape is wrong, resending it
+changes nothing, and the proxy logs `sales_report_refused` once with the
+answer's status and error code and removes the record. A 404, or a 400 without
+Haven's error code, from a wrong `HAVEN_SALES_URL` is one of those — run
+`haven-paywall-proxy check` before a start and it catches the URL first.
+
+After a refused key, fix the key and restart the proxy: the outbox sends every
+queued record on the first pass after the start, whatever its age, and drains
+over the next passes. Do not run `report-sale` for those sales. A sale's record
+is still queued while its transaction hash is in the `SALES_OUTBOX` file, and a
+sale logged as `sales_outbox_full` was never queued. Do not run `report-sale`
+for a sale whose record may still be in the outbox: wait for its
+`sales_outbox_gave_up` line. A rebuilt record sent while the original is still
+queued wins on Haven (409 `sale_record_conflict`, "the first stands"), and the
+original — which carries the buyer's VAT treatment — is then refused.
 
 The outbox holds at most 10,000 records. When it is full the proxy keeps what it
-has and logs `sales_outbox_full` for each record it cannot add; clear the cause
-(Haven unreachable, or a key that is being refused) and the outbox drains. The
-file is JSON Lines, rewritten whole on every change, and it is the record: a
-restart picks it up where it left off. Haven's ingest is idempotent on an
-identical record, so a resend is harmless.
+has and logs `sales_outbox_full` for each record it cannot add; it is the newest
+sale's record that is not kept. Clear the cause (Haven unreachable, or a key
+that is being refused) and the outbox drains. The file is JSON Lines, rewritten
+whole on every change, and it is the record: a restart picks it up where it left
+off. Haven's ingest is idempotent on an identical record, so a resend is
+harmless.
+
+**Rolling back.** An older image reads this file, but it gives up on any entry
+whose `attempts` is 4 or more at that entry's first undelivered replay, and it
+drops a queued record on its first 401 or 403. Rolling the image back while
+Haven is unreachable therefore drops the records that had already been replayed
+four times.
 
 **Reporting a past sale again.** A sale whose record was cleared on Haven, or
 that was never recorded, can be sent again from the payment the proxy kept:

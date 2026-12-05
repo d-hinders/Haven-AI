@@ -181,6 +181,43 @@ describe('the reporter (#4898, #5032)', () => {
     expect(refused.stats()).toMatchObject({ refused: 1 })
   })
 
+  it('keeps a 401 and a 403 in the first round, and removes every other refusal (#5128)', async () => {
+    for (const status of [401, 403]) {
+      const outbox = fakeOutbox()
+      const reporter = createSalesReporter({
+        settings: SETTINGS,
+        chainId: 84532,
+        store: { markSaleReported: async () => undefined },
+        outbox,
+        log: () => undefined,
+        fetch: answer(status, { error_code: `status_${status}` }),
+        retryDelaysMs: [],
+      })
+      reporter.report(RECORD, PRODUCT)
+      await reporter.idle()
+      expect(outbox.calls).toEqual(['queue', 'release'])
+      expect(outbox.released[0]!.outcome).toMatchObject({ outcome: 'refused', status })
+      expect(outbox.removed).toEqual([])
+    }
+
+    for (const status of [400, 404, 409, 422]) {
+      const outbox = fakeOutbox()
+      const reporter = createSalesReporter({
+        settings: SETTINGS,
+        chainId: 84532,
+        store: { markSaleReported: async () => undefined },
+        outbox,
+        log: () => undefined,
+        fetch: answer(status, { error_code: `status_${status}` }),
+        retryDelaysMs: [],
+      })
+      reporter.report(RECORD, PRODUCT)
+      await reporter.idle()
+      expect(outbox.calls).toEqual(['queue', 'remove'])
+      expect(outbox.removed).toEqual([{ key: RECORD.key, reason: 'refused' }])
+    }
+  })
+
   it('stops writing to the store and the outbox once the proxy is closing', async () => {
     const marked: string[] = []
     const outbox = fakeOutbox()

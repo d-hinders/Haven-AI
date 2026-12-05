@@ -2228,7 +2228,21 @@ What the merchant runs:
   sales outbox (`SALES_OUTBOX`), used by exactly one proxy process at a time
   (the proxy locks `PAYMENTS_DB` at startup, section 6), so the deployment
   stops the old process before it starts the new one and never runs a second
-  replica on the same store. Losing `PAYMENTS_DB` loses the one-call rule
+  replica on the same store. A stop (`SIGTERM`, `SIGINT` or `SIGHUP`, #5156)
+  stops taking connections and waits for every request handler in flight for
+  up to the drain limit: the holder's 110 s worst case before the upstream call
+  plus `UPSTREAM_TIMEOUT_MS`, 290 s by default, so a call that started before
+  the signal ends with its own answer and its own record. At the limit it cuts
+  what is left; a paid call cut while waiting on its upstream is recorded
+  `failed` (`buyer_disconnected`), never left `forwarding`, which is what the
+  stop before #5156 did (measured: the buyer saw the socket close and the
+  record stayed `forwarding`). It logs `stopping` and `stopped`
+  (`cut_at_limit`); a second signal cuts at once; a request on an open
+  connection during the drain gets 503 `stopping`. The process holds the lock
+  until it exits, so the host must wait that long before it kills it
+  (`docker run --stop-timeout 300`; Railway's `RAILWAY_DEPLOYMENT_DRAINING_SECONDS`,
+  default 0), and a replacement started during the drain exits with the locked
+  message. Losing `PAYMENTS_DB` loses the one-call rule
   for payments already delivered, so it is backed up like any other
   ledger, by an in-process backup (the `backup()` function of `node:sqlite`) or a disk
   snapshot: the exclusive lock shuts every other process out of the file,
@@ -2261,7 +2275,11 @@ What the merchant runs:
   outbox (the directory, and the store's exclusive lock when the file exists).
   It exits non-zero when any check fails, makes no call that can move money or
   settle, and never prints a secret or an error's message. It does not replace
-  `/healthz`, which stays the running proxy's readiness probe;
+  `/healthz`, which stays the running proxy's readiness probe.
+  `check --products` (#5156) prints the settings and products lines only, with
+  the same refusals; it opens no store and makes no network call, so it runs
+  beside a running proxy and answers whether an edited products file would be
+  accepted;
 - the command line's own answers (#5151): `--help` (and `help`) prints the
   commands, one line each, and exits 0; `--version` (and `version`) prints the
   commit the build was made from — the same value the image's
@@ -2295,6 +2313,8 @@ What the merchant monitors:
   `free_per_route`, section 7). It never carries an address, a path, a query, a
   header or a body. `rate_limited.unpaid_per_address` is where hosted Haven
   buyers being throttled would show (section 13).
+- **Stops (#5156).** A `stopped` line with `cut_at_limit` above 0: calls were
+  still open at the drain limit, and a paid one among them is owed a retry.
 - **Retry proofs.** The rate of `payment_retry_needs_proof` answers. A spike
   means strangers are replaying public payment headers, or paying buyers
   cannot sign the proof and are owed a refund by hand.

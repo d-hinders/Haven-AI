@@ -263,13 +263,13 @@ export function warnPublicBaseMainnetRpc(raw: string | undefined): string {
 
 /**
  * npm dist-tag the dashboard hands out in the connector command (#2422,
- * epic #2420).
+ * epic #2420; default moved to `latest` by #5138).
  *
- * Unset means `alpha`, and that default is the whole safety story here: the
+ * Unset means `latest`, and that default is the whole safety story here: the
  * PRODUCTION service will never set this variable, so anything that changes
  * what an unset environment returns changes what every real user is told to
  * run. `connector-channel-characterization.test.ts` pins the resulting literal
- * `@haven_ai/connect@alpha` rather than re-deriving it, so a drifted default
+ * `@haven_ai/connect@latest` rather than re-deriving it, so a drifted default
  * reddens instead of shipping.
  *
  * Empty/whitespace is treated as unset. Railway (and every dashboard like it)
@@ -278,7 +278,7 @@ export function warnPublicBaseMainnetRpc(raw: string | undefined): string {
  *
  * An invalid NON-empty value THROWS, which — because this module is imported
  * for its side effects at startup — refuses the boot rather than the request.
- * That direction was chosen deliberately over a silent fallback to `alpha`:
+ * That direction was chosen deliberately over a silent fallback to `latest`:
  * a typo (`HAVEN_CONNECTOR_CHANNEL=dve`) would fall back to the production
  * channel, the dev dashboard would keep handing out the prod connector, and
  * the environment would look FIXED while reproducing the exact defect #2422
@@ -298,7 +298,7 @@ export function warnPublicBaseMainnetRpc(raw: string | undefined): string {
  * fail at `npx`, where the error names the package.
  */
 export const CONNECTOR_CHANNEL_PATTERN = /^[a-z][a-z0-9-]{0,31}$/
-export const DEFAULT_CONNECTOR_CHANNEL = 'alpha'
+export const DEFAULT_CONNECTOR_CHANNEL = 'latest'
 
 // `null` is accepted alongside `undefined` (#2423). a raw environment read is only ever
 // `string | undefined`, so this is unreachable from the sole call site below —
@@ -316,10 +316,10 @@ export function parseConnectorChannel(raw: string | undefined | null): string {
   if (!CONNECTOR_CHANNEL_PATTERN.test(value)) {
     throw new Error(
       `HAVEN_CONNECTOR_CHANNEL is set to ${JSON.stringify(raw)}, which is not a valid npm ` +
-      'dist-tag: it must match /^[a-z][a-z0-9-]{0,31}$/ (e.g. "alpha", "dev"). ' +
-      'Refusing to start rather than falling back to "alpha", because a silent fallback ' +
+      'dist-tag: it must match /^[a-z][a-z0-9-]{0,31}$/ (e.g. "latest", "dev"). ' +
+      'Refusing to start rather than falling back to "latest", because a silent fallback ' +
       'would hand out the PRODUCTION connector from a non-production environment and look ' +
-      'like success. Unset the variable to get "alpha" deliberately.',
+      'like success. Unset the variable to get "latest" deliberately.',
     )
   }
   return value

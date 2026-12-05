@@ -86,7 +86,7 @@ export const ACCOUNTING_FEED = [
  *
  * - The command keeps the published prefix verbatim
  *   (`docs/product/copy-guidelines.md`: `npx -y @haven_ai/connect@<channel>`
- *   "stays verbatim wherever it appears"), with the `@alpha` dist-tag; the
+ *   "stays verbatim wherever it appears"), with the `@latest` dist-tag; the
  *   trailing `…` marks the flags left out. The mockup's bare
  *   `npx @haven_ai/connect` stays out: it throws "Missing --setup" before
  *   anything runs (`packages/connect/src/args.ts:285`).
@@ -104,7 +104,7 @@ export const ACCOUNTING_FEED = [
  */
 export const CONNECTOR_TERMINAL = {
   comment: '# agents: start at /llms.txt',
-  command: 'npx -y @haven_ai/connect@alpha …',
+  command: 'npx -y @haven_ai/connect@latest …',
   output: [
     '✓ Key created on this machine',
     '✓ Agent connected to Haven',

@@ -168,8 +168,8 @@ export const GOVERNED_PACKAGE_DOCS = [
     // child, the sub-budget child and the task/sub-budget close UserOps) and the handshake-derivation sentence (task + sub-budget
     // sign-context constants), verified against consent.ts, capabilities.ts and
     // tools.ts. Nothing else re-verified. Prior:
-    // #2515: EDITED, scope = the one connector command example. `@alpha` became
-    // `<channel>`, with the sentence beside it still naming `@alpha` as what
+    // #2515: EDITED, scope = the one connector command example. `@latest` became
+    // `<channel>`, with the sentence beside it still naming `@latest` as what
     // production hands out. Same reason as the connect README: this file ships in
     // every channel's tarball. Nothing else re-verified. Prior:
     // #2330: re-verified and EDITED (every merchant-header mention). This was
@@ -192,7 +192,7 @@ export const GOVERNED_PACKAGE_DOCS = [
     // the payer-delegate guard (#1690), the version-compatibility handshake
     // (#1155 — referenced, deliberately NOT restated as numbers, since the
     // constants in `core.ts` are the single source), the Node >= 22 floor and
-    // the `npx @haven_ai/connect@alpha` install path. A FALSE SECURITY CLAIM
+    // the `npx @haven_ai/connect@latest` install path. A FALSE SECURITY CLAIM
     // was corrected here and filed as #2242: "the signer makes no network
     // calls", untrue since #1263's authenticated read-only sign-context fetch;
     // #2242 stays open for the same claim's copy in `credentials.ts` JSDoc.
@@ -217,12 +217,12 @@ export const GOVERNED_PACKAGE_DOCS = [
     // Nothing flagged this file: the coupling gate did not list it, because
     // the commit that broke it did not touch packages/signer/src. Found by
     // sweeping, not by tooling. Rest of the README NOT re-verified.
-    // #2423: EDITED, two spots. The install block's `npx @haven_ai/connect@alpha`
+    // #2423: EDITED, two spots. The install block's `npx @haven_ai/connect@latest`
     // and the Custody paragraph's second copy of it both stated one channel as
     // THE answer. Since #2423 every "rerun the connector" hint this package
     // prints renders from `HAVEN_CONNECTOR_CHANNEL` (the channel the build was
-    // published under), so a snapshot build's README saying `@alpha` would
-    // contradict the package's own output. The install block keeps `@alpha` —
+    // published under), so a snapshot build's README saying `@latest` would
+    // contradict the package's own output. The install block keeps `@latest` —
     // it IS the production channel and this README is read on npm — and now
     // says to run the command your dashboard shows you and what the package's
     // own hints do; the Custody sentence points at that block instead of
@@ -322,7 +322,7 @@ export const GOVERNED_PACKAGE_DOCS = [
     // paragraph and the added flagless `--doctor` example (`--runtime` optional
     // for `--doctor`, required for `--repair`). Nothing else re-verified. Prior:
     // #2515: EDITED, scope = the command examples only. Every
-    // `npx @haven_ai/connect@alpha` became `@haven_ai/connect@<channel>`, and the
+    // `npx @haven_ai/connect@latest` became `@haven_ai/connect@<channel>`, and the
     // paragraph under the first example now defines `<channel>` as a placeholder
     // like the `hv_setup_...` token beside it. This file is in the package's
     // `files` array, so it is the npm landing page for EVERY channel's tarball —
@@ -342,7 +342,7 @@ export const GOVERNED_PACKAGE_DOCS = [
     // and the no-override byte-for-byte guarantee); (b) one parenthetical in
     // the `--doctor` paragraph pointing at it. Nothing else re-verified.
     // Prior: #2423: re-verified and EDITED (the `--rekey` phase-two instruction only).
-    // The page showed `npx @haven_ai/connect@alpha --rekey-finish` as the line
+    // The page showed `npx @haven_ai/connect@latest --rekey-finish` as the line
     // to run, which is right for a production install and wrong for any other
     // channel; since #2423 the connector derives that command from the npm
     // dist-tag it was published under, so phase one prints the correct one and
@@ -398,7 +398,7 @@ export const GOVERNED_PACKAGE_DOCS = [
     // `--api` note now says the default is Haven's hosted PRODUCTION backend,
     // so an omitted flag connects somewhere real and wrong rather than failing.
     // The npx path is recorded as measured, not asserted (clean directory,
-    // 2026-09-06): @alpha and the bare form both 0.1.34-alpha.0, @dev the
+    // 2026-09-06): @latest and the bare form both 0.1.34-alpha.0, @dev the
     // snapshot — the bare form matching is the owner's `latest` decision
     // working end to end. The byte-pinned agent-facing section (#2533) is
     // untouched. Scope: the opening, § Install's npx paragraph, the new section

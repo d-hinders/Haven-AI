@@ -13,7 +13,7 @@ export function buildApiRootDocument(headers: ForwardedHeaders, frontendUrl: str
     docs: `${dashboard}/llms.txt`,
     manifest: `${dashboard}/.well-known/haven.json`,
     auth: {
-      agent: 'Bearer sk_agent_… (or X-API-Key). Provision with `npx @haven_ai/connect@alpha`.',
+      agent: 'Bearer sk_agent_… (or X-API-Key). Provision with `npx @haven_ai/connect@latest`.',
       owner: 'Dashboard session, or `haven login`.',
     },
     health: `${base}/health`,

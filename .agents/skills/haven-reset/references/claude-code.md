@@ -37,7 +37,7 @@ Use this procedure only when the active client is Claude Code and the user expli
    directory that still holds `bin/haven-signer.mjs` and `TOMBSTONE.json` is
    **correct, not residue**: `SKILL.md` *Required Sequence* step 4 preserves it
    deliberately so a stale long-lived host can name the agent it is parked on.
-   `npx @haven_ai/connect@alpha --doctor --runtime claude-code` reports such a
+   `npx @haven_ai/connect@latest --doctor --runtime claude-code` reports such a
    directory as `retired`; that is a clean result (any published connector gives
    this inventory — the doctor reads local files, and its one channel-sensitive
    check, `signer_runtime`, has no install left to pass on after a reset). Do **not** delete `~/.haven`
@@ -62,8 +62,8 @@ Do not continue unless all three checks are clean.
    Use the package the target backend's own setup response names — its
    `connector_package`, which is also the package named inside its
    `connector_command`. Since #2422 that dist-tag is set per deployment by
-   `HAVEN_CONNECTOR_CHANNEL` and is `@alpha` only in production; pinning
-   `@alpha` by hand against a `@dev` backend installs a signer that skews
+   `HAVEN_CONNECTOR_CHANNEL` and is `@latest` only in production; pinning
+   `@latest` by hand against a `@dev` backend installs a signer that skews
    against it.
 
 3. Verify the new agent's `signer.json` contains `x402_binding_signer`. A default setup writes it to `~/.haven/agents/<slug>/signer.json`, where `<slug>` is the name in the new `haven-<slug>` pair; only a `--bare` run, or `--replace` without `--name`, names the directory by the agent id instead. The connector's output names the file (`Stored local signer credential locally: …`); otherwise list `~/.haven/agents/` — a directory holding `TOMBSTONE.json` is a retired one, not the new one. If missing, report the likely deployed backend configuration fault; do not patch it manually.

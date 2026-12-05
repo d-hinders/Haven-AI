@@ -18,7 +18,7 @@ and managing the account from the shell with `@haven_ai/cli`.
 ## Install
 
 ```bash
-npm install @haven_ai/sdk@alpha
+npm install @haven_ai/sdk@latest
 ```
 
 The package has three entries. `@haven_ai/sdk` is the full client. `@haven_ai/sdk/edge`

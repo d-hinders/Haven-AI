@@ -202,22 +202,22 @@ the epic when its last sub-issue lands on `dev`.
      A package whose exact-pinned internal `@haven_ai/*` dependency did not
      publish in the same run is **not** published (#3797): its row reads
      `**FAILED** — not published: dependency <dep>@<ver> did not publish in
-     this run`, it is never nominated for `latest`, and the job still exits
-     non-zero — re-running the failed job heals it (the re-run skips versions
-     already on npm). Presence is decided from the run's own outcomes, never
-     a fresh registry read (#2660).
-     Moving `latest` onto what was just published is a **separate job**,
-     `promote-tags`, not a step of the publish ([#2647](https://github.com/d-hinders/Haven-AI/issues/2647)).
-     It has to be: publishing authenticates by npm Trusted Publishing (OIDC),
-     which authorises `npm publish` and nothing else, so the tag move needs a
-     long-lived token — and a GitHub Environment, the only `main`-only scoping
-     that exists, is job-level. Read the consequence into your promotion
-     checks: a promotion can be **half green**. If `promote-tags` fails, the
-     versions are live under `alpha` and `latest` still points at the previous
-     release; that is the 0.1.35-alpha.0 outcome, and the fix is to repair the
-     credential and re-run that job, never to re-cut a version.
-     This promotion is still the **only** path that publishes to `alpha` or
-     `latest`. The `dev` snapshots the same workflow publishes on pushes to
+     this run`, and the job still exits non-zero — re-running the failed job
+     heals it (the re-run skips versions already on npm). Presence is decided
+     from the run's own outcomes, never a fresh registry read (#2660).
+     Every production version publishes straight to `latest`, so there is no
+     second tag move and no second job
+     ([#5138](https://github.com/d-hinders/Haven-AI/issues/5138)). Until #5138
+     the move was a separate `main`-only job holding a long-lived npm token,
+     because publishing authenticates by npm Trusted Publishing (OIDC), which
+     authorises `npm publish` and nothing else — and a promotion could be
+     **half green** (versions live under `alpha`, `latest` still on the
+     previous release; the 0.1.35-alpha.0 outcome). That job and its token are
+     gone: a package that published is a package whose `latest` moved, and the
+     fix for a wrong tag is to re-run the publish job, never to re-cut a
+     version.
+     This promotion is still the **only** path that publishes to `latest`. The
+     `dev` snapshots the same workflow publishes on pushes to
      `dev` are not releases — `0.0.0-dev.*`, tag `dev`, nothing committed —
      and neither a bump nor a promotion is involved in producing one; the
      loop and its operator steps are in
@@ -434,7 +434,7 @@ the next promotion may conflict with it.
 |---|---|---|
 | `dev-gate.yml` | PR into `main` | `gate`: blocks anything but `dev`/`hotfix/*`. `qa-freshness`: blocks unless a green money-flow QA run covers the promoted money-path code; a money-path `hotfix/*` blocks outright ([#1030](https://github.com/d-hinders/Haven-AI/issues/1030)). Bypass: `qa-override`. |
 | `release.yml` | push to `main` | cuts the `prod-*` Release |
-| `publish.yml` | push to `main` | **prod channel**: publishes packages whose version isn't yet on npm, under the tag its version implies (`alpha`/`latest`), then hands them to the `promote-tags` job, which moves `latest` onto each one (#2536, split out by [#2647](https://github.com/d-hinders/Haven-AI/issues/2647)) so a bare `npm install`/`npx` gets the newest release. A package whose internal `@haven_ai/*` dependency did not publish in the same run is held back and marked FAILED, never nominated (#3797). Two jobs, two outcomes: publish can succeed while the tag move fails |
+| `publish.yml` | push to `main` | **prod channel**: publishes packages whose version isn't yet on npm, every one under `latest` (#5138), so a bare `npm install`/`npx` gets the newest release. A package whose internal `@haven_ai/*` dependency did not publish in the same run is held back and marked FAILED (#3797). One job, one outcome |
 | `publish.yml` | push to `dev` | **dev channel** ([#2421](https://github.com/d-hinders/Haven-AI/issues/2421)): publishes a `0.0.0-dev.<ts>.<sha>` snapshot of all five packages under the `dev` tag. Same file, by necessity — npm trusted publishing is pinned to the workflow filename. Runbook: [`../operations/package-dev-channel.md`](../operations/package-dev-channel.md) |
 
 ## One-time setup

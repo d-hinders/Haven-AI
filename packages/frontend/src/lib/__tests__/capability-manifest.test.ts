@@ -340,10 +340,10 @@ describe('capability manifest', () => {
   })
 
   it('never guesses a connector channel when it does not know one', () => {
-    // The failure this prevents: a hard-coded `@alpha` that is right on
+    // The failure this prevents: a hard-coded `@latest` that is right on
     // production by coincidence and wrong on dev (#2422).
     const manifest = buildManifestFrom(ORIGIN, null)
-    expect(JSON.stringify(manifest)).not.toContain('@alpha')
+    expect(JSON.stringify(manifest)).not.toContain('@latest')
   })
 
   it('carries a schema version, so adding a deferred key later is not breaking', () => {

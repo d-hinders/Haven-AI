@@ -92,11 +92,11 @@ test.describe('releases page visual regression', () => {
       await expect(page.getByText(/Includes a breaking change\. \(\+1 more in the changelog\)$/)).toHaveCount(1)
       await expect(page.getByText(/see the changelog\. \(\+/)).toHaveCount(0)
       // The deterministic state: no backend, so no channel, so no command —
-      // and never a guessed `@alpha` (#2422).
+      // and never a guessed `@latest` (#2422).
       // One page-level note, never one per card (#3304 design review).
       await expect(page.getByText(/could not be read just now/)).toHaveCount(1)
       await expect(page.getByText('Update command', { exact: true })).toHaveCount(0)
-      await expect(page.getByText('@alpha')).toHaveCount(0)
+      await expect(page.getByText('@latest')).toHaveCount(0)
 
       await page.evaluate(() => document.fonts.ready)
       await page.waitForLoadState('networkidle')

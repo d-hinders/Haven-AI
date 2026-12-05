@@ -10771,7 +10771,7 @@ export const openapiSpec = {
           recommended: { type: ['string', 'null'] },
           min_version: { type: ['string', 'null'] },
           required: { type: 'boolean' },
-          upgrade_command: { type: 'string', examples: ['npx -y @haven_ai/connect@alpha --doctor'] },
+          upgrade_command: { type: 'string', examples: ['npx -y @haven_ai/connect@latest --doctor'] },
           notes_url: {
             type: ['string', 'null'],
             description: '#3304: the public release notes page. Nullable for clients built before it existed.',
@@ -11506,7 +11506,7 @@ export const openapiSpec = {
             type: ['string', 'null'],
             description: "Below this, the package's refusal points answer `client_outdated`. Null = never refused.",
           },
-          upgrade_command: { type: ['string', 'null'], examples: ['npx -y @haven_ai/connect@alpha --doctor'] },
+          upgrade_command: { type: ['string', 'null'], examples: ['npx -y @haven_ai/connect@latest --doctor'] },
           notes: {
             type: 'array',
             description: 'Newest first. What changed, for deciding whether to update — not the full CHANGELOG.',
@@ -13416,7 +13416,7 @@ export const openapiSpec = {
            * exposed on its own so a client never has to parse the command or
            * restate the literal. The dist-tag is deployment configuration
            * (`HAVEN_CONNECTOR_CHANNEL`, default `alpha`), so a hard-coded
-           * client-side `@alpha` is wrong on the dev backend.
+           * client-side `@latest` is wrong on the dev backend.
            *
            * REQUIRED, not optional, and deliberately so: the backend always
            * emits it, and making it optional would push a fallback literal

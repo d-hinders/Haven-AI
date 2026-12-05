@@ -35,7 +35,7 @@ runtime:
 npx @haven_ai/connect@<channel>
 ```
 
-`<channel>` is a placeholder: production hands out `@alpha`, and it is the right
+`<channel>` is a placeholder: production hands out `@latest`, and it is the right
 answer unless your dashboard hands you a different one — **run the command that dashboard shows
 you**, which names the npm dist-tag that backend is paired with. This signer's
 own messages do the same: since [#2423](https://github.com/d-hinders/Haven-AI/issues/2423)
@@ -51,15 +51,15 @@ and then the `--repair` line it prints; a bare re-run stops at "Missing
 the signer directly:
 
 ```sh
-HAVEN_DELEGATE_KEY=0x... npx @haven_ai/signer@alpha
+HAVEN_DELEGATE_KEY=0x... npx @haven_ai/signer@latest
 # or
-npx @haven_ai/signer@alpha --credentials /path/to/haven-agent.json
+npx @haven_ai/signer@latest --credentials /path/to/haven-agent.json
 ```
 
 On first launch, the signer prints the delegate address, any wallet/network
 metadata found in the credential file, and the sign-only tool list. It refuses
 to start until acknowledged with either `HAVEN_SIGNER_ACK=<hash>` or
-`npx @haven_ai/signer@alpha --credentials /path/to/haven-agent.json --ack`.
+`npx @haven_ai/signer@latest --credentials /path/to/haven-agent.json --ack`.
 
 It exposes five stdio MCP tools, all sign-only:
 

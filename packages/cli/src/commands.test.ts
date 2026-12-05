@@ -1586,8 +1586,8 @@ describe('agents connect (#2527)', () => {
     status: 'awaiting_connection',
     approval_url: 'https://app.haven.example/connect/set-1',
     expires_at: '2026-09-06T00:00:00.000Z',
-    connector_command: "npx -y @haven_ai/connect@alpha --setup 'hv_setup_abc' --api 'https://api.test' --ack-local-tools",
-    connector_package: '@haven_ai/connect@alpha',
+    connector_command: "npx -y @haven_ai/connect@latest --setup 'hv_setup_abc' --api 'https://api.test' --ack-local-tools",
+    connector_package: '@haven_ai/connect@latest',
     setup_prompt: '# rules',
   }
 

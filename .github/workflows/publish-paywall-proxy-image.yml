@@ -6,9 +6,8 @@ name: Publish paywall proxy image
 #
 # WHY THIS IS NOT IN publish.yml. That file's `paths:` names only the five npm
 # packages, and widening it would cut `0.0.0-dev.*` snapshots of all five on
-# every kit push to `dev`; `publish-tag-promotion.test.mjs` and the release
-# scripts also parse it. So the image gets its own workflow, and publish.yml is
-# unchanged.
+# every kit push to `dev`; the release scripts also parse it. So the image gets
+# its own workflow, and publish.yml is unchanged.
 #
 # THE TAG RULE, and where the guard sits. The repository's publishing invariant
 # is that dev-branch code reaches only a `dev` channel (`publish.yml:37`,

@@ -3215,12 +3215,12 @@ export default function DesignSystemPage() {
       >
         <div className="max-w-xl space-y-4">
           <CodeBlock filename="Terminal" onCopy={() => toast.success('Command copied')}>
-            npx @haven_ai/connect@alpha
+            npx @haven_ai/connect@latest
           </CodeBlock>
           {/* Card width on a phone: the tail wraps instead of scrolling out of view. */}
           <div className="max-w-[300px]">
             <CodeBlock filename="Update command" onCopy={() => toast.success('Command copied')} wrap>
-              npx -y @haven_ai/connect@alpha --doctor
+              npx -y @haven_ai/connect@latest --doctor
             </CodeBlock>
           </div>
         </div>

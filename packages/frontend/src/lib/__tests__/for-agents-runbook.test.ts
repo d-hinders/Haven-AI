@@ -444,7 +444,7 @@ describe('/for-agents.md (#2523)', () => {
     const hardCodedChannel = /@haven_ai\/connect@[a-z][a-z0-9-]*/
     expect(hardCodedChannel.test(served)).toBe(false)
     // Positive control: the same pattern on the shape it is meant to catch.
-    expect(hardCodedChannel.test('npx -y @haven_ai/connect@alpha --doctor')).toBe(true)
+    expect(hardCodedChannel.test('npx -y @haven_ai/connect@latest --doctor')).toBe(true)
   })
 
   it('is advertised in the discovery surfaces an agent reads first', () => {

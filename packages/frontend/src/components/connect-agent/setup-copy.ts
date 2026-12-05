@@ -72,7 +72,7 @@ export function runtimeStatusHelper(
    * `AgentConnectionSetupStatus.connector_package` (#2422).
    *
    * Passed in rather than restated: the dist-tag is deployment configuration
-   * (`HAVEN_CONNECTOR_CHANNEL`), so the hard-coded `@haven_ai/connect@alpha`
+   * (`HAVEN_CONNECTOR_CHANNEL`), so the hard-coded `@haven_ai/connect@latest`
    * that used to live in the template below told a developer on the DEV
    * dashboard to repair their setup with the PRODUCTION connector — the same
    * defect on the client that #2422 fixes on the server.

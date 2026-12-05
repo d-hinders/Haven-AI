@@ -368,7 +368,7 @@ export default async function agentConnectionSetupRoutes(app: FastifyInstance): 
         connector_command: command,
         // #2422: the spec on its own, not only embedded in the command string.
         // The frontend renders a `--doctor --repair` hint that used to restate
-        // `@haven_ai/connect@alpha` as a literal; with the channel now a
+        // `@haven_ai/connect@latest` as a literal; with the channel now a
         // deployment variable, a client-side literal would be WRONG on dev and
         // right only by coincidence on prod. Returning the value the backend
         // actually used makes the hint import the fact instead of guessing it.

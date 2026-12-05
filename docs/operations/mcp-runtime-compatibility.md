@@ -955,37 +955,34 @@ choose `npm publish --tag`:
 
 | version | channel |
 | --- | --- |
-| `0.1.34-alpha.0` | `alpha` |
+| `0.15.0-alpha.0` | `latest` |
 | `0.0.0-dev.<ts>.<sha>` | `dev` |
-| `0.2.0` | `latest` |
+| `0.16.0` | `latest` |
 
-Read as one sentence: a prerelease publishes under its own prerelease label, a
-stable version under `latest`.
+Read as one sentence: a dev-channel snapshot publishes under `dev`, and every
+production version — prerelease or stable — publishes under `latest`.
 
-**That is the `--tag` this table is about, and #2536 did not change it.** What
-#2536 added is a SECOND tag move afterwards: a prod-channel prerelease also
-gets `latest` pointed at it, so a bare `npm install` / `npx` — which resolves
-`latest` and never the highest version number — stops serving a build from
-months ago. The prerelease tag stays, so `@alpha` still resolves, and
-`HAVEN_CONNECTOR_CHANNEL` (the tag the packages tell a user to re-run) is
-derived from `--tag` and is therefore untouched. The table above remains the
-rule for `npm publish --tag`; it is not the whole set of tags a released
-version ends up carrying.
+**That is the whole rule since #5138, and it is one tag per version.** Until
+#5138 a prerelease published under its own label (`alpha`) and a SECOND tag move
+afterwards pointed `latest` at it, so a bare `npm install` / `npx` — which
+resolves `latest` and never the highest version number — stopped serving a build
+from months ago. The second move needed a long-lived npm token, because OIDC
+authorises `npm publish` and nothing else; npm revokes bypass-2FA granular tokens
+in January 2027, so the durable answer was to stop needing two tags. Every
+production version now publishes straight to `latest`, `HAVEN_CONNECTOR_CHANNEL`
+(the tag the packages tell a user to re-run) is derived from the same rule, and
+there is no second mutation, no second job and no token.
 
-**That second move did not actually work until #2647, and it now lives in a
-different job.** #2536 put `npm dist-tag add` inside the publish job, which
-authenticates by npm Trusted Publishing (OIDC) — a credential that authorises
-`npm publish` and nothing else. The 0.1.35-alpha.0 release was the first
-promotion to execute it: all five packages published under `alpha`, and all
-five tag moves failed E401, leaving `latest` on `0.1.34-alpha.0`. The repair
-moves the tag mutation into a separate `main`-only `promote-tags` job holding a
-long-lived granular token, scoped by the `npm-production-tags` GitHub
-Environment. Two consequences for a reader of this table: the `--tag` rule
-above is still exactly as stated and still runs on the OIDC credential, and a
-promotion can now be **half green** — packages published, `latest` not moved —
-which reads as a failed `promote-tags` job rather than a failed publish. The
-token expires 2026-12-06 and npm offers no non-expiring option, so that is a
-dated maintenance obligation, not a solved problem.
+**The road there is worth knowing, because two earlier mechanisms failed.** #2536
+put `npm dist-tag add` inside the publish job, which authenticates by npm Trusted
+Publishing (OIDC) — a credential that authorises `npm publish` and nothing else.
+The 0.1.35-alpha.0 release was the first promotion to execute it: all five
+packages published under `alpha`, and all five tag moves failed E401, leaving
+`latest` on `0.1.34-alpha.0`. #2647 then moved the mutation into a separate
+`main`-only job holding a long-lived granular token, scoped by a GitHub
+Environment — which worked, but left a credential with an expiry and a promotion
+that could be **half green** (packages published, `latest` not moved). #5138
+removed both by publishing under `latest` directly.
 
 Two guards keep the `--tag` halves honest, and they
 fail differently. `scripts/release-bump.test.mjs` **executes** the workflow's
@@ -1352,7 +1349,7 @@ the time; three since #3689, which added the user-chosen `--name`/`--replace`
 re-run after a `wiring_collision`).
 
 **OpenClaw needed a published connector, and now has one.** The `openclaw`
-alias lives in `runtime-registry.ts`, and `npx @haven_ai/connect@alpha`
+alias lives in `runtime-registry.ts`, and `npx @haven_ai/connect@latest`
 resolves to whatever is on npm — so the alias shipped only with release
 `0.1.29-alpha.0`. Note what that required: a Railway/Vercel deploy is NOT
 enough, because `publish.yml` skips any version already on npm, so an alias
@@ -2085,22 +2082,22 @@ applies identically to its 3009 shape (the erc7710 shape carries no
 `signer_compatibility`, like `haven_pay_mcp_tool`'s — the signer's own
 signing-time refusal is the guard there, as everywhere).
 
-**The `@alpha` in that remediation is the PRODUCTION channel, and since #2422 it
+**The `@latest` in that remediation is the PRODUCTION channel, and since #2422 it
 is not universal (epic #2420).** The backend now derives the connector it hands
-out from `HAVEN_CONNECTOR_CHANNEL` (default `alpha`; setting it on the shared dev
+out from `HAVEN_CONNECTOR_CHANNEL` (default `latest`; setting it on the shared dev
 environment is an owner step whose ordering and verification are in
 [`package-dev-channel.md`](package-dev-channel.md) § *Operator checklist* — this
 doc records neither that it has been done nor that it has not), so on a
 non-production deployment the correct rerun
 names that backend's own channel — its setup response reports it in
-`connector_package`. The strings above are unchanged and still say `@alpha`,
+`connector_package`. The strings above are unchanged and still say `@latest`,
 because they are baked into `packages/sdk` and `packages/signer` at build time
-and this repository's production release channel really is `alpha`.
+and this repository's production release channel really is `latest`.
 
 **#2423 has since landed, and it did NOT make those hints environment-derived** —
 a published tarball cannot read a deployment's environment. It made them derive
 from a build-time constant that mirrors the npm dist-tag the build was published
-under, so an `alpha` build still says `@alpha` (byte-identically to the strings
+under, so a `latest` build still says `@latest` (byte-identically to the strings
 above) and a build published on another channel says that channel. See
 *The connector channel is a fifth bump-managed constant* earlier in this
 document for the mechanism. The runtime-environment half applies only to the two
@@ -2286,7 +2283,7 @@ on the strength of reported client metadata would let a false positive block a
 working payment, which is strictly worse than the reactive state — and the
 signing-time guard above already fails closed, so nothing is unguarded. Both
 surfaces name the same fix (update `@haven_ai/signer`; rerun
-`npx @haven_ai/connect@alpha`), so an agent that meets either says the same
+`npx @haven_ai/connect@latest`), so an agent that meets either says the same
 thing to the user — and since #1309 that is not just true of the prose: the
 quote's `signer_compatibility.fallback` and the signer's own structured
 refusal `fallback` field are the SAME string
@@ -2372,7 +2369,7 @@ code, expected-context version or signing wire format changes. The
 named in the notice are pinned to what `@haven_ai/signer` emits
 (`sign-context.ts`) by a cross-package test
 (`hosted-signer-integration.test.ts`). No gate upgrades existing installs —
-at the time, production ran the signer at `@haven_ai/connect@alpha`'s exact pin
+at the time, production ran the signer at `@haven_ai/connect@latest`'s exact pin
 (`0.4.0-alpha.0`) — which is why the recovery route, not an update prompt, is
 the compatibility story. Merging to `dev` waited for the promotion carrying
 #3271 to publish a connect/signer pair that includes the direct sign-context;
@@ -2866,7 +2863,7 @@ mapper onto the same step is its own change.
   There is no silent npx fallback anymore. The install budget is 10 minutes
   with console heartbeats; on failure, address the cause (network, npm cache)
   and rerun the connector command your backend hands out (its `connector_package`;
-  `@alpha` in production — see the version-skew section above, #2422).
+  `@latest` in production — see the version-skew section above, #2422).
 - **Claude Code does not show Haven:** run `claude mcp get haven` and confirm
   it points at the wrapper path. If `add-json` is unavailable, the connector
   falls back to `claude mcp add --scope user -- <wrapper>`.
@@ -2912,7 +2909,7 @@ mapper onto the same step is its own change.
   Claude Code truncates server instructions at about 2,048 (pinned by the
   hosted server's own tests).
 - **`--doctor` / `--repair` (#1589):** a stuck setup is diagnosable without a
-  hand-built MCP client: `npx @haven_ai/connect@alpha --doctor --runtime
+  hand-built MCP client: `npx @haven_ai/connect@latest --doctor --runtime
   <runtime>` checks config, credentials, the pinned signer runtime, the hosted
   MCP, and runs the live signer handshake (reporting its compat versions),
   printing one repair action per failure and exiting non-zero. `--repair`
@@ -3077,7 +3074,7 @@ mapper onto the same step is its own change.
   the machine that runs it. **Two phases, because the owner's dashboard sits
   between them** — every backend re-key route is owner-authenticated and
   explicitly refuses an agent credential, so the connector never calls them:
-  1. `npx @haven_ai/connect@alpha --rekey [--name <slug>]` reads the stored
+  1. `npx @haven_ai/connect@latest --rekey [--name <slug>]` reads the stored
      credentials, confirms with Haven that this agent is re-keyable (refusing a
      legacy-rail or revoked one the way the backend would), generates a fresh
      keypair **locally**, and prints its public address to paste into the agent

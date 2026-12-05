@@ -376,7 +376,7 @@ describe('useAgentConnectionSetup — rail awareness without rendering the modal
       status: 'awaiting_connection',
       setup_token: 'hv_setup_abc',
       expires_at: '2099-01-01T00:00:00.000Z',
-      connector_command: 'npx -y @haven_ai/connect@alpha --setup hv_setup_abc',
+      connector_command: 'npx -y @haven_ai/connect@latest --setup hv_setup_abc',
       setup_prompt: 'prompt',
     })
   })
@@ -453,7 +453,7 @@ describe('useAgentConnectionSetup — rail awareness without rendering the modal
         status: 'awaiting_connection',
         setup_token: 'hv_setup_def',
         expires_at: '2099-01-01T00:00:00.000Z',
-        connector_command: 'npx -y @haven_ai/connect@alpha --setup hv_setup_def',
+        connector_command: 'npx -y @haven_ai/connect@latest --setup hv_setup_def',
         setup_prompt: 'prompt 2',
       })
       await act(async () => {
@@ -555,7 +555,7 @@ describe('useAgentConnectionSetup — rail awareness without rendering the modal
         status: 'awaiting_connection',
         setup_token: 'hv_setup_abc',
         expires_at: '2099-01-01T00:00:00.000Z',
-        connector_command: 'npx -y @haven_ai/connect@alpha --setup hv_setup_abc',
+        connector_command: 'npx -y @haven_ai/connect@latest --setup hv_setup_abc',
         setup_prompt: 'prompt',
       }
     })

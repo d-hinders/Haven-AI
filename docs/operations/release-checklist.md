@@ -76,16 +76,17 @@ unclear; this page is the order, not the reasoning.
    a promotion. `qa-override` is a maintainer decision, not owner-only: decide
    before opening and apply the label at open (a later label needs a
    close/reopen to be re-read) — it is never an agent's call.
-8. **Check the npm dist-tags** — all five packages on **both** `alpha` and
-   `latest`, polled for several minutes (the registry lags; a single early
-   read looks exactly like a stranded tag):
+8. **Check the npm dist-tags** — all five packages on **`latest`**, polled for
+   several minutes (the registry lags; a single early read looks exactly like a
+   stranded tag):
 
    ```sh
    for p in sdk signer mcp connect cli; do npm view @haven_ai/$p dist-tags --json; done
    ```
 
-   A green publish with `latest` unmoved is a red `promote-tags` job — re-run
-   that one job, never cut another version.
+   Every production version publishes straight to `latest` (#5138), so a
+   package that published is a package whose `latest` moved. If one is wrong,
+   re-run the publish job — never cut another version.
 9. **Run the closeout log check** and paste its block onto the promotion PR.
    It binds the evidence to the promotion's merge SHA: the deployment's
    identity must equal that SHA, both boot markers (`Database migrations

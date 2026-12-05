@@ -33,11 +33,11 @@ npx -y @haven_ai/connect@<channel> --setup hv_setup_... --api https://api.haven.
 **the Haven dashboard hands you the exact command to run — copy that one.** The
 channel is per-deployment and has been since #2422: the backend's setup response
 names the whole package in `connector_package`, production hands out
-`@haven_ai/connect@alpha`, and a non-production deployment can be configured to
+`@haven_ai/connect@latest`, and a non-production deployment can be configured to
 hand out another, such as `@haven_ai/connect@dev`. This README ships inside every
 channel's tarball and is the npm landing page for all of them, so a literal here
 would be wrong for every reader it did not describe (#2515).
-Read `connector_package` rather than assuming any particular backend's channel. Pinning `@alpha` by hand against such a backend
+Read `connector_package` rather than assuming any particular backend's channel. Pinning `@latest` by hand against such a backend
 installs a signer that skews against it — the signer refuses to sign an
 `x402_expected_context_version` it does not know.
 
@@ -709,7 +709,7 @@ one. With **several** live agents it refuses and lists them, so you must pass
 Since [#2423](https://github.com/d-hinders/Haven-AI/issues/2423) the connector
 builds that command from the npm dist-tag **it** was published under, so a build
 installed from a non-production channel tells you to finish with that same
-channel rather than sending you to production mid-re-key. `@alpha` is what
+channel rather than sending you to production mid-re-key. `@latest` is what
 production hands out and is right for a production install; it is not right for
 every install, which is why the tool computes it and this page cannot.
 

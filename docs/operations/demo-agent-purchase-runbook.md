@@ -37,7 +37,7 @@ touches mainnet funds.
    run the connector command the dashboard hands you on the demo laptop — since
    #2422 the connector package it names is per-deployment (its
    `connector_package` field), so copy it rather than pinning a channel by hand;
-   this runbook runs against **dev**, where that need not be `@alpha` — hosted MCP + local
+   this runbook runs against **dev**, where that need not be `@latest` — hosted MCP + local
    signer, consent ack, budget granted in the dashboard (e.g. 5 USDC /day on
    Base Sepolia). Verify with a throwaway purchase.
 2. **Fortnox sandbox connected**: dashboard → Settings → Business

@@ -18,31 +18,31 @@ const preOf = (ui: React.ReactElement) => {
 
 describe('CodeBlock wrap classes (#3434)', () => {
   it('keeps the default class list byte-identical: scrolls, never wraps', () => {
-    const pre = preOf(<CodeBlock>npx -y @haven_ai/connect@alpha --doctor</CodeBlock>)
+    const pre = preOf(<CodeBlock>npx -y @haven_ai/connect@latest --doctor</CodeBlock>)
     expect(pre.className).toBe(DEFAULT_PRE)
     expect(pre.className).not.toMatch(/whitespace-pre-wrap|overflow-wrap/)
   })
 
   it('with wrap, wraps anywhere and drops the horizontal scroll', () => {
-    const pre = preOf(<CodeBlock wrap>npx -y @haven_ai/connect@alpha --doctor</CodeBlock>)
+    const pre = preOf(<CodeBlock wrap>npx -y @haven_ai/connect@latest --doctor</CodeBlock>)
     expect(pre.className).toContain('whitespace-pre-wrap')
     expect(pre.className).toContain('[overflow-wrap:anywhere]')
     expect(pre.className).not.toContain('overflow-x-auto')
   })
 
   it('wrapping changes no text: the copied command is the same string', () => {
-    const pre = preOf(<CodeBlock wrap>npx -y @haven_ai/connect@alpha --doctor</CodeBlock>)
-    expect(pre.textContent).toBe('npx -y @haven_ai/connect@alpha --doctor')
+    const pre = preOf(<CodeBlock wrap>npx -y @haven_ai/connect@latest --doctor</CodeBlock>)
+    expect(pre.textContent).toBe('npx -y @haven_ai/connect@latest --doctor')
   })
 
   it('with wrap, each token is one inline-block, so a flag never splits at its hyphens', () => {
-    const pre = preOf(<CodeBlock wrap>npx -y @haven_ai/connect@alpha --doctor</CodeBlock>)
+    const pre = preOf(<CodeBlock wrap>npx -y @haven_ai/connect@latest --doctor</CodeBlock>)
     const tokens = Array.from(pre.querySelectorAll('span.inline-block')).map((s) => s.textContent)
-    expect(tokens).toEqual(['npx', '-y', '@haven_ai/connect@alpha', '--doctor'])
+    expect(tokens).toEqual(['npx', '-y', '@haven_ai/connect@latest', '--doctor'])
   })
 
   it('without wrap, the command renders as one text node (no token spans)', () => {
-    const pre = preOf(<CodeBlock>npx -y @haven_ai/connect@alpha --doctor</CodeBlock>)
+    const pre = preOf(<CodeBlock>npx -y @haven_ai/connect@latest --doctor</CodeBlock>)
     expect(pre.querySelectorAll('span').length).toBe(0)
   })
 })

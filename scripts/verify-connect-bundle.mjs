@@ -123,7 +123,7 @@ async function main() {
  *
  * (3) is the one that catches a stale dist, and it is a call rather than a
  * grep: after #2423 the hint is assembled at runtime from the package name and
- * the channel, so no `@haven_ai/connect@alpha` literal exists in any bundle to
+ * the channel, so no `@haven_ai/connect@latest` literal exists in any bundle to
  * search for. Searching would find nothing and report success.
  */
 async function verifyConnectorChannel(req, bundlePath) {

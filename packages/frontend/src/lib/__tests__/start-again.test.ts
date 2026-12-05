@@ -38,7 +38,7 @@ function status(overrides: Partial<SetupStatusResponse> = {}): SetupStatusRespon
         reset_period_min: 1440,
       },
     ],
-    connector_package: '@haven_ai/connect@alpha',
+    connector_package: '@haven_ai/connect@latest',
     install_status: {},
     approval: { account_tx_hash: null, tx_hash: null, status: 'not_started' },
     ...overrides,

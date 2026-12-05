@@ -26,9 +26,10 @@
 #   - never scale above one replica on a volume;
 #   - `report-sale` and `check` run with the proxy container stopped.
 #
-# BACKUP. Back `/data` up like a ledger — a disk snapshot, or the in-process
-# `backup()`. An external `sqlite3 .backup` cannot run while the proxy holds the
-# lock.
+# BACKUP. Back `/data` up like a ledger — a disk snapshot, or a copy of the
+# directory taken with the proxy stopped (README, "Back up and restore /data").
+# The kit has no backup command, and no SQLite client, `sqlite3 .backup`
+# included, can open the store while the proxy holds the lock.
 #
 # The ignore file beside this one is `Dockerfile.dockerignore`, not a root
 # `.dockerignore`: a root one would change the mcp-server image's build context

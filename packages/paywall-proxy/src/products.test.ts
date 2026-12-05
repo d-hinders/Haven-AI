@@ -3,7 +3,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { ProductsFileError, RECEIPT_LINE_MAX, loadProductsFile, parseProducts } from './products.js'
+import {
+  ProductsFileError,
+  RECEIPT_LINE_MAX,
+  loadProductsFile,
+  parseProducts,
+  parseProductsFile,
+  readProductsFile,
+} from './products.js'
 
 const product = {
   id: 'opper-gpt-6-sol-1k',
@@ -19,6 +26,17 @@ const file = (products: unknown[], extra: Record<string, unknown> = {}) => ({ ve
 function problems(raw: unknown): string[] {
   try {
     parseProducts(raw)
+  } catch (err) {
+    if (err instanceof ProductsFileError) return [...err.problems]
+    throw err
+  }
+  return []
+}
+
+/** The problems with a whole products file, free routes included. */
+function fileProblems(raw: unknown): string[] {
+  try {
+    parseProductsFile(raw)
   } catch (err) {
     if (err instanceof ProductsFileError) return [...err.problems]
     throw err
@@ -193,5 +211,31 @@ describe('the Haven-run Opper demo products file (#4892)', () => {
       expect(product.description).toMatch(/^Internal technical demo run by Haven on Base Sepolia/)
       expect(product.price > 0n).toBe(true)
     }
+  })
+})
+
+/**
+ * #5149, characterization: what the load accepted before the refusals were
+ * added. Pinned first, on unchanged code, so the change that follows is a
+ * visible edit to these cases and not a silent one.
+ */
+describe('what the products file load accepts today (#5149 characterization)', () => {
+  const lookup = { id: 'lookup', route: 'GET /v1/lookup', price: '20000', description: 'One lookup.' }
+
+  it('accepts a "*" in a route', () => {
+    expect(problems(file([{ ...lookup, route: 'GET /v1/*' }]))).toEqual([])
+    expect(fileProblems(file([lookup], { free_routes: [{ route: 'GET /docs/*' }] }))).toEqual([])
+  })
+
+  it("accepts a product or a free route on the proxy's own paths", () => {
+    for (const route of ['GET /healthz', 'GET /.well-known/x402']) {
+      expect(fileProblems(file([{ ...lookup, route }]))).toEqual([])
+      expect(fileProblems(file([lookup], { free_routes: [{ route }] }))).toEqual([])
+    }
+  })
+
+  it('the example file lists a free route', () => {
+    const example = fileURLToPath(new URL('../products.example.json', import.meta.url))
+    expect(readProductsFile(example).freeRoutes.map((free) => free.route)).toEqual(['GET /v1/status'])
   })
 })

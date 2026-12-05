@@ -92,6 +92,12 @@ export interface SqliteConsumedPaymentStore extends ConsumedPaymentStore {
   findByTxHash(txHash: string): Promise<ConsumedPaymentRecord | null>
   /** True while the file can take a write; for the readiness route. */
   isWritable(): boolean
+  /**
+   * How many payment records the store holds. A diagnostic for tests and for an
+   * operator asking whether a deployment has taken any payment; it reads one
+   * row count and writes nothing.
+   */
+  count(): number
   close(): void
 }
 
@@ -337,6 +343,8 @@ export function openSqliteConsumedPaymentStore(path: string, options: SqliteStor
     UPDATE siwx_nonces SET retired = 1 WHERE key = ? AND nonce = ? AND retired = 0 AND expires_ms > ?
   `)
   const probe = prepare('BEGIN IMMEDIATE')
+  /** #5130: the store's row count, for the diagnostic `count()`. */
+  const countAll = prepare('SELECT COUNT(*) AS n FROM payments')
   let closed = false
 
   function read(key: string): ConsumedPaymentRecord | null {
@@ -483,6 +491,10 @@ export function openSqliteConsumedPaymentStore(path: string, options: SqliteStor
       } catch {
         return false
       }
+    },
+
+    count() {
+      return (countAll.get() as { n: number }).n
     },
 
     close() {

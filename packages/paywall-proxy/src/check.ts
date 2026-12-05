@@ -14,8 +14,10 @@
  *    with its `ConfigError.problems` printed one line each. When settings are
  *    invalid, checks 3–6 print `skipped (settings invalid)`; the products check
  *    still runs when `PRODUCTS_FILE` is set.
- * 2. **Products file** — `loadProductsFile` (`products.ts`), with
- *    `ProductsFileError.problems`.
+ * 2. **Products file** — `readProductsFile` (`products.ts`), with
+ *    `ProductsFileError.problems`. #5130: the free routes it lists are checked
+ *    against the configured upstreams and the no-path-parameters rule, and each
+ *    is printed with its rate and whether its upstream carries the key.
  * 3. **RPC** — `eth_chainId` on the configured (or #5006-defaulted) node,
  *    compared with `config.chain.chainId`. A wrong chain fails; an unreachable
  *    node fails naming the host only, because a provider URL can embed a key.
@@ -74,7 +76,7 @@ import {
 } from '@haven_ai/merchant-payments'
 import { ConfigError, DEFAULT_UPSTREAM, loadConfig, type ProxyConfig, type UpstreamConfig } from './config.js'
 import { buildUpstreamHeaders, classifyUpstreamStatus, upstreamUrl } from './forward.js'
-import { assertUpstreamsConfigured, loadProductsFile, ProductsFileError } from './products.js'
+import { assertFreeRoutesConfigured, assertUpstreamsConfigured, readProductsFile, ProductsFileError } from './products.js'
 import { openSalesOutbox } from './sales-outbox.js'
 import type { SalesSettings } from './sales.js'
 import { StoreLockedError } from './sqlite-store.js'
@@ -255,19 +257,31 @@ function checkSettings(env: Readonly<Record<string, string | undefined>>): {
   }
 }
 
-/** Check 2: the same `loadProductsFile` startup calls. Runs whenever `PRODUCTS_FILE` is set. */
+/** Check 2: the same `readProductsFile` startup calls. Runs whenever `PRODUCTS_FILE` is set. */
 function checkProducts(env: Readonly<Record<string, string | undefined>>, config?: ProxyConfig): CheckLine {
   const path = env.PRODUCTS_FILE?.trim()
   if (!path) return { name: 'products', status: 'skipped', reason: 'PRODUCTS_FILE is not set' }
   try {
-    const products = loadProductsFile(path)
-    // #5126: the same refusal startup makes, when the settings are valid enough to know the upstreams.
-    if (config !== undefined) assertUpstreamsConfigured(products, Object.keys(config.upstreams))
-    const ids = products.map((product) => product.id).join(', ')
+    const file = readProductsFile(path)
+    // #5126, #5130: the same refusals startup makes, when the settings are valid enough to know the upstreams.
+    if (config !== undefined) {
+      assertUpstreamsConfigured(file.products, Object.keys(config.upstreams), file.freeRoutes)
+      assertFreeRoutesConfigured(file.freeRoutes, config.upstreams)
+    }
+    const ids = file.products.map((product) => product.id).join(', ')
+    const freeCount = file.freeRoutes.length
+    // #5130: each free route with its rate and whether its upstream carries the key.
+    const details = file.freeRoutes.map((free) => {
+      const name = free.upstream ?? 'default'
+      const upstream = config?.upstreams[name]
+      const auth = upstream === undefined ? 'is not configured' : upstream.auth === 'none' ? 'carries no key' : 'carries the key'
+      return `free route "${free.route}": ${free.ratePerMinute} a minute, upstream "${name}" ${auth}`
+    })
     return {
       name: 'products',
       status: 'ok',
-      reason: `${products.length} product${products.length === 1 ? '' : 's'}: ${ids}`,
+      reason: `${file.products.length} product${file.products.length === 1 ? '' : 's'}: ${ids}${freeCount > 0 ? `; ${freeCount} free route${freeCount === 1 ? '' : 's'}` : ''}`,
+      ...(details.length > 0 ? { details } : {}),
     }
   } catch (err) {
     if (!(err instanceof ProductsFileError)) throw err

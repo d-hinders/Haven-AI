@@ -307,6 +307,73 @@ describe('the pre-flight check (#5008)', () => {
     expect(exitCode).toBe(1)
   })
 
+  it('shows each free route with its rate and whether its upstream carries the key (#5130)', async () => {
+    const { dir, env } = workspace()
+    writeFileSync(
+      join(dir, 'products.json'),
+      JSON.stringify({
+        version: 1,
+        products: [{ id: 'lookup', route: 'GET /v1/lookup', price: '20000', description: 'One lookup.' }],
+        free_routes: [
+          { route: 'GET /v1/status', rate_per_minute: 30 },
+          { route: 'GET /v1/docs', upstream: 'open' },
+        ],
+      }),
+    )
+    const { lines, printed, exitCode } = await run(
+      { ...env, UPSTREAMS: 'open', UPSTREAM_OPEN_BASE_URL: 'https://open.example.com', UPSTREAM_OPEN_AUTH: 'none' },
+      { fetch: probeFetch({ status: 200 }).fetch },
+    )
+
+    const products = line(lines, 'products')
+    expect(products.status).toBe('ok')
+    expect(products.reason).toBe('1 product: lookup; 2 free routes')
+    expect(products.details).toEqual([
+      'free route "GET /v1/status": 30 a minute, upstream "default" carries the key',
+      'free route "GET /v1/docs": 60 a minute, upstream "open" carries no key',
+    ])
+    expect(printed).toContain('  free route "GET /v1/status": 30 a minute, upstream "default" carries the key')
+    expect(exitCode).toBe(0)
+  })
+
+  it('a free route with a path parameter on a keyed upstream fails the products line (#5130)', async () => {
+    const { dir, env } = workspace()
+    writeFileSync(
+      join(dir, 'products.json'),
+      JSON.stringify({
+        version: 1,
+        products: [{ id: 'lookup', route: 'GET /v1/lookup', price: '20000', description: 'One lookup.' }],
+        free_routes: [{ route: 'GET /v1/docs/{page}' }],
+      }),
+    )
+    const { lines, exitCode } = await run(env)
+
+    const products = line(lines, 'products')
+    expect(products.status).toBe('fail')
+    expect(products.details).toEqual([
+      expect.stringContaining('free route "GET /v1/docs/{page}" has a path parameter and its upstream "default" carries the merchant\'s key'),
+    ])
+    expect(exitCode).toBe(1)
+  })
+
+  it('a free route naming an upstream the deployment does not configure fails the products line (#5130)', async () => {
+    const { dir, env } = workspace()
+    writeFileSync(
+      join(dir, 'products.json'),
+      JSON.stringify({
+        version: 1,
+        products: [{ id: 'lookup', route: 'GET /v1/lookup', price: '20000', description: 'One lookup.' }],
+        free_routes: [{ route: 'GET /v1/status', upstream: 'nope' }],
+      }),
+    )
+    const { lines, exitCode } = await run(env)
+
+    const products = line(lines, 'products')
+    expect(products.status).toBe('fail')
+    expect(products.details).toEqual([expect.stringContaining('free route "GET /v1/status": upstream "nope" is not configured')])
+    expect(exitCode).toBe(1)
+  })
+
   it('an RPC on the wrong chain fails, naming both chain ids', async () => {
     const { env } = workspace()
     const { lines, exitCode } = await run(env, { readChainId: async () => 8453 })

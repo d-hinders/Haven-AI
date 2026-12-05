@@ -16,7 +16,7 @@
  */
 import type { Address } from 'viem'
 import type { ProxyConfig } from './config.js'
-import type { Product } from './products.js'
+import type { Product, FreeRoute } from './products.js'
 
 /** The x402 well-known path (§4). */
 export const DISCOVERY_PATH = '/.well-known/x402'
@@ -116,10 +116,30 @@ export interface DiscoveryDocument {
   /** How to pay: the accepted headers, the x402 version and the specification. */
   payment: DiscoveryPayment
   products: DiscoveryProduct[]
+  /**
+   * #5130: the routes the proxy forwards without a payment, listed apart from
+   * the products. Omitted when the products file lists none, so a document for
+   * a deployment with no free route is unchanged.
+   */
+  free_routes?: DiscoveryFreeRoute[]
   /** RFC 3339 timestamp of the last change, for caches. */
   updated?: string
   /** The deployment's `ICON_URL`, for a directory listing (§4). */
   icon_url?: string
+}
+
+/**
+ * #5130: one free route, as the document lists it. It carries the route and
+ * nothing else: the upstream is the merchant's private wiring, and a free route
+ * has no price, model or schema.
+ */
+export interface DiscoveryFreeRoute {
+  /**
+   * `METHOD /path`, the absolute path a buyer calls: the products-file path
+   * with the deployment's `BASE_PATH` in front of it. A path parameter is
+   * listed as the products file writes it, `{name}`.
+   */
+  route: string
 }
 
 /**
@@ -204,9 +224,12 @@ export function listedRoute(product: Pick<Product, 'method' | 'path'>, basePath:
 export function buildDiscoveryDocument(params: {
   config: ProxyConfig
   products: readonly Product[]
+  /** #5130: the routes the proxy forwards without a payment. */
+  freeRoutes?: readonly FreeRoute[]
   updated?: string
 }): DiscoveryDocument {
   const { config, products, updated } = params
+  const freeRoutes = params.freeRoutes ?? []
   return {
     version: DISCOVERY_VERSION,
     operator: {
@@ -244,6 +267,11 @@ export function buildDiscoveryDocument(params: {
       ...(product.outputExample !== undefined ? { output_example: product.outputExample } : {}),
       ...(product.outputSchema !== undefined ? { output_schema: product.outputSchema } : {}),
     })),
+    // #5130: free routes are listed apart from the products, with BASE_PATH in
+    // front, and the field is omitted when there are none.
+    ...(freeRoutes.length > 0
+      ? { free_routes: freeRoutes.map((free) => ({ route: listedRoute(free, config.basePath) })) }
+      : {}),
     ...(updated !== undefined ? { updated } : {}),
     ...(config.iconUrl !== undefined ? { icon_url: config.iconUrl } : {}),
   }

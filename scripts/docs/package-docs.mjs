@@ -804,6 +804,15 @@ export const GOVERNED_PACKAGE_DOCS = [
     // (`listedRoute`); the `products[].route` row, the discovery `products[]`
     // row, Quickstart step 5 and the answer table's `invalid_path_parameter`
     // row point at it.
+    // Re-verified 2026-12-05 (#5130): § "Free routes" is new and was read from
+    // `products.ts` (`parseFreeRoutes`, `assertFreeRoutesConfigured`,
+    // `indexProducts`), `handler.ts` (`answerFree`, `forwardFree`,
+    // `freeRouteRateLimited`, `freeAtCapacity`), `limits.ts`
+    // (`RouteRateLimiter`, the `free*` defaults), `discovery.ts`
+    // (`free_routes`) and `main.ts` (`startupFreeRouteFields`); the
+    // `free_routes[]` rows, the discovery `free_routes` row, the answer table's
+    // free-route rows, the `started`/`free_forward` log lines and the `check`
+    // output point at it.
     'last-verified': '2026-12-05',
   },
   {

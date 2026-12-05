@@ -9,6 +9,13 @@
  *   (taken without waiting, before `reserve`) and 32 concurrent upstream calls
  *   (waited for up to 10 s, after verify and before settle).
  *
+ * #5130: free routes have their own limits, separate from the per-address
+ * unpaid limit and from the 32 upstream slots — a per-address rate and
+ * concurrency, a global cap on free forwards in flight that never queues with
+ * paid calls, and a per-route rate across all callers (`RouteRateLimiter`).
+ * Free traffic therefore cannot take the per-address allowance or the upstream
+ * slots that payments use.
+ *
  * A header that verifies is never counted against an IP, and a request whose
  * header matches a known key's digest is never answered 429: every hosted
  * Haven buyer reaches the merchant from one shared address.
@@ -21,6 +28,14 @@ export interface LimitSettings {
   verifyConcurrency: number
   upstreamConcurrency: number
   upstreamSlotWaitMs: number
+  /** #5130: free forwards per client address a minute. */
+  freePerMinute: number
+  /** #5130: free forwards per client address, burst. */
+  freeBurst: number
+  /** #5130: free forwards in flight per client address. */
+  freeConcurrentPerIp: number
+  /** #5130: free forwards in flight across all callers, never queued with paid calls. */
+  freeConcurrency: number
 }
 
 export const DEFAULT_LIMITS: LimitSettings = {
@@ -30,6 +45,10 @@ export const DEFAULT_LIMITS: LimitSettings = {
   verifyConcurrency: 16,
   upstreamConcurrency: 32,
   upstreamSlotWaitMs: 10_000,
+  freePerMinute: 60,
+  freeBurst: 10,
+  freeConcurrentPerIp: 10,
+  freeConcurrency: 16,
 }
 
 /** Above this many tracked addresses, idle ones with a full bucket are dropped. */
@@ -176,5 +195,46 @@ export class Gate {
   /** Tests and logs. */
   inUse(): number {
     return this.held
+  }
+}
+
+/**
+ * #5130: a free route's rate across all callers — at most `perMinute` forwards
+ * to the upstream in any 60 seconds, whatever address they come from, with no
+ * burst above it. A sliding window, not a token bucket: the count is exact, so
+ * the number the merchant sets is the number the upstream can see.
+ *
+ * The count is in memory, for the one process the kit runs as; a restart
+ * resets it. One timestamp per forward in the last 60 seconds is kept, so a
+ * route's memory is bounded by its rate.
+ */
+export class RouteRateLimiter {
+  private readonly windows = new Map<string, number[]>()
+
+  constructor(private readonly clock: () => number = () => performance.now()) {}
+
+  /**
+   * Take one forward for the route. Returns the seconds to wait when the route
+   * is at its rate, else null. A refused call takes nothing.
+   */
+  take(route: string, perMinute: number): number | null {
+    const now = this.clock()
+    const window = this.windows.get(route) ?? []
+    // Drop the forwards that are now more than 60 seconds old.
+    let drop = 0
+    while (drop < window.length && now - window[drop]! >= 60_000) drop += 1
+    if (drop > 0) window.splice(0, drop)
+    if (window.length >= perMinute) {
+      const oldest = window[0]!
+      return Math.max(1, Math.ceil((oldest + 60_000 - now) / 1000))
+    }
+    window.push(now)
+    this.windows.set(route, window)
+    return null
+  }
+
+  /** Tests only: how many forwards the route has counted in the last 60 seconds. */
+  count(route: string): number {
+    return this.windows.get(route)?.length ?? 0
   }
 }

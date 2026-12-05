@@ -3,6 +3,11 @@
  * at start; any problem refuses startup and names the product. The price is an
  * atomic USDC integer string, never a number, and the network is a deployment
  * setting, never a field of the file.
+ *
+ * #5130: the file also lists free routes — routes the proxy forwards without a
+ * payment, each naming its upstream. A free route is not a product: it has no
+ * price, no model and no schema, and it is matched as one set with the products
+ * under #5129's rules.
  */
 import { readFileSync } from 'node:fs'
 import { InputSchemaCompileError, inputValidatorFor } from './input-schema.js'
@@ -47,6 +52,45 @@ export interface Product {
   upstream?: string
 }
 
+/**
+ * #5130: a route the proxy forwards without a payment. The merchant lists it
+ * explicitly; there is no wildcard and no "forward everything else" setting.
+ * The upstream is the merchant's own wiring and is never served in the
+ * discovery document.
+ */
+export interface FreeRoute {
+  /** `METHOD /path`, the products-file spelling, template included. */
+  route: string
+  method: HttpMethod
+  /** The path after the proxy's base path, as the products file wrote it. */
+  path: string
+  /** The parameter names, in order (#5129's grammar). */
+  paramNames: readonly string[]
+  /** The upstream this free route is forwarded to, by name. Absent: `default`. */
+  upstream?: string
+  /**
+   * At most this many forwards to the upstream in any 60 seconds for this
+   * route, across all callers, with no burst above it. The one number that
+   * bounds what anonymous callers can spend on the merchant's upstream.
+   */
+  ratePerMinute: number
+}
+
+/** #5130: the rate a free route gets when the products file sets none. */
+export const DEFAULT_FREE_ROUTE_RATE_PER_MINUTE = 60
+/**
+ * #5130: the largest rate a free route may set. The count is kept in memory,
+ * one timestamp per forward in the last 60 seconds, so the ceiling bounds what
+ * one route can hold.
+ */
+export const MAX_FREE_ROUTE_RATE_PER_MINUTE = 100_000
+
+/** The whole products file: the products it sells and the routes it forwards free (#5130). */
+export interface ProductsFile {
+  products: Product[]
+  freeRoutes: FreeRoute[]
+}
+
 export class ProductsFileError extends Error {
   constructor(readonly problems: readonly string[]) {
     super(`The products file is invalid:\n${problems.map((p) => `  - ${p}`).join('\n')}`)
@@ -54,7 +98,7 @@ export class ProductsFileError extends Error {
   }
 }
 
-const TOP_LEVEL_FIELDS = new Set(['version', 'products'])
+const TOP_LEVEL_FIELDS = new Set(['version', 'products', 'free_routes'])
 const PRODUCT_FIELDS = new Set([
   'id',
   'name',
@@ -69,6 +113,7 @@ const PRODUCT_FIELDS = new Set([
   'output_schema',
   'upstream',
 ])
+const FREE_ROUTE_FIELDS = new Set(['route', 'upstream', 'rate_per_minute'])
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -93,19 +138,40 @@ export interface TemplateRoute {
   products: Product[]
 }
 
-/** The products file, indexed for matching. */
-export interface RouteIndex {
-  /** Products by the literal `METHOD /path` spelling: routes with no parameter. */
-  literal: ReadonlyMap<string, readonly Product[]>
-  /** Products by the literal path, whatever their method: the 405 and `OPTIONS` answer. */
-  literalByPath: ReadonlyMap<string, readonly Product[]>
-  /** Routes with parameters, in file order. */
-  templates: readonly TemplateRoute[]
+/**
+ * One route the proxy serves, indexed for matching (#5129, #5130): a paid route
+ * carries its products, a free route carries its `FreeRoute`. A route is one or
+ * the other, never both — startup refuses a route that is both.
+ */
+export interface IndexedRoute {
+  method: HttpMethod
+  /** `METHOD /path`, the products-file spelling, template included. */
+  route: string
+  segments: readonly RouteSegment[]
+  paramNames: readonly string[]
+  /** The products that sell this route; empty for a free route. */
+  products: readonly Product[]
+  /** #5130: the free route, when this route is free. */
+  free?: FreeRoute
 }
 
-/** A route that matched a concrete path: its products and the raw parameter values. */
+/** The products file, indexed for matching. */
+export interface RouteIndex {
+  /** Routes by the literal `METHOD /path` spelling: routes with no parameter. */
+  literal: ReadonlyMap<string, IndexedRoute>
+  /** Routes by the literal path, whatever their method: the 405 and `OPTIONS` answer. */
+  literalByPath: ReadonlyMap<string, readonly IndexedRoute[]>
+  /** Routes with parameters, in file order. */
+  templates: readonly IndexedRoute[]
+}
+
+/** A route that matched a concrete path: its products or its free route, and the raw parameter values. */
 export interface RouteMatch {
+  method: HttpMethod
+  /** The products that sell this route; empty for a free route (#5130). */
   products: readonly Product[]
+  /** #5130: the free route that matched, when the route is free. */
+  free?: FreeRoute
   /** The raw, still percent-encoded value of each parameter, by name. */
   params: Readonly<Record<string, string>>
 }
@@ -207,7 +273,116 @@ function matchSegments(segments: readonly RouteSegment[], path: readonly string[
   return params
 }
 
-export function parseProducts(raw: unknown): Product[] {
+/** Read a `METHOD /path` route string, or the problem with it. */
+function readRoute(route: unknown): { method: HttpMethod; path: string; segments: RouteSegment[]; paramNames: string[] } | { problem: string } {
+  if (typeof route !== 'string') return { problem: '"route" is required: "METHOD /path"' }
+  const match = /^([A-Z]+) (\/\S*)$/.exec(route)
+  if (!match || !(HTTP_METHODS as readonly string[]).includes(match[1]!)) {
+    return { problem: `"route" must be "METHOD /path" with a method of ${HTTP_METHODS.join(', ')}` }
+  }
+  if (match[2]!.includes('?') || match[2]!.includes('#')) {
+    return { problem: '"route" must be a path with no query or fragment' }
+  }
+  const method = match[1] as HttpMethod
+  const path = match[2]!
+  // #5129: a `{name}` segment is a path parameter; a brace anywhere else is refused.
+  const read = readRoutePath(path)
+  if ('problem' in read) return { problem: read.problem }
+  return { method, path, segments: read.segments, paramNames: read.paramNames }
+}
+
+/** #5130: the free routes the file lists, or the problems with them. */
+function parseFreeRoutes(raw: unknown, problems: string[]): FreeRoute[] {
+  if (raw === undefined) return []
+  if (!Array.isArray(raw)) {
+    problems.push('"free_routes" must be an array of routes')
+    return []
+  }
+  const freeRoutes: FreeRoute[] = []
+  raw.forEach((entry: unknown, index: number) => {
+    const where = isRecord(entry) && typeof entry.route === 'string' ? `free route "${entry.route}"` : `free route #${index + 1}`
+    const problem = (message: string): void => {
+      problems.push(`${where}: ${message}`)
+    }
+    if (!isRecord(entry)) return problem('must be an object')
+    for (const key of Object.keys(entry)) {
+      if (!FREE_ROUTE_FIELDS.has(key)) problem(`unknown field "${key}"`)
+    }
+
+    let method: HttpMethod = 'GET'
+    let path = '/'
+    let paramNames: string[] = []
+    const read = readRoute(entry.route)
+    if ('problem' in read) problem(read.problem)
+    else {
+      method = read.method
+      path = read.path
+      paramNames = read.paramNames
+    }
+
+    const upstream = entry.upstream
+    if (upstream !== undefined && (typeof upstream !== 'string' || !/^[a-z][a-z0-9_]*$/.test(upstream))) {
+      problem('"upstream" must be an upstream name: lower-case letters, digits and "_", starting with a letter')
+    }
+
+    let ratePerMinute = DEFAULT_FREE_ROUTE_RATE_PER_MINUTE
+    const rate = entry.rate_per_minute
+    if (rate !== undefined) {
+      if (typeof rate !== 'number' || !Number.isSafeInteger(rate) || rate < 1 || rate > MAX_FREE_ROUTE_RATE_PER_MINUTE) {
+        problem(`"rate_per_minute" must be a whole number from 1 to ${MAX_FREE_ROUTE_RATE_PER_MINUTE}`)
+      } else {
+        ratePerMinute = rate
+      }
+    }
+
+    freeRoutes.push({
+      route: `${method} ${path}`,
+      method,
+      path,
+      paramNames,
+      ...(typeof upstream === 'string' ? { upstream } : {}),
+      ratePerMinute,
+    })
+  })
+  return freeRoutes
+}
+
+/** One route's products and free route, so the route rules below do not re-read the path. */
+interface RouteGroup {
+  route: string
+  method: HttpMethod
+  segments: RouteSegment[]
+  products: Product[]
+  free?: FreeRoute
+}
+
+/** How a route group is named in a refusal: `product "x"`, `products "x" and "y"`, or `free route "GET /p"`. */
+function describeGroup(group: RouteGroup): string {
+  if (group.free !== undefined) return `free route "${group.route}"`
+  return group.products.length === 1
+    ? `product "${group.products[0]!.id}"`
+    : `products ${group.products.map((p) => `"${p.id}"`).join(' and ')}`
+}
+
+/** How two overlapping route groups are named in one refusal: `products "x" and "y"`, or `product "x" and free route "GET /p"`. */
+function describeOverlap(left: RouteGroup, right: RouteGroup): string {
+  const parts: string[] = []
+  const products = [...left.products, ...right.products]
+  if (products.length > 0) {
+    parts.push(`${products.length === 1 ? 'product' : 'products'} ${products.map((p) => `"${p.id}"`).join(' and ')}`)
+  }
+  for (const group of [left, right]) {
+    if (group.free !== undefined) parts.push(`free route "${group.route}"`)
+  }
+  return parts.join(' and ')
+}
+
+/**
+ * The whole products file: the products it sells and the free routes it
+ * forwards without a payment (#5130). Every problem is collected and thrown as
+ * one `ProductsFileError`, so a merchant sees the whole list at once.
+ */
+export function parseProductsFile(raw: unknown): ProductsFile {
   const problems: string[] = []
   if (!isRecord(raw)) throw new ProductsFileError(['the file must be a JSON object'])
   for (const key of Object.keys(raw)) {
@@ -254,27 +429,12 @@ export function parseProducts(raw: unknown): Product[] {
     let method: HttpMethod = 'POST'
     let path = '/'
     let segments: RouteSegment[] = [{ literal: '' }]
-    let paramNames: string[] = []
-    if (typeof entry.route !== 'string') {
-      problem('"route" is required: "METHOD /path"')
-    } else {
-      const match = /^([A-Z]+) (\/\S*)$/.exec(entry.route)
-      if (!match || !(HTTP_METHODS as readonly string[]).includes(match[1]!)) {
-        problem(`"route" must be "METHOD /path" with a method of ${HTTP_METHODS.join(', ')}`)
-      } else if (match[2]!.includes('?') || match[2]!.includes('#')) {
-        problem('"route" must be a path with no query or fragment')
-      } else {
-        method = match[1] as HttpMethod
-        path = match[2]!
-        // #5129: a `{name}` segment is a path parameter; a brace anywhere else is refused.
-        const read = readRoutePath(path)
-        if ('problem' in read) {
-          problem(read.problem)
-        } else {
-          segments = read.segments
-          paramNames = read.paramNames
-        }
-      }
+    const read = readRoute(entry.route)
+    if ('problem' in read) problem(read.problem)
+    else {
+      method = read.method
+      path = read.path
+      segments = read.segments
     }
 
     const model = entry.model
@@ -360,44 +520,79 @@ export function parseProducts(raw: unknown): Product[] {
     routes.push({ product, segments })
   })
 
-  // Two products may share a route only when each pins a different model.
-  // #5129: two routes that differ only in parameter names are one route.
-  const byRoute = new Map<string, { route: string; method: HttpMethod; segments: RouteSegment[]; products: Product[] }>()
-  for (const { product, segments } of routes) {
-    const key = routeIdentity(product.method, segments)
-    const group = byRoute.get(key)
-    if (group) group.products.push(product)
-    else byRoute.set(key, { route: product.route, method: product.method, segments, products: [product] })
+  const freeRoutes = parseFreeRoutes(raw.free_routes, problems)
+
+  // #5129, #5130: products and free routes are matched as one set. Two routes
+  // that differ only in parameter names are one route, so they share a group.
+  const groups = new Map<string, RouteGroup>()
+  const groupFor = (method: HttpMethod, segments: RouteSegment[], route: string): RouteGroup => {
+    const key = routeIdentity(method, segments)
+    let group = groups.get(key)
+    if (!group) {
+      group = { route, method, segments, products: [] }
+      groups.set(key, group)
+    }
+    return group
   }
-  for (const { route, products: sharing } of byRoute.values()) {
-    if (sharing.length < 2) continue
-    const models = sharing.map((p) => p.model)
-    if (models.some((m) => m === undefined)) {
-      problems.push(`route "${route}" is shared by ${sharing.map((p) => `"${p.id}"`).join(', ')}: products on one route must each name a "model"`)
-    } else if (new Set(models).size !== models.length) {
-      problems.push(`route "${route}" has two products with the same model: the price would be ambiguous`)
+  for (const { product, segments } of routes) groupFor(product.method, segments, product.route).products.push(product)
+  for (const free of freeRoutes) {
+    const read = readRoutePath(free.path)
+    const segments = 'segments' in read ? read.segments : [{ literal: free.path }]
+    const group = groupFor(free.method, segments, free.route)
+    if (group.free !== undefined) {
+      problems.push(`route "${free.route}" is listed as a free route twice`)
+    } else {
+      group.free = free
     }
   }
 
-  // #5129: two different routes with parameters that can match the same path
-  // with the same method would quote two prices for one request.
-  const templates = [...byRoute.values()].filter((group) => group.segments.some((segment) => 'param' in segment))
+  for (const group of groups.values()) {
+    // #5130: a route is either sold or free, never both. The refusal names both
+    // spellings, because two routes that differ only in parameter names are one
+    // route and the merchant wrote both.
+    if (group.free !== undefined && group.products.length > 0) {
+      const soldRoutes = [...new Set(group.products.map((product) => product.route))]
+      const sold = soldRoutes.length === 1 ? `route "${soldRoutes[0]}"` : `routes ${soldRoutes.map((route) => `"${route}"`).join(', ')}`
+      problems.push(
+        `free route "${group.free.route}" and ${describeGroup({ ...group, free: undefined })} (${sold}) are the same route: a route is either sold or free`,
+      )
+    }
+    // Two products may share a route only when each pins a different model.
+    if (group.products.length < 2) continue
+    const models = group.products.map((p) => p.model)
+    if (models.some((m) => m === undefined)) {
+      problems.push(`route "${group.route}" is shared by ${group.products.map((p) => `"${p.id}"`).join(', ')}: products on one route must each name a "model"`)
+    } else if (new Set(models).size !== models.length) {
+      problems.push(`route "${group.route}" has two products with the same model: the price would be ambiguous`)
+    }
+  }
+
+  // #5129, #5130: two different routes with parameters that can match the same
+  // path with the same method would answer one request two ways. A literal
+  // route is not compared: it wins over a template whichever of the two is free.
+  const templates = [...groups.values()].filter((group) => group.segments.some((segment) => 'param' in segment))
   for (let left = 0; left < templates.length; left++) {
     for (let right = left + 1; right < templates.length; right++) {
       const a = templates[left]!
       const b = templates[right]!
       if (a.method !== b.method || !routesOverlap(a.segments, b.segments)) continue
       problems.push(
-        `routes "${a.route}" and "${b.route}" can match the same path with ${a.method}: the price would be ambiguous (products ${a.products.map((p) => `"${p.id}"`).join(', ')} and ${b.products.map((p) => `"${p.id}"`).join(', ')})`,
+        `routes "${a.route}" and "${b.route}" can match the same path with ${a.method}: one request would match two routes (${describeOverlap(a, b)})`,
       )
     }
   }
 
   if (problems.length > 0) throw new ProductsFileError(problems)
-  return products
+  return { products, freeRoutes }
 }
 
-export function loadProductsFile(path: string): Product[] {
+/** The products only, for a caller that does not serve free routes. */
+export function parseProducts(raw: unknown): Product[] {
+  return parseProductsFile(raw).products
+}
+
+/** The whole products file, read from disk (#5130). */
+export function readProductsFile(path: string): ProductsFile {
   let text: string
   try {
     text = readFileSync(path, 'utf8')
@@ -410,83 +605,150 @@ export function loadProductsFile(path: string): Product[] {
   } catch {
     throw new ProductsFileError(['the file is not valid JSON'])
   }
-  return parseProducts(raw)
+  return parseProductsFile(raw)
+}
+
+/** The products only, read from disk. */
+export function loadProductsFile(path: string): Product[] {
+  return readProductsFile(path).products
 }
 
 /**
- * #5126: refuse a product that names an upstream the deployment does not
- * configure, naming the product and the upstream. `configured` is the names in
- * `config.upstreams`. A product that names none uses `default`, which
- * exists when `UPSTREAMS` is unset or `UPSTREAM_BASE_URL` is set.
+ * #5126, #5130: refuse a product or a free route that names an upstream the
+ * deployment does not configure, naming it and the upstream. `configured` is
+ * the names in `config.upstreams`. A route that names none uses `default`,
+ * which exists when `UPSTREAMS` is unset or `UPSTREAM_BASE_URL` is set.
  */
-export function assertUpstreamsConfigured(products: readonly Product[], configured: Iterable<string>): void {
+export function assertUpstreamsConfigured(
+  products: readonly Product[],
+  configured: Iterable<string>,
+  freeRoutes: readonly FreeRoute[] = [],
+): void {
   const known = new Set(configured)
   const problems: string[] = []
+  const missing = (name: string, what: string): string =>
+    name === 'default'
+      ? `${what}: it names no upstream, so it uses the default upstream, which is not configured: set UPSTREAM_BASE_URL and UPSTREAM_API_KEY (or UPSTREAM_AUTH=none), or give it an "upstream"`
+      : `${what}: upstream "${name}" is not configured: add it to UPSTREAMS and set UPSTREAM_${name.toUpperCase()}_BASE_URL`
   for (const product of products) {
     const name = product.upstream ?? 'default'
-    if (known.has(name)) continue
+    if (!known.has(name)) problems.push(missing(name, `product "${product.id}"`))
+  }
+  for (const free of freeRoutes) {
+    const name = free.upstream ?? 'default'
+    if (!known.has(name)) problems.push(missing(name, `free route "${free.route}"`))
+  }
+  if (problems.length > 0) throw new ProductsFileError(problems)
+}
+
+/**
+ * #5130: a free route whose upstream carries the merchant's key may not have a
+ * path parameter. Otherwise anyone could walk through ids in the path with the
+ * merchant's key and pay nothing. Ids in the query string or the body are not
+ * covered (the README says so). A free route on an upstream whose auth is
+ * `none` may carry parameters, with #5129's rules for refused values.
+ */
+export function assertFreeRoutesConfigured(
+  freeRoutes: readonly FreeRoute[],
+  upstreams: Readonly<Record<string, { auth: 'key' | 'none' }>>,
+): void {
+  const problems: string[] = []
+  for (const free of freeRoutes) {
+    const name = free.upstream ?? 'default'
+    const upstream = Object.hasOwn(upstreams, name) ? upstreams[name] : undefined
+    // An unknown upstream is `assertUpstreamsConfigured`'s problem, reported there.
+    if (upstream === undefined || upstream.auth === 'none') continue
+    if (free.paramNames.length === 0) continue
     problems.push(
-      name === 'default'
-        ? `product "${product.id}": it names no upstream, so it uses the default upstream, which is not configured: set UPSTREAM_BASE_URL and UPSTREAM_API_KEY (or UPSTREAM_AUTH=none), or give the product an "upstream"`
-        : `product "${product.id}": upstream "${name}" is not configured: add it to UPSTREAMS and set UPSTREAM_${name.toUpperCase()}_BASE_URL`,
+      `free route "${free.route}" has a path parameter and its upstream "${name}" carries the merchant's key: a free route on a keyed upstream may not have a path parameter, because anyone could walk through ids in the path with the merchant's key and pay nothing`,
     )
   }
   if (problems.length > 0) throw new ProductsFileError(problems)
 }
 
 /**
- * The products file, indexed for matching (#5129). A route with no parameter is
- * looked up by its literal `METHOD /path`; a route with parameters is matched
- * segment by segment, and a literal route wins over a template for one method.
+ * The products file, indexed for matching (#5129, #5130). A route with no
+ * parameter is looked up by its literal `METHOD /path`; a route with parameters
+ * is matched segment by segment, and a literal route wins over a template for
+ * one method. Products and free routes are one set: startup refuses a route
+ * that is both, and two templates that can match the same path with one method.
  */
-export function indexProducts(products: readonly Product[]): RouteIndex {
-  const literal = new Map<string, Product[]>()
-  const literalByPath = new Map<string, Product[]>()
-  const templates = new Map<string, TemplateRoute>()
+export function indexProducts(products: readonly Product[], freeRoutes: readonly FreeRoute[] = []): RouteIndex {
+  const groups = new Map<string, RouteGroup>()
+  const groupFor = (method: HttpMethod, segments: RouteSegment[], route: string): RouteGroup => {
+    const key = routeIdentity(method, segments)
+    let group = groups.get(key)
+    if (!group) {
+      group = { route, method, segments, products: [] }
+      groups.set(key, group)
+    }
+    return group
+  }
   for (const product of products) {
     const read = readRoutePath(product.path)
-    // A product that reached here came through `parseProducts`, so its path is valid.
+    // A product that reached here came through `parseProductsFile`, so its path is valid.
     const segments = 'segments' in read ? read.segments : [{ literal: product.path }]
-    const paramNames = 'paramNames' in read ? read.paramNames : []
-    if (paramNames.length === 0) {
-      literal.set(product.route, [...(literal.get(product.route) ?? []), product])
-      literalByPath.set(product.path, [...(literalByPath.get(product.path) ?? []), product])
+    groupFor(product.method, segments, product.route).products.push(product)
+  }
+  for (const free of freeRoutes) {
+    const read = readRoutePath(free.path)
+    const segments = 'segments' in read ? read.segments : [{ literal: free.path }]
+    groupFor(free.method, segments, free.route).free = free
+  }
+
+  const literal = new Map<string, IndexedRoute>()
+  const literalByPath = new Map<string, IndexedRoute[]>()
+  const templates = new Map<string, IndexedRoute>()
+  for (const group of groups.values()) {
+    const entry: IndexedRoute = {
+      method: group.method,
+      route: group.route,
+      segments: group.segments,
+      paramNames: group.segments.flatMap((segment) => ('param' in segment ? [segment.param] : [])),
+      products: group.products,
+      ...(group.free !== undefined ? { free: group.free } : {}),
+    }
+    if (entry.paramNames.length === 0) {
+      literal.set(entry.route, entry)
+      literalByPath.set(entry.route.slice(entry.method.length + 1), [...(literalByPath.get(entry.route.slice(entry.method.length + 1)) ?? []), entry])
       continue
     }
-    const key = routeIdentity(product.method, segments)
-    const template = templates.get(key)
-    if (template) template.products.push(product)
-    else templates.set(key, { method: product.method, route: product.route, segments, paramNames, products: [product] })
+    templates.set(routeIdentity(entry.method, entry.segments), entry)
   }
   return { literal, literalByPath, templates: [...templates.values()] }
 }
 
-/**
- * The route that sells this method and path: a literal route first, then the
- * one template that fits (#5129). Startup refuses two templates that can match
- * the same path with one method, so at most one template fits.
- */
+/** The route that serves this method and path: a literal route first, then the one template that fits (#5129). */
 export function matchRoute(index: RouteIndex, method: string, subPath: string): RouteMatch | undefined {
   const literal = index.literal.get(`${method} ${subPath}`)
-  if (literal) return { products: literal, params: {} }
+  if (literal) return matchOf(literal, {})
   const path = pathSegments(subPath)
   for (const template of index.templates) {
     if (template.method !== method) continue
     const params = matchSegments(template.segments, path)
-    if (params) return { products: template.products, params }
+    if (params) return matchOf(template, params)
   }
   return undefined
 }
 
-/** Every route that matches the path, whatever its method: the 405 and `OPTIONS` answer (#5129). */
+function matchOf(entry: IndexedRoute, params: Readonly<Record<string, string>>): RouteMatch {
+  return {
+    method: entry.method,
+    products: entry.products,
+    ...(entry.free !== undefined ? { free: entry.free } : {}),
+    params,
+  }
+}
+
+/** Every route that matches the path, whatever its method: the 405 and `OPTIONS` answer (#5129, #5130). */
 export function matchRoutesOnPath(index: RouteIndex, subPath: string): RouteMatch[] {
   const matches: RouteMatch[] = []
   const literal = index.literalByPath.get(subPath)
-  if (literal) matches.push({ products: literal, params: {} })
+  if (literal) for (const entry of literal) matches.push(matchOf(entry, {}))
   const path = pathSegments(subPath)
   for (const template of index.templates) {
     const params = matchSegments(template.segments, path)
-    if (params) matches.push({ products: template.products, params })
+    if (params) matches.push(matchOf(template, params))
   }
   return matches
 }

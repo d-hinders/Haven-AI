@@ -19,11 +19,11 @@ import {
   type SaleRecord,
   type SaleReportOutcome,
 } from '@haven_ai/merchant-payments'
-import { ConfigError, loadConfig, secretValues, type ProxyConfig } from './config.js'
+import { ConfigError, loadConfig, secretValues, upstreamFor, type ProxyConfig } from './config.js'
 import { createProxyHandler } from './handler.js'
 import type { LimitSettings } from './limits.js'
 import { createLogger, installConsoleRedaction, type LogFn } from './log.js'
-import { assertUpstreamsConfigured, loadProductsFile, type Product } from './products.js'
+import { assertFreeRoutesConfigured, assertUpstreamsConfigured, readProductsFile, type FreeRoute, type Product } from './products.js'
 import { createSalesReporter, type SalesReporter } from './sales.js'
 import { openSalesOutbox, type SalesOutbox } from './sales-outbox.js'
 import { openSqliteConsumedPaymentStore, type SqliteConsumedPaymentStore } from './sqlite-store.js'
@@ -32,6 +32,8 @@ export interface RunningProxy {
   server: Server
   config: ProxyConfig
   products: readonly Product[]
+  /** #5130: the routes the proxy forwards without a payment. */
+  freeRoutes: readonly FreeRoute[]
   store: SqliteConsumedPaymentStore
   /** The sales reporter, present only when reporting is on (§5). */
   sales?: SalesReporter
@@ -73,6 +75,25 @@ export function startupUpstreamFields(config: Pick<ProxyConfig, 'upstreams'>): R
   }
 }
 
+/**
+ * #5130: the startup line's free-route fields: each route as listed, its rate,
+ * and whether its upstream carries the merchant's key. Never a key, a host or a
+ * path. Omitted when the products file lists no free route.
+ */
+export function startupFreeRouteFields(
+  config: Pick<ProxyConfig, 'upstreams'>,
+  freeRoutes: readonly FreeRoute[],
+): Record<string, unknown> {
+  if (freeRoutes.length === 0) return {}
+  return {
+    free_routes: freeRoutes.map((free) => ({
+      route: free.route,
+      rate_per_minute: free.ratePerMinute,
+      upstream_auth: upstreamFor(config, free).auth,
+    })),
+  }
+}
+
 export async function startProxy(env: Readonly<Record<string, string | undefined>>, overrides: StartOverrides = {}): Promise<RunningProxy> {
   const config = loadConfig(env)
   // #5060: a Coinbase secret that cannot sign refuses startup, before the store
@@ -84,9 +105,14 @@ export async function startProxy(env: Readonly<Record<string, string | undefined
     if (err instanceof CdpSecretError) throw new ConfigError([err.message])
     throw err
   }
-  const products = loadProductsFile(config.productsFile)
-  // #5126: every product's upstream must be configured, or startup refuses.
-  assertUpstreamsConfigured(products, Object.keys(config.upstreams))
+  const productsFile = readProductsFile(config.productsFile)
+  const products = productsFile.products
+  const freeRoutes = productsFile.freeRoutes
+  // #5126, #5130: every product's and free route's upstream must be configured,
+  // or startup refuses.
+  assertUpstreamsConfigured(products, Object.keys(config.upstreams), freeRoutes)
+  // #5130: a free route on a keyed upstream may not carry a path parameter.
+  assertFreeRoutesConfigured(freeRoutes, config.upstreams)
   const updated = productsFileUpdatedAt(config.productsFile)
   const log = overrides.log ?? createLogger(secretValues(config))
   const restoreConsole = installConsoleRedaction(secretValues(config))
@@ -154,6 +180,7 @@ export async function startProxy(env: Readonly<Record<string, string | undefined
     const handler = createProxyHandler({
       config,
       products,
+      freeRoutes,
       ...(updated !== undefined ? { updated } : {}),
       store,
       cdp,
@@ -195,6 +222,8 @@ export async function startProxy(env: Readonly<Record<string, string | undefined
       // #5060: `none` when the upstream needs no key, so the line says what the
       // proxy actually sends.
       ...startupUpstreamFields(config),
+      // #5130: each free route with its rate and whether its upstream carries the key.
+      ...startupFreeRouteFields(config, freeRoutes),
       sales_reporting: config.salesStatus,
       ...(sales !== undefined ? { sales_outbox_depth: sales.outboxDepth() } : {}),
       receipt: config.receiptStatus,
@@ -203,6 +232,7 @@ export async function startProxy(env: Readonly<Record<string, string | undefined
       server,
       config,
       products,
+      freeRoutes,
       store,
       ...(sales !== undefined ? { sales } : {}),
       port,

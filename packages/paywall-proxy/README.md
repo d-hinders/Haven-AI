@@ -8,6 +8,9 @@ money lands in the merchant's own Sales account.
 
 ## Quickstart: a first paid call on Base Sepolia
 
+Read [What the kit cannot do yet](#what-the-kit-cannot-do-yet) first: it lists,
+in one place, what this release cannot do.
+
 You need:
 
 1. A Haven account with Sales turned on, to receive into. This release runs on
@@ -1682,14 +1685,74 @@ To run this demo as your own merchant endpoint, change these:
 Check your upstream provider's terms allow you to offer calls made with your
 key to other parties before you take a real payment.
 
-## Not in this release
+## What the kit cannot do yet
 
-- Coinbase directory listing. `DIRECTORY_LISTING=on` is refused at
-  startup.
-- Base mainnet. This release runs on Base Sepolia only, and the kit refuses
-  `NETWORK=eip155:8453` at startup. Removing that refusal is a
-  deliberate go-live step once the
-  [regulatory review](https://github.com/d-hinders/Haven-AI/issues/4888) allows mainnet.
+This is the one list of what the kit cannot do in this release. Each line links
+to the section that explains it.
+
+<!-- Maintainers: this list is the merchant's view, not the design document's.
+     Add a line only when the README already states the limit somewhere, and
+     link to that section. When a slice of #5148 or another issue lifts a limit,
+     delete its line in the same pull request that lifts it, and keep the
+     wording here consistent with the section it links to. A limit that a slice
+     removes before this one merges is left out. -->
+
+### Who can pay
+
+- **A buyer outside Haven has not been tried.** Every live paid call so far
+  came from a Haven agent; a buyer outside Haven is expected to work the same
+  way, but none has paid yet ([Who can pay](#who-can-pay)). #5132 is the
+  operator step that records one.
+- **x402's version 1 client cannot pay.** The kit challenges with
+  `x402Version: 2`, so a client that signs a version 1 payment is refused
+  ([Who can pay](#who-can-pay)). #5161 would accept version 1 beside version 2.
+- **A Haven agent needs an open budget.** An agent whose budget is pinned to one
+  recipient cannot pay an arbitrary merchant ([Who can pay](#who-can-pay)).
+  #4887 item 11 (ERC-7710 in the kit) is what lifts it.
+- **A payment from your own agent or account is not a sale.** It is a move
+  between your accounts, so it does not appear as revenue on the Sales page
+  ([Who can pay](#who-can-pay)).
+
+### What can be sold
+
+- **A route cannot use a wildcard.** A `*` in a route is refused when the
+  products file is loaded, so a family of paths is sold only through a path
+  parameter ([The products file](#the-products-file)).
+- **A price is fixed.** Every product is sold under x402's `exact` scheme at one
+  price in whole atomic USDC units, so a price cannot vary with what the call
+  uses ([The products file](#the-products-file)).
+- **An upstream 404 is a paid call.** A 404 from your API is a delivered call
+  and the payment is used; only a declared path parameter can refuse a value
+  that cannot be right before the buyer pays
+  ([Path parameters](#path-parameters)).
+- **A streamed answer is not inspected for an empty result.** The `empty_answer`
+  log line covers a non-streamed chat completion only
+  ([Running it for real](#running-it-for-real)).
+
+### How it runs
+
+- **The image runs on `linux/amd64` only.** On an Apple Silicon Mac it runs
+  under emulation ([Which tag to pin](#which-tag-to-pin)).
+- **One container per `/data` volume, and `check` and `report-sale` need the
+  proxy stopped.** The proxy locks the store and refuses to start while another
+  process holds it, so you cannot scale above one replica
+  ([Run it as a container](#run-it-as-a-container)). #5156 adds a products-only
+  check beside a running proxy.
+- **Taking the store's lock over from a running proxy is untested.** Railway
+  stops the old container before starting the new one, but a takeover from a
+  running proxy has not been tried ([Host it on Railway](#host-it-on-railway)).
+- **A Coinbase Sandbox key has not been tried.** Only a Live key has settled on
+  Base Sepolia ([Coinbase developer keys](#coinbase-developer-keys)).
+- **A change to the products file on Railway is a commit and a redeploy.** The
+  file is copied into the image, so there is no reload without a restart
+  ([Host it on Railway](#host-it-on-railway)).
+- **The kit has no licence yet.** A pilot merchant may run and modify it to
+  evaluate Haven, but not redistribute it ([Licence](#licence)). A licence is an
+  owner step on #4884.
+- **Base Sepolia only.** The kit refuses `NETWORK=eip155:8453` at startup
+  ([Settings](#settings)). Mainnet waits for the regulatory review in #4888.
+- **No Coinbase directory listing.** `DIRECTORY_LISTING=on` is refused at
+  startup ([All settings](#all-settings)). It is parked in #4887.
 
 ## Where the design lives
 

@@ -12,7 +12,7 @@
  * The build needs `@haven_ai/sdk` and `@haven_ai/merchant-payments` built
  * first, which `npm run test -w packages/paywall-proxy` does.
  */
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -98,9 +98,11 @@ describe('--help', () => {
       expect(status).toBe(0)
       expect(stdout).toBe(USAGE)
       const lines = stdout.split('\n').filter((line) => line.trim() !== '')
-      for (const command of ['check', 'report-sale', 'example-products', 'example-settings', '--help', '--version']) {
+      for (const command of ['report-sale', 'example-products', 'example-settings', '--help', '--version', 'check --products']) {
         expect(lines.filter((line) => line.includes(command))).toHaveLength(1)
       }
+      // #5156: `check` has two lines, the whole check and `check --products`.
+      expect(lines.filter((line) => line.startsWith('  check  '))).toHaveLength(1)
     }
   })
 })
@@ -208,6 +210,62 @@ describe('the example commands', () => {
     )
     expect(report.lines.find((line) => line.name === 'products')).toMatchObject({ status: 'ok' })
   })
+})
+
+describe('a stop signal (#5156)', () => {
+  /** Start the built proxy with test settings, send `signal` once it has started, and collect its log. */
+  function stopWith(signal: NodeJS.Signals): Promise<{ code: number | null; events: Record<string, unknown>[] }> {
+    const dir = tempDir('cli-signal-')
+    const productsFile = join(dir, 'products.json')
+    writeFileSync(productsFile, JSON.stringify({ version: 1, products: [{ id: 'p', route: 'GET /x', price: '10000', description: 'A test product.' }] }))
+    const env = {
+      PATH: process.env.PATH ?? '',
+      NETWORK: 'eip155:84532',
+      PAY_TO,
+      OPERATOR_NAME: 'Test operator',
+      PRODUCTS_FILE: productsFile,
+      PAYMENTS_DB: join(dir, 'payments.sqlite'),
+      UPSTREAM_BASE_URL: 'http://127.0.0.1:9',
+      UPSTREAM_API_KEY: UPSTREAM_KEY,
+      CDP_API_KEY_ID: 'cdp-key-id',
+      CDP_API_KEY_SECRET: CDP_SECRET,
+      RPC_URL: 'http://127.0.0.1:1',
+      PORT: '0',
+      HOST: '127.0.0.1',
+    }
+    return new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, [bundle], { env, stdio: ['ignore', 'pipe', 'pipe'] })
+      let out = ''
+      let sent = false
+      const kill = setTimeout(() => child.kill('SIGKILL'), 20_000)
+      child.stdout.on('data', (chunk: Buffer) => {
+        out += chunk.toString('utf8')
+        if (!sent && out.includes('"event":"started"')) {
+          sent = true
+          child.kill(signal)
+        }
+      })
+      child.on('error', reject)
+      child.on('exit', (code) => {
+        clearTimeout(kill)
+        const events = out
+          .split('\n')
+          .filter((line) => line.startsWith('{'))
+          .map((line) => JSON.parse(line) as Record<string, unknown>)
+        resolve({ code, events })
+      })
+    })
+  }
+
+  for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) {
+    it(`${signal} logs the stop and exits 0`, async () => {
+      const { code, events } = await stopWith(signal)
+      expect(code).toBe(0)
+      expect(events.map((e) => e.event)).toEqual(['started', 'stopping', 'stopped'])
+      expect(events[1]).toMatchObject({ signal, in_flight: 0, drain_limit_s: 290 })
+      expect(events[2]).toMatchObject({ cut_at_limit: 0 })
+    }, 30_000)
+  }
 })
 
 describe('the commands that need no configuration', () => {

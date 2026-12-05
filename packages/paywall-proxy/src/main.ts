@@ -9,12 +9,15 @@ import { statSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import {
   CDP_ACCEPTANCE_BOUND_SECONDS,
+  CDP_CALL_TIMEOUT_MS,
+  CHAIN_READ_TIMEOUT_MS,
   CdpSecretError,
   createCdpChainReader,
   createCdpFacilitator,
   createViemChainReadClient,
   preflightCdpSecret,
   reportSale,
+  SETTLE_RESOLVE_MS,
   type CdpSettlementConfig,
   type SaleRecord,
   type SaleReportOutcome,
@@ -22,7 +25,7 @@ import {
 import { buildVersion } from './build.js'
 import { ConfigError, loadConfig, secretValues, upstreamFor, type ProxyConfig } from './config.js'
 import { createProxyHandler } from './handler.js'
-import type { LimitSettings } from './limits.js'
+import { DEFAULT_LIMITS, type LimitSettings } from './limits.js'
 import { createLogger, installConsoleRedaction, type LogFn } from './log.js'
 import { assertFreeRoutesConfigured, assertRoutesNotReserved, assertUpstreamsConfigured, readProductsFile, type FreeRoute, type Product } from './products.js'
 import { createSalesReporter, type SalesReporter } from './sales.js'
@@ -45,8 +48,31 @@ export interface RunningProxy {
   /** #5153: resolves when the startup Sales-key probe has answered (tests). */
   salesKeyProbed?: Promise<void>
   port: number
-  close(): Promise<void>
+  /** #5156: how long a stop lets calls in flight finish before it cuts them. */
+  drainLimitMs: number
+  /**
+   * #5156: stop accepting connections, let calls in flight finish for up to
+   * `drainLimitMs`, then cut what is left and close. A second call while the
+   * first is still draining cuts at once (a second Ctrl-C). `signal` names what
+   * asked for the stop, for the log.
+   */
+  close(options?: { signal?: string }): Promise<void>
 }
+
+/**
+ * #5156: the longest a paid call can take from its first byte to its answer —
+ * the budget before the upstream call (the chain read, verify, the wait for an
+ * upstream slot, settle and the settle search: 110 s with the design's
+ * constants, docs/architecture/12-merchant-kit.md "What the upstream call
+ * failed means") plus the call itself. A stop that waits this long lets every
+ * call that had started finish with its own answer.
+ */
+export function drainLimitMs(upstreamTimeoutMs: number, upstreamSlotWaitMs: number = DEFAULT_LIMITS.upstreamSlotWaitMs): number {
+  return CHAIN_READ_TIMEOUT_MS + CDP_CALL_TIMEOUT_MS + upstreamSlotWaitMs + CDP_CALL_TIMEOUT_MS + SETTLE_RESOLVE_MS + upstreamTimeoutMs
+}
+
+/** #5156: after the drain limit, how long cut calls get to write their failure before the store closes. */
+const CUT_GRACE_MS = 2_000
 
 export interface StartOverrides {
   /** Tests inject the facilitator and the chain reader; the real ones are built from the credentials and RPC URL. */
@@ -62,6 +88,8 @@ export interface StartOverrides {
   now?: () => Date
   /** Tests only: the reporter's resend waits (§5's 1 s, 4 s and 16 s in the deployment). */
   salesRetryDelaysMs?: readonly number[]
+  /** Tests only: the deployed proxy drains for `drainLimitMs(UPSTREAM_TIMEOUT_MS)`. */
+  drainLimitMs?: number
   /** Tests only: one attempt's limit before it counts as a timeout. */
   salesAttemptTimeoutMs?: number
   /** Tests only: the outbox's replay base interval (§5's 60 s in the deployment; the wait doubles from it, capped at one hour). */
@@ -222,8 +250,26 @@ export async function startProxy(env: Readonly<Record<string, string | undefined
       ...(overrides.limits ? { limits: overrides.limits } : {}),
       ...(overrides.now ? { now: overrides.now } : {}),
     })
+    // #5156: every request's handler, until it has written its answer and its
+    // record. A stop waits for these, not for sockets: a cut buyer's handler
+    // still has a failure to record.
+    const inFlight = new Set<Promise<void>>()
+    let stopping = false
+    let closing: Promise<void> | undefined
+    let cutNow: (() => void) | undefined
+    const drainMs = overrides.drainLimitMs ?? drainLimitMs(config.upstreamTimeoutMs, overrides.limits?.upstreamSlotWaitMs)
     const server = createServer((req, res) => {
-      void handler(req, res)
+      if (stopping) {
+        // A new request on a kept-alive connection while the proxy drains: it
+        // has paid nothing here yet, so it is told to come back, and the
+        // connection is closed after the answer.
+        res.writeHead(503, { 'content-type': 'application/json', 'retry-after': '5', connection: 'close' })
+        res.end(JSON.stringify({ error: 'stopping', message: 'The proxy is stopping. Try again in a moment.' }))
+        return
+      }
+      // No catch: a handler that throws still takes the process down, as before #5156.
+      const call: Promise<void> = handler(req, res).finally(() => inFlight.delete(call))
+      inFlight.add(call)
     })
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject)
@@ -283,8 +329,14 @@ export async function startProxy(env: Readonly<Record<string, string | undefined
       ...(salesKey !== undefined ? { salesKey } : {}),
       ...(salesKeyProbed !== undefined ? { salesKeyProbed } : {}),
       port,
-      close: () =>
-        new Promise<void>((resolve) => {
+      drainLimitMs: drainMs,
+      close: (options) => {
+        if (closing !== undefined) {
+          // A second stop while draining: cut now.
+          cutNow?.()
+          return closing
+        }
+        closing = new Promise<void>((resolve) => {
           const finish = (): void => {
             // #5153: the probe still in flight is dropped, and the last window's
             // unpaid answers are written before the proxy stops.
@@ -300,9 +352,40 @@ export async function startProxy(env: Readonly<Record<string, string | undefined
             resolve()
           }
           if (!server.listening) return finish()
-          server.close(finish)
-          server.closeAllConnections()
-        }),
+          stopping = true
+          const open = inFlight.size
+          log('stopping', { ...(options?.signal !== undefined ? { signal: options.signal } : {}), in_flight: open, drain_limit_s: Math.ceil(drainMs / 1000) })
+          // Stop listening; idle kept-alive connections close now, busy ones
+          // after their answer (Node closes idle connections on close()).
+          server.close()
+          const drained = Promise.allSettled([...inFlight]).then(() => 'drained' as const)
+          let timer: NodeJS.Timeout | undefined
+          const limit = new Promise<'limit'>((resolveLimit) => {
+            timer = setTimeout(() => resolveLimit('limit'), drainMs)
+            timer.unref()
+            cutNow = () => resolveLimit('limit')
+          })
+          void Promise.race([drained, limit]).then(async (how) => {
+            clearTimeout(timer)
+            let cut = 0
+            if (how === 'limit' && inFlight.size > 0) {
+              cut = inFlight.size
+              // Cutting the buyer's connection aborts its upstream call; the
+              // handler then records the payment failed (buyer_disconnected),
+              // so it gets a moment before the store closes.
+              server.closeAllConnections()
+              await Promise.race([
+                Promise.allSettled([...inFlight]),
+                new Promise((r) => setTimeout(r, CUT_GRACE_MS).unref()),
+              ])
+            }
+            server.closeAllConnections()
+            log('stopped', { cut_at_limit: cut, ...(cut > 0 ? { still_open: inFlight.size } : {}) })
+            finish()
+          })
+        })
+        return closing
+      },
     }
   } catch (err) {
     clearInterval(traceTimer)

@@ -579,21 +579,34 @@ export async function runChecks(
 }
 
 /**
+ * #5156: `check --products` — the settings and products lines only. It opens no
+ * store and makes no network call, so it runs beside a proxy that holds the
+ * store, and answers whether an edited products file would be accepted with
+ * these settings.
+ */
+export function runProductsCheck(env: Readonly<Record<string, string | undefined>>): CheckReport {
+  const { line: settingsLine, config } = checkSettings(env)
+  const lines = [settingsLine, checkProducts(env, config)]
+  return { lines, exitCode: lines.some((line) => line.status === 'fail') ? 1 : 0 }
+}
+
+/**
  * `node dist/index.js check`. Prints one line per check and returns the process
  * exit code: 1 when any check failed, 0 otherwise, 2 for an argument it does
- * not take.
+ * not take. `check --products` runs `runProductsCheck` instead.
  */
 export async function runCheckCommand(
   args: readonly string[],
   env: Readonly<Record<string, string | undefined>>,
   deps: CheckDeps = {},
 ): Promise<number> {
-  if (args.length > 0) {
-    console.error('check takes no arguments.')
+  const productsOnly = args.length === 1 && args[0] === '--products'
+  if (args.length > 0 && !productsOnly) {
+    console.error('check takes no arguments, or --products.')
     return 2
   }
   const print = deps.print ?? ((line: string) => console.log(line))
-  const report = await runChecks(env, deps)
+  const report = productsOnly ? runProductsCheck(env) : await runChecks(env, deps)
   for (const line of formatCheckReport(report)) print(line)
   return report.exitCode
 }

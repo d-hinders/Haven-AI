@@ -502,7 +502,8 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
 
   type ChainOutcome =
     | { kind: 'settled'; txHash: Hex }
-    | { kind: 'refused' }
+    /** #5132: `message` is the core's own refusal, which says what the search proved. */
+    | { kind: 'refused'; message: string }
     | { kind: 'unused' }
     | { kind: 'unknown' }
 
@@ -522,7 +523,9 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
       if (err instanceof AuthorizationAlreadyUsedError) {
         return err.txHash ? { kind: 'settled', txHash: err.txHash } : { kind: 'unknown' }
       }
-      if (err instanceof PaymentError && err.reasonCode === 'facilitator_refused') return { kind: 'refused' }
+      if (err instanceof PaymentError && err.reasonCode === 'facilitator_refused') {
+        return { kind: 'refused', message: err.message }
+      }
     }
     return { kind: 'unknown' }
   }
@@ -697,7 +700,7 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
       }
       case 'refused':
         await store.release(record.key)
-        return send402(ctx, ctx.body.product, 'payment_mismatch', 'This authorization was used in a transaction that did not pay this merchant. Nothing was paid here and nothing is delivered.')
+        return send402(ctx, ctx.body.product, 'payment_mismatch', outcome.message)
       case 'unused':
         if (expiredAt(pay.authorization)) {
           await store.release(record.key)
@@ -823,7 +826,7 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
       if (err instanceof PaymentError && err.reasonCode === 'facilitator_refused') {
         return watched.seen.verifyRefused
           ? { kind: 'refused', error: 'payment_invalid', message: "Coinbase's facilitator refused this payment at verification. Nothing settled." }
-          : { kind: 'refused', error: 'payment_mismatch', message: 'This authorization was not used to pay this merchant. Nothing was paid here and nothing is delivered.' }
+          : { kind: 'refused', error: 'payment_mismatch', message: err.message }
       }
       if (err instanceof PaymentError && err.reasonCode === 'facilitator_retryable') {
         if (watched.seen.chainSaidUsed) return { kind: 'unknown' }
@@ -860,7 +863,7 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
       ]).finally(() => clearTimeout(timer))
       if (outcome.kind === 'settled') return { ...outcome, bySelf: true }
       if (outcome.kind === 'refused') {
-        return { kind: 'refused', error: 'payment_mismatch', message: 'This authorization was used in a transaction that did not pay this merchant. Nothing was paid here and nothing is delivered.' }
+        return { kind: 'refused', error: 'payment_mismatch', message: outcome.message }
       }
       if (outcome.kind === 'unused' && expiredAt(authorization)) {
         return { kind: 'refused', error: 'settle_failed', message: 'The payment was never settled and its authorization has expired, so nothing was paid.' }
@@ -907,6 +910,10 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
         merchantAddress: config.payTo,
         expectedAmount: product.price,
         asset: config.chain,
+        // #5132: the kit bounds the recovery search from its acceptance bound,
+        // so the window check measures that range. The reader carries the same
+        // value; reading it here keeps the two from drifting apart.
+        acceptanceBoundSeconds: cdp.chain.acceptanceBoundSeconds,
       })
     } catch (err) {
       // A header that has not verified is not yet a payment: it counts against the address (§7).

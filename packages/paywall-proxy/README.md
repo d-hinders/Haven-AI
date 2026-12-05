@@ -952,26 +952,33 @@ for the time it is up.
 
 ## Who can pay
 
-**Any x402 buyer that pays USDC on your `NETWORK` can pay, provided the
-authorization it signs has a validity window (`validBefore - validAfter`) of at
-most 42,600 s (just under 12 h).** A longer window is refused before any chain
-read or facilitator call: the recovery search that proves a payment did not land
-could not cover it in full, and an incomplete search would serve a payer who
-cancelled the nonce. The refusal is 402 `payment_invalid`, and it names the
-field (`payload.authorization.validAfter`), the longest window accepted and what
-to do.
+**Any x402 buyer that pays USDC on your `NETWORK` can pay — including x402's
+own v2 EVM client, which signs `validAfter: "0"`.** The kit does not limit the
+signed validity window (`validBefore - validAfter`). It refuses a payment whose
+`validBefore` is more than 1,200 s ahead of its clock (the 300 s advertised
+timeout plus 900 s of slack), and it bounds the recovery search that proves a
+payment did not land from that same bound: the search starts at the later of the
+signed `validAfter` and `validBefore - 1,200 s`, less a margin. Every settle
+call the kit ever sent for an authorization was sent after
+`validBefore - 1,200 s`, so a transfer before that moment was not caused by this
+kit. The bound comes from the signed authorization alone, so it is the same on
+every presentation, after a release and after a restart. The searched range is
+about 900 blocks, well inside the 21,600-block cap the search can cover in full.
 
-**x402's own v2 EVM client is refused today.** The exact EVM scheme's client in
+**One residual, accepted by the owner (2026-12-04).** An authorization used
+on-chain before `validBefore - 1,200 s` is refused, even if that earlier use
+paid this merchant — for example a transfer the buyer sent itself, or a proxy
+whose clock was far off. The refusal says what is known: no transfer for it was
+found in the time this proxy could have settled it. It does not claim the
+authorization was never used to pay this merchant.
+
+**x402's own v2 EVM client works.** The exact EVM scheme's client in
 `@x402/evm` — tested on **2.29.0**, the version this repository pins — signs
 `validAfter: "0"` and `validBefore: now + maxTimeoutSeconds`, so its window is
-the whole unix epoch. A buyer using it gets the 402 above and cannot pay this
-kit. The same package's V1 client signs `validAfter` as now minus 600 s and
-would pass the rule, but it cannot pay the kit either: the kit challenges with
-`x402Version: 2` and the core requires the payment to echo that version. Haven's
-own SDK signs with a different library and is unaffected. Whether the kit should
-accept `validAfter: "0"` is an open owner decision on
-[#4884](https://github.com/d-hinders/Haven-AI/issues/4884); this release does not
-change the rule.
+the whole unix epoch; the kit accepts it. The same package's V1 client signs
+`validAfter` as now minus 600 s, but it cannot pay the kit: the kit challenges
+with `x402Version: 2` and the core requires the payment to echo that version.
+Haven's own SDK signs with a different library and is unaffected.
 
 Beyond that, a payment from the merchant's own agent or account is a move
 between your accounts. Haven shows it as "Moved between your accounts" and it is
@@ -982,10 +989,9 @@ wallet's address.
 
 What has been tested: every live paid call so far, on Haven's own runs, came
 from a Haven agent. The kit's own tests pay with a plain wallet that signs the
-authorization, against a stand-in for Coinbase's facilitator. A buyer outside
-Haven is expected to work the same way, but no live payment from one has been
-exercised yet — and a buyer using x402's own v2 EVM client is refused on the
-window, as above.
+authorization, against a stand-in for Coinbase's facilitator, and with x402's
+own v2 EVM client against a stand-in chain. A buyer outside Haven is expected to
+work the same way, but no live payment from one has been exercised yet.
 
 **A Haven agent needs an open budget.** An agent whose budget is pinned to one
 recipient cannot pay an arbitrary merchant, because the pin restricts the
@@ -1157,7 +1163,7 @@ readable body, so Haven never reads a payment that reached you as rejected.
 | No payment header, route is a product | 402 | `payment_required`, with `message`; the challenge is in `PAYMENT-REQUIRED` |
 | Payment does not match the challenge | 402 | `payment_mismatch`, with `field` and `expected` when exactly one quoted option shares the payment's method, scheme and network |
 | The payment header cannot be read, or decodes without the payload fields | 402 | `payment_invalid`; when it decodes, `field` names the missing field (`payload`, `payload.authorization`, `payload.signature`, `payload.authorization.<field>`) and `next` says what to send |
-| The signed validity window (`validBefore - validAfter`) is longer than 42,600 s | 402 | `payment_invalid`, with `field: "payload.authorization.validAfter"`, `expected` (the longest window accepted, in seconds) and `next` (sign with a `validAfter` close to now) |
+| The authorization is used on-chain, and no transfer for it was found in the time this proxy could have settled it (a cancellation, a nonce spent elsewhere, or a transfer before `validBefore - 1,200 s`) | 402 | `payment_mismatch`, with a `message` that says no transfer was found in that time — never that the authorization was not used to pay this merchant |
 | The facilitator rejects the payment at verify | 402 | `payment_invalid` |
 | Settle failed and the authorization is unused | 402 | `settle_failed` |
 | Route is not in the products file, including `GET /` | 404 | `unknown_route`, with `discovery_url` |

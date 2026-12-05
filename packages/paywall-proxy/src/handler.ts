@@ -47,7 +47,15 @@ import { applyOutputTokenCap, callUpstream, type UpstreamFailureReason } from '.
 import { DEFAULT_LIMITS, Gate, IpLimiter, type LimitSettings, type Permit } from './limits.js'
 import { redactor, type LogFn } from './log.js'
 import { inputValidatorFor, isJsonContentType, type InputSchemaError } from './input-schema.js'
-import { assertUpstreamsConfigured, indexProducts, type Product } from './products.js'
+import {
+  assertUpstreamsConfigured,
+  indexProducts,
+  matchRoute,
+  matchRoutesOnPath,
+  refusedParameter,
+  type Product,
+  type RefusedParameter,
+} from './products.js'
 import { buildReceiptForPayment, encodeReceiptHeader } from './receipt.js'
 import type { SalesReporter } from './sales.js'
 import { buildSiwxChallenge, checkSiwxProof, siwxBinding, type SiwxChallenge } from './siwx.js'
@@ -171,10 +179,9 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
   const reservationDeadlineMs = deps.reservationDeadlineMs ?? config.reservationDeadlineMs
   // #5126: a product on an upstream nobody configured never reaches a settle.
   assertUpstreamsConfigured(deps.products, Object.keys(config.upstreams))
-  const byRoute = indexProducts(deps.products)
-  /** #4989: the products on a path, whatever their method, so a wrong method is a 405 and not an unknown route. */
-  const byPath = new Map<string, Product[]>()
-  for (const product of deps.products) byPath.set(product.path, [...(byPath.get(product.path) ?? []), product])
+  // #5129: literal routes by exact method and path, and template routes matched
+  // segment by segment. A literal route wins over a template for one method.
+  const routes = indexProducts(deps.products)
   /** §5: a settled payment's product, by the id the store recorded. */
   const productById = new Map(deps.products.map((product) => [product.id, product]))
   // §4: the document is built once, from the products file read at startup, so
@@ -999,7 +1006,7 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
             ...(outcome.bySelf ? { reservationToken: reserved.reservationToken } : {}),
           })
           if (result === 'forward') {
-            log('payment_settled', { key: pay.key, tx_hash: outcome.txHash, product_id: product.id })
+            log('payment_settled', { key: pay.key, tx_hash: outcome.txHash, product_id: product.id, path: ctx.subPath })
             const record = await store.get(pay.key)
             if (!record) return settlementUnknown(res)
             // §5: one record per payment, sent after settlement and before the
@@ -1119,7 +1126,7 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
     if (res.destroyed || res.closed) return failAfterSettlement(ctx, record, 'buyer_disconnected')
 
     await store.markDelivered(record.key, { upstreamStatus: result.status, deliveredAt: now().toISOString() })
-    log('payment_delivered', { key: record.key, tx_hash: record.txHash, product_id: product.id, upstream_status: result.status })
+    log('payment_delivered', { key: record.key, tx_hash: record.txHash, product_id: product.id, upstream_status: result.status, path: ctx.subPath })
     logOverage(record, product, result)
     logEmptyAnswer(record, product, result)
 
@@ -1268,6 +1275,30 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
     })
   }
 
+  /**
+   * #5129: a parameter value the proxy refuses, before any challenge and with
+   * no upstream call. The refusal shape is #4989's: `field` names the path and
+   * `next` says what to send. When the value is the route's own parameter in
+   * braces, `next` names it, because an agent that calls the route as the
+   * discovery document lists it is the caller this refusal exists for.
+   */
+  function refuseInvalidPathParameter(res: ServerResponse, refused: RefusedParameter): void {
+    const { param, reason } = refused
+    const message =
+      reason === 'unfilled'
+        ? `The path carries the route's parameter "{${param}}" in braces, not a value.`
+        : reason === 'encoded_separator'
+          ? `The path parameter "${param}" contains an encoded slash or backslash, which the proxy does not forward.`
+          : `The path parameter "${param}" is not valid percent-encoding.`
+    const next =
+      reason === 'unfilled'
+        ? `replace \`{${param}}\` in the path with a value`
+        : reason === 'encoded_separator'
+          ? 'Send the value without %2F or %5C.'
+          : 'Send the value percent-encoded correctly.'
+    refuse(res, 400, 'invalid_path_parameter', message, { field: 'path', next })
+  }
+
   async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const method = req.method ?? 'GET'
     const url = new URL(req.url ?? '/', 'http://proxy.invalid')
@@ -1294,14 +1325,21 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
       return unknownRoute(req, res)
     }
     const subPath = (basePath ? url.pathname.slice(basePath.length) : url.pathname) || '/'
-    const candidates = byRoute.get(`${method} ${subPath}`)
-    if (!candidates) {
+
+    // #5129: a parameter value the proxy refuses is answered before the method
+    // is looked at, so it is the same for every method, OPTIONS included.
+    const refused = refusedParameter(routes, subPath)
+    if (refused) return refuseInvalidPathParameter(res, refused)
+
+    const match = matchRoute(routes, method, subPath)
+    if (!match) {
       // #4989: a path that is sold, but not with this method, is a 405 with the
       // methods it is sold with — never an unknown route. OPTIONS answers 204
-      // with the same Allow and makes no facilitator call.
-      const onPath = byPath.get(subPath)
-      if (onPath && onPath.length > 0) {
-        const allow = [...new Set(onPath.map((product) => product.method))]
+      // with the same Allow and makes no facilitator call. #5129: every route
+      // that matches the path counts, literal or not.
+      const onPath = matchRoutesOnPath(routes, subPath)
+      if (onPath.length > 0) {
+        const allow = [...new Set(onPath.flatMap((onRoute) => onRoute.products.map((product) => product.method)))]
         if (method === 'OPTIONS') {
           res.writeHead(204, { Allow: allow.join(', ') })
           res.end()
@@ -1318,6 +1356,7 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
       }
       return unknownRoute(req, res)
     }
+    const candidates = match.products
 
     const ip = clientIp(req)
     const header = firstHeader(req.headers['payment-signature']) ?? firstHeader(req.headers['x-payment'])

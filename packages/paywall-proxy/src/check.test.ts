@@ -293,6 +293,20 @@ describe('the pre-flight check (#5008)', () => {
     expect(exitCode).toBe(1)
   })
 
+  it('a products file with a brace outside a whole-segment parameter fails its own line (#5129)', async () => {
+    const { dir, env } = workspace()
+    writeFileSync(
+      join(dir, 'products.json'),
+      JSON.stringify({ version: 1, products: [{ id: 'item', route: 'GET /v1/items/x{id}', price: '30000', description: 'One item.' }] }),
+    )
+    const { lines, exitCode } = await run(env)
+
+    const products = line(lines, 'products')
+    expect(products.status).toBe('fail')
+    expect(products.details).toEqual([expect.stringContaining('product "item": "route" has a brace outside a whole-segment parameter')])
+    expect(exitCode).toBe(1)
+  })
+
   it('an RPC on the wrong chain fails, naming both chain ids', async () => {
     const { env } = workspace()
     const { lines, exitCode } = await run(env, { readChainId: async () => 8453 })

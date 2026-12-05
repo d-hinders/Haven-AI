@@ -41,7 +41,9 @@ export interface DiscoveryProduct {
   name?: string
   /**
    * `METHOD /path`, the absolute path a buyer calls: the products-file path
-   * with the deployment's `BASE_PATH` in front of it (#5034).
+   * with the deployment's `BASE_PATH` in front of it (#5034). A path parameter
+   * is listed as the products file writes it, `{name}`, and the buyer replaces
+   * it with a value (#5129).
    */
   route: string
   model?: string
@@ -186,7 +188,8 @@ export function defaultEndpointDescription(
  * with the deployment's `BASE_PATH` in front of the path. The handler serves a
  * product only under the base path (`handler.ts`), so listing the products-file
  * spelling would name a route that answers 404. With no `BASE_PATH` the route
- * is the products-file spelling, unchanged.
+ * is the products-file spelling, unchanged. A path parameter is listed as the
+ * file writes it, `{name}`, and the buyer replaces it with a value (#5129).
  */
 export function listedRoute(product: Pick<Product, 'method' | 'path'>, basePath: string): string {
   return `${product.method} ${basePath}${product.path}`

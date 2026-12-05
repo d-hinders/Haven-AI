@@ -348,7 +348,7 @@ product and the field.
 | `version` | Yes | The products-file schema version. `1` is the only version. |
 | `products[].id` | Yes | Stable, unique, lower-case identifier. It is the key the discovery document lists. |
 | `products[].name` | No | Human name. When absent the document omits it; the receipt line and the sale record use the `id`. |
-| `products[].route` | Yes | `METHOD /path`, matched exactly against the request's method and path after `BASE_PATH`. The discovery document lists it with `BASE_PATH` in front, so the listed route is how a buyer calls the product. |
+| `products[].route` | Yes | `METHOD /path`, matched against the request's method and path after `BASE_PATH`. A whole segment written `{name}` is a path parameter, so one product can sell a family of paths such as `GET /v1/items/{id}` ([Path parameters](#path-parameters)). A route with no brace is matched exactly, as before. The discovery document lists it with `BASE_PATH` in front, so the listed route is how a buyer calls the product. |
 | `products[].model` | No | When present, the request body's `model` must equal it, or the request is refused before settlement. |
 | `products[].price` | Yes | The price in whole atomic USDC units, as a decimal string. USDC has 6 decimals, so `"10000"` is $0.01. A JSON number is refused. |
 | `products[].output_token_cap` | No | The maximum output tokens one purchase buys. Required for an inference product. |
@@ -384,6 +384,84 @@ Three things that fail startup when you paste a schema from elsewhere: a
 `"$schema"` naming draft-07 (or any dialect other than 2020-12), OpenAPI's
 `example` keyword (2020-12 spells it `examples`), and `x-*` extension keys.
 Remove them.
+
+## Path parameters
+
+A route can sell a family of paths instead of one. Write a parameter as a whole
+segment in braces:
+
+```json
+{ "id": "item", "route": "GET /v1/items/{id}", "price": "30000", "description": "One item." }
+```
+
+`GET /v1/items/123` is then quoted this product's price, and the challenge's
+`resource.url` ends in `/v1/items/123`. The discovery document lists the route
+as the file writes it, `GET /v1/items/{id}`, with `BASE_PATH` in front; a buyer
+calls it with each `{name}` replaced by a value. A route with no brace is
+matched exactly, as before.
+
+**The grammar.** A parameter is a whole segment `{name}`, where `name` matches
+`[A-Za-z_][A-Za-z0-9_]*`. A brace anywhere else refuses startup, naming the
+product: an unclosed or stray brace, an empty name, a parameter that is only
+part of a segment (`/items/x{id}`), and the same name twice in one route. There
+is no way to write a literal brace. `haven-paywall-proxy check` refuses the same
+file.
+
+**One segment, and precedence.** A parameter matches exactly one non-empty path
+segment, so `GET /v1/items`, `GET /v1/items/` and `GET /v1/items/1/extra` are
+404 `unknown_route` for `GET /v1/items/{id}`. For one method, a route without
+parameters wins over a route with them: with `GET /v1/items/latest` and
+`GET /v1/items/{id}` both in the file, `GET /v1/items/latest` is quoted the
+literal product's price. The 405 and `OPTIONS` answers count every route that
+matches the path, literal or not, so `Allow` lists every method the path is sold
+with.
+
+**Two startup rules.** Two routes that are the same up to parameter names
+(`POST /a/{x}` and `POST /a/{y}`) are one route, so the existing rule applies:
+each product must name a different `model`. Two different routes with parameters
+that can match the same path with the same method (`GET /a/{x}/b` and
+`GET /a/c/{y}`) refuse startup and name both products, because the price would
+be ambiguous.
+
+**What a parameter value may be.** The proxy refuses, before any challenge and
+with no upstream call, a parameter segment that contains an encoded slash or
+backslash (`%2F`, `%5C`, any case), does not decode, or decodes to exactly the
+route's own parameter in braces (`%7Bid%7D` on `/v1/items/{id}`: the template
+sent unfilled). Any other value in braces, such as a GUID written `{…}`, is an
+ordinary value. The refusal is 400 `invalid_path_parameter`, with
+`field: "path"` and a `next`; when the value is the unfilled parameter, `next`
+names it. It is answered when no route without parameters matches the path and
+the path fits a template in every other segment, before the method is looked at,
+so it is the same for every method, `OPTIONS` included.
+
+A segment that is `.` or `..`, encoded or not, never reaches the matcher: URL
+parsing removes it, so `/v1/items/%2e%2e/other` arrives as `/v1/other` and is
+matched, quoted and forwarded as that path.
+
+**What the proxy does not promise.** The refused values are a list, not a
+promise about your API. An upstream that decodes a path twice or strips `;`
+parameters can still be steered by a value the proxy accepts. The products file
+has no way to restrict a parameter's value — no pattern, no list — so an id of
+the wrong shape cannot be refused before the challenge; a per-parameter pattern
+would be a follow-up, not this release.
+
+**An upstream 404 is a paid call.** An upstream 3xx, or a 4xx other than 401,
+402, 403, 407, 408 and 429, is a delivered call and the payment is used. With a
+literal route a 404 from your API meant you listed a wrong path; with a
+parameter it is the ordinary answer to an unknown id, and the buyer has paid for
+it.
+
+**Records.** The buyer's receipt and the sale record name the product, not the
+concrete path, and wherever either shows a route it is the route as listed,
+template included. The `payment_settled` and `payment_delivered` log lines carry
+the concrete path, without the query, so you can see which path a payment
+bought.
+
+**A settled payment is not bound to the first path it was presented on.** A
+payment that settled on `/v1/items/1` and whose upstream call failed can be
+presented again with its proof on `/v1/items/2` and is forwarded there once; it
+still buys one delivered call of that product. Binding it would need a place to
+keep the path, and the store's schema has no migration path.
 
 ## Settings
 
@@ -955,6 +1033,9 @@ another email address.
 5. **Hand the agent the product URL.** Give it the route from your products
    file at your `PUBLIC_BASE_URL`, for example
    `https://your-service.up.railway.app/v1/chat/completions`, and let it pay.
+   When the route carries a path parameter, replace each `{name}` with a value:
+   `GET /v1/items/{id}` is called as
+   `https://your-service.up.railway.app/v1/items/123`.
 
 What you should see: the agent gets the upstream answer with a
 `PAYMENT-RESPONSE` header, the proxy logs `payment_settled` and
@@ -1044,7 +1125,7 @@ front, so it is the path a buyer calls.
 | `settlement` | `{"scheme":"exact","facilitator":"coinbase-cdp","methods":["eip3009"]}`. |
 | `terms` | The rules of the sale, true for every product: `one_payment_one_call`, `replay`, `payment_response`, `upstream_answered`, `on_failure_after_settlement`. Each entry is a code the handler answers with plus one sentence. |
 | `payment` | How to pay: `headers` (`PAYMENT-SIGNATURE`, preferred, and `X-PAYMENT`), `preferred_header`, `x402_version: 2`, and `spec`, the x402 v2 specification. |
-| `products[]` | Every product in the products file, with one change: `route` carries `BASE_PATH` in front of the path, so it is the absolute path a buyer calls. The other fields are as the file spells them: `id`, `name`, `model`, `price`, `price_usdc`, `output_token_cap`, `description`, and the optional `input_example`, `input_schema`, `output_example` and `output_schema`. |
+| `products[]` | Every product in the products file, with one change: `route` carries `BASE_PATH` in front of the path, so it is the absolute path a buyer calls. A path parameter is listed as the file writes it, `{name}`, and the buyer replaces it with a value. The other fields are as the file spells them: `id`, `name`, `model`, `price`, `price_usdc`, `output_token_cap`, `description`, and the optional `input_example`, `input_schema`, `output_example` and `output_schema`. |
 | `products[].price_usdc` | The same price as a decimal USDC string with no trailing zeros: `"0.01"` for `"10000"`, `"0.018"` for `"18000"`, `"0.0001"` for `"100"`. `price` stays the atomic string. |
 | `products[].output_schema` | The shape of the answer, when the products file carries one beside `output_example`. Served only, never enforced. |
 | `updated` | The products file's last change, an RFC 3339 timestamp. |
@@ -1080,6 +1161,7 @@ readable body, so Haven never reads a payment that reached you as rejected.
 | The facilitator rejects the payment at verify | 402 | `payment_invalid` |
 | Settle failed and the authorization is unused | 402 | `settle_failed` |
 | Route is not in the products file, including `GET /` | 404 | `unknown_route`, with `discovery_url` |
+| A path parameter is refused: it contains `%2F` or `%5C`, does not decode, or is the route's own `{name}` sent unfilled | 400 | `invalid_path_parameter`, with `field: "path"` and `next` |
 | The path is sold, but not with this method | 405 | `method_not_allowed`, with `expected` and an `Allow` header |
 | The product has an `input_schema` and the body fails it (not JSON, not sent as JSON, or a schema rule) | 400 | `invalid_request_body`, with `errors` |
 | Body is not JSON (no `input_schema`) | 400 | `bad_request` |

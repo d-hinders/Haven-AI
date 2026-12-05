@@ -524,9 +524,25 @@ export function parseBigIntField(value: string, field: string): bigint {
  * do, in the shape #4989 gave the other refusals. It carries no `code`, so the
  * proxy's answer stays `payment_invalid`. The message is unchanged: the demo
  * merchant builds its body from the message and `reasonCode` only.
+ *
+ * #5132: the check is on the range the search will actually cover, not on the
+ * signed window. A merchant that bounds the search from its acceptance bound
+ * (`acceptanceBoundSeconds`, the reader's own option) searches from
+ * `validBefore - bound` when that is later than the signed `validAfter`, so a
+ * long signed window passes: the range is the bound plus the margin, well
+ * inside the cap. Without the option the range is the signed window, exactly
+ * as before — the demo merchant's rule.
  */
-export function assertCdpWindowSearchable(authorization: Pick<Eip3009Authorization, 'validAfter' | 'validBefore'>): void {
-  if (BigInt(authorization.validBefore) - BigInt(authorization.validAfter) > BigInt(CDP_MAX_AUTHORIZATION_WINDOW_SECONDS)) {
+export function assertCdpWindowSearchable(
+  authorization: Pick<Eip3009Authorization, 'validAfter' | 'validBefore'>,
+  opts: { acceptanceBoundSeconds?: bigint } = {},
+): void {
+  const validAfter = BigInt(authorization.validAfter)
+  const validBefore = BigInt(authorization.validBefore)
+  const boundedStart =
+    opts.acceptanceBoundSeconds !== undefined ? validBefore - opts.acceptanceBoundSeconds : validAfter
+  const searchStart = boundedStart > validAfter ? boundedStart : validAfter
+  if (validBefore - searchStart > BigInt(CDP_MAX_AUTHORIZATION_WINDOW_SECONDS)) {
     throw new PaymentError(
       `Payment authorization validity window is longer than ${CDP_MAX_AUTHORIZATION_WINDOW_SECONDS} s ` +
         '(validBefore - validAfter); sign it with a validAfter close to now.',

@@ -482,7 +482,10 @@ warning and does not offer the product; it still starts. `/healthz` carries a
   version, quoted option, resource, recipient, amount, signature and validity
   window are checked before CDP is called at all. A signed window
   (`validBefore - validAfter`) longer than 42,600 s (just under 12 h) is
-  refused too: the recovery search below could not cover it in full.
+  refused too: the recovery search below could not cover it in full. This rule
+  is the demo merchant's own — the merchant kit (`packages/paywall-proxy`)
+  bounds its recovery search from the 1,200 s forward-validity bound instead
+  and accepts a longer window (#5132).
 - **The chain decides every failure.** After any settle failure or timeout
   (30 s per call), the merchant reads USDC's `authorizationState` itself and
   matches no facilitator error string. Used: USDC's events decide whether it

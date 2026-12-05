@@ -7,13 +7,15 @@ import { describe, expect, it } from 'vitest'
 import type { PaymentRequired, PaymentRequirements } from '@x402/core/types'
 import {
   PaymentError,
+  MAX_TIMEOUT_SECONDS,
+  MAX_WINDOW_SLACK_SECONDS,
   assertCdpWindowSearchable,
   assertPaymentOptionMatches,
   parseExactEvmPayload,
   selectQuotedPaymentOption,
   type PaymentAsset,
 } from './payment-checks.js'
-import { CDP_MAX_AUTHORIZATION_WINDOW_SECONDS } from './cdp.js'
+import { CDP_ACCEPTANCE_BOUND_SECONDS, CDP_MAX_AUTHORIZATION_WINDOW_SECONDS } from './cdp.js'
 
 const SEPOLIA_USDC = '0x036CbD53842c5426634e7929541eC2318f3dCF7e'
 const PAY_TO = '0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed'
@@ -293,5 +295,30 @@ describe('#5131: the window refusal names the field, the limit and the fix', () 
     expect(() =>
       assertCdpWindowSearchable({ validAfter: String(now), validBefore: String(now + CDP_MAX_AUTHORIZATION_WINDOW_SECONDS + 1) }),
     ).toThrow(PaymentError)
+  })
+})
+
+describe('#5132: the window check measures the range the search will cover', () => {
+  it('the acceptance bound is the forward validity the core already enforces', () => {
+    expect(CDP_ACCEPTANCE_BOUND_SECONDS).toBe(BigInt(MAX_TIMEOUT_SECONDS + MAX_WINDOW_SLACK_SECONDS))
+  })
+
+  it("x402's v2 client window (validAfter 0) passes when the merchant bounds the search", () => {
+    const now = Math.floor(Date.now() / 1000)
+    const authorization = { validAfter: '0', validBefore: String(now + MAX_TIMEOUT_SECONDS) }
+    // The demo merchant's rule still refuses it.
+    expect(() => assertCdpWindowSearchable(authorization)).toThrow(PaymentError)
+    // The kit's rule does not: the range it searches is the bound.
+    expect(() => assertCdpWindowSearchable(authorization, { acceptanceBoundSeconds: CDP_ACCEPTANCE_BOUND_SECONDS })).not.toThrow()
+  })
+
+  it('a validAfter later than validBefore - bound is checked exactly as before', () => {
+    const now = Math.floor(Date.now() / 1000)
+    const authorization = { validAfter: String(now - 60), validBefore: String(now + MAX_TIMEOUT_SECONDS) }
+    expect(() => assertCdpWindowSearchable(authorization, { acceptanceBoundSeconds: CDP_ACCEPTANCE_BOUND_SECONDS })).not.toThrow()
+    // The bound is the later start, so the range is the bound whatever validAfter says.
+    const long = { validAfter: String(now - CDP_MAX_AUTHORIZATION_WINDOW_SECONDS - 1), validBefore: String(now) }
+    expect(() => assertCdpWindowSearchable(long, { acceptanceBoundSeconds: CDP_ACCEPTANCE_BOUND_SECONDS })).not.toThrow()
+    expect(() => assertCdpWindowSearchable(long)).toThrow(PaymentError)
   })
 })

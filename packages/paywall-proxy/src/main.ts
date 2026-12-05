@@ -8,6 +8,7 @@
 import { statSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import {
+  CDP_ACCEPTANCE_BOUND_SECONDS,
   CdpSecretError,
   createCdpChainReader,
   createCdpFacilitator,
@@ -103,6 +104,10 @@ export async function startProxy(env: Readonly<Record<string, string | undefined
       facilitator: await createCdpFacilitator(config.cdp),
       chain: createCdpChainReader(createViemChainReadClient(config.rpcUrl, config.chain.chainId), {
         usdcAddress: config.chain.usdcAddress,
+        // #5132: the kit accepts a signed window longer than the demo
+        // merchant's, because it bounds the recovery search from the same
+        // forward-validity bound it enforces at acceptance.
+        acceptanceBoundSeconds: CDP_ACCEPTANCE_BOUND_SECONDS,
       }),
     }
     // §5, §12: the sales reporter and its outbox, only when a merchant key is

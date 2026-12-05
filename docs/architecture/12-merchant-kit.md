@@ -1083,8 +1083,20 @@ verify at 30 s, the upstream slot wait at 10 s (taken after verify, section
 When the chain-first read finds the authorization already used, the recovery
 that finds its transaction (`recoverUsedAuthorization` and its log-window scan
 in the core's `cdp-settlement.ts`) replaces verify and settle and is bounded in total at
-`SETTLE_RESOLVE_MS` (30 s), whatever `validAfter` the buyer chose; not found in
-time, the holder answers 503 `settlement_unknown` as for a lost settle answer.
+`SETTLE_RESOLVE_MS` (30 s). **The range it searches is the later of the signed
+`validAfter` and `validBefore - 1,200 s`, less a 150-block margin (#5132).** The
+kit refuses a `validBefore` more than 1,200 s ahead of its clock (the 300 s
+advertised timeout plus 900 s of slack), so every settle call it ever sent for
+the authorization was sent after `validBefore - 1,200 s`, and a transfer before
+that moment was not caused by this kit. The bound comes from the signed
+authorization alone, so it is the same on every presentation, after a release
+and after a restart; the range is about 900 blocks, well inside the 21,600-block
+cap, so it is searched in full. Not found in time, the holder answers 503
+`settlement_unknown` as for a lost settle answer. An authorization used on-chain
+before the range is refused, and the refusal says what is known — no transfer
+for it was found in the time this proxy could have settled it — never that it
+was not used to pay this merchant. That residual is accepted by the owner
+(2026-12-04).
 **Found and checked, the holder does not forward it** (amended by the review of
 #4893). This holder never sent that settlement, and the authorization is
 public in its calldata, so the request may be anyone's replay: another proxy on
@@ -1646,7 +1658,6 @@ is still encoded from the challenge itself, whose `error` stays the sentence
 | No payment header, route is a product | 402 | `payment_required`, with `message`; the challenge is in `PAYMENT-REQUIRED` | Yes, in `PAYMENT-REQUIRED` | No payment yet | Pay the challenge |
 | Payment header does not match the challenge (network, asset, `pay_to`, amount, product) | 402 | `payment_mismatch`, with `field` and `expected` when exactly one quoted option shares the payment's method, scheme and network | Yes | Rejected after funding if the agent had funded | Fix the field named; verify, then sweep the delegate |
 | The payment header cannot be read, or decodes without the payload fields | 402 | `payment_invalid`; when it decodes, `field` names the missing field (`payload`, `payload.authorization`, `payload.signature`, `payload.authorization.<field>`) and `next` says what to send | Yes | Rejected after funding if funded | Fix the field named; verify, then sweep the delegate |
-| The signed validity window (`validBefore - validAfter`) is longer than 42,600 s | 402 | `payment_invalid`, with `field: "payload.authorization.validAfter"`, `expected` (the longest window accepted, in seconds) and `next` (sign with a `validAfter` close to now) | Yes | Rejected after funding if funded | Sign with a `validAfter` close to now; verify, then sweep the delegate |
 | The facilitator rejects the payment at verify | 402 | `payment_invalid` | Yes | Rejected after funding if funded | Verify, then sweep the delegate |
 | Settle failed and the authorization is unused (the facilitator answered a definite failure, and no transfer is found on the chain) | 402 | `settle_failed` | Yes | Rejected after funding if funded | Verify, then sweep the delegate |
 | Route is not in the products file, including `GET /` | 404 | `unknown_route`, with `discovery_url` | No | Rejected after funding if paid | Read the products at `discovery_url`; verify, then sweep the delegate |
@@ -1702,7 +1713,7 @@ end of the table. The body's `error` field carries the outcome:
 | A forward for a known key (with a valid proof) and no upstream slot free within 10 s | 200 | `at_capacity_after_settlement`, with `retry_after_seconds: 10` and the challenge; no forward used, the nonce not retired |
 | The payment's three forwards all failed | 200 | `payment_exhausted` |
 | Any forward other than the reserving request's first (a retry, a stale takeover, a settlement found on the chain by a later request) without a valid `SIGN-IN-WITH-X` from the payer (section 6) | 200 | `payment_retry_needs_proof`, with the challenge; nothing forwarded, no forward used |
-| Header matches a known key but not its `authorizationDigest`, or the authorization was used in a transaction that did not pay this merchant | 402 | `payment_mismatch`: not this payment, so a refusal; the record is untouched |
+| Header matches a known key but not its `authorizationDigest`, or the authorization was used in a transaction that did not pay this merchant, or no transfer for it was found in the time this proxy could have settled it (a cancellation, a nonce spent elsewhere, or a transfer before `validBefore - 1,200 s`, #5132) | 402 | `payment_mismatch`: not this payment, so a refusal; the record is untouched. The chain refusal's `message` says what the search proved — no transfer found in that time — never that the authorization was not used to pay this merchant |
 | Payment settled for a different product | 200 | `payment_used_for_other_product` |
 | A settled payment whose re-presented body fails the body checks | 200 | `bad_request_after_settlement`, with the challenge, and `errors` when the failure is the product's `input_schema`; not forwarded, no forward used |
 | Settle outcome not yet known (`settling`, `settlement_unknown`, no `AuthorizationUsed` event yet) | 503 | `settlement_unknown`, with `Retry-After`: not settled, so a refusal; Haven's verify-then-sweep checks status before sweeping |

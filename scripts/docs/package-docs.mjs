@@ -813,6 +813,16 @@ export const GOVERNED_PACKAGE_DOCS = [
     // `free_routes[]` rows, the discovery `free_routes` row, the answer table's
     // free-route rows, the `started`/`free_forward` log lines and the `check`
     // output point at it.
+    // Re-verified 2026-12-05 (#5150): § "Running from source" now starts with
+    // `npm ci` and names Node 24 (`engines.node`), loads `.env` with
+    // `node --env-file` instead of a shell `source`, and says `PRODUCTS_FILE`
+    // and `PAYMENTS_DB` stay set; Quickstart step 5 says its "delete two lines"
+    // applies to the image and gains the `OPERATOR_CONTACT` row; § Settings
+    // names the same loader; `.env.example`'s header says it is not a shell
+    // file. The loader was measured: `node --env-file` and
+    // `docker run --env-file` read every variable in the shipped file to the
+    // same value, and the section's commands were run from a fresh clone to
+    // `/healthz`.
     'last-verified': '2026-12-05',
   },
   {

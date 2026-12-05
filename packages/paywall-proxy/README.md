@@ -58,8 +58,9 @@ Then:
    What you should see: the proxy starts, and its `started` log line lists your
    product ids under `products`.
 5. **Write the settings.** Copy [`.env.example`](.env.example) to `.env`. Docker
-   reads it with `--env-file`. Inside the image, the proxy refuses to start
-   without these:
+   reads it with `--env-file`; running from source, load it with
+   `node --env-file=.env` ([Running from source](#running-from-source)). Inside
+   the image, the proxy refuses to start without these:
 
    | Variable | Value |
    |---|---|
@@ -70,15 +71,18 @@ Then:
    | `CDP_API_KEY_ID`, `CDP_API_KEY_SECRET` | The keys from step 2. |
 
    Also set these. The proxy starts without them, but the pilot needs the first
-   two and every Haven buyer needs the third:
+   two, every Haven buyer needs the third, and a buyer whose paid call failed
+   needs the fourth:
 
    | Variable | Value |
    |---|---|
    | `HAVEN_MERCHANT_KEY`, `HAVEN_SALES_URL` | The Sales key from step 3, and Haven's dev API origin, `https://havenbackend-dev-8b95.up.railway.app`. Sales reporting is required for the pilot; it is optional only for a merchant that just wants to accept payments ([Sales reporting](#sales-reporting)). |
    | `PUBLIC_BASE_URL` | The public `https` origin the proxy is reached at. Without it the challenge names `http://` and the `Host` header, and a Haven agent will not pay a plain `http` origin. |
+   | `OPERATOR_CONTACT` | A URL or address a buyer can use to reach you. Without it the discovery document's `on_failure_after_settlement` term says you published no contact, so a buyer whose paid call failed has nowhere to go ([The discovery document](#the-discovery-document)). |
 
    Delete the `PRODUCTS_FILE` and `PAYMENTS_DB` lines: the image sets both
-   ([Run it as a container](#run-it-as-a-container)). Every other setting has a
+   ([Run it as a container](#run-it-as-a-container)). Running from source, keep
+   them ([Running from source](#running-from-source)). Every other setting has a
    default; [All settings](#all-settings) lists them.
 
    **Hosting on Railway?** Do not write a `.env` file. Put these settings in
@@ -614,8 +618,9 @@ plain HTTP request, and not through the payment tools.
 
 Copy [`.env.example`](.env.example) and fill it in. The proxy reads the process
 environment; it does not load a `.env` file itself. In the container, Docker's
-`--env-file .env` loads it; running from source, export the variables or let
-your process manager do it.
+`--env-file .env` loads it; running from source, `node --env-file=.env` loads it
+([Running from source](#running-from-source)). The file is not a shell file: do
+not `source` it.
 
 Required:
 
@@ -908,14 +913,53 @@ docker run --rm --env-file .env -v haven-kit-data:/data \
 
 ### Running from source
 
+The package requires Node 24 or newer (`engines.node` is `>=24`). From a fresh
+clone, install the workspace's dependencies before building: the build runs
+`tsup`, which a fresh clone does not have.
+
+```bash
+git clone https://github.com/d-hinders/Haven-AI.git
+cd Haven-AI
+npm ci
+npm run build -w packages/paywall-proxy
+export KIT="$PWD"
+```
+
+`npm ci` installs the whole workspace from `package-lock.json`. Without it the
+build stops at `sh: tsup: command not found`.
+
+Then put your settings and products file in a directory of their own and start
+the proxy from there. `.env.example` is not a shell file: do not `source` it or
+`.` it, because its values are unquoted and a shell reads
+`OPERATOR_NAME=Your Company` as a command. Load it with Node's own loader, which
+reads the file as written:
+
+```bash
+mkdir -p ~/haven-kit && cd ~/haven-kit
+cp "$KIT/packages/paywall-proxy/products.example.json" products.json
+cp "$KIT/packages/paywall-proxy/.env.example" .env
+# fill in .env and products.json
+```
+
+`PRODUCTS_FILE` and `PAYMENTS_DB` stay set when you run from source: the image
+sets them to `/config/products.json` and `/data/payments.sqlite`, and nothing
+else does. `.env.example`'s `./products.json` and `./payments.sqlite` are
+relative to the directory you start the proxy from, so they are the two files in
+`~/haven-kit` above.
+
 Before you start it, run `check` with the proxy stopped (see
 [Check the deployment before real traffic](#check-the-deployment-before-real-traffic)):
 it tells you whether the settings, the products file, the RPC, the Coinbase key
 and the Sales key work, and exits non-zero when one does not.
 
 ```bash
-npm run build -w packages/paywall-proxy
-node packages/paywall-proxy/dist/index.js
+node --env-file=.env "$KIT/packages/paywall-proxy/dist/index.js" check
+```
+
+Then start it:
+
+```bash
+node --env-file=.env "$KIT/packages/paywall-proxy/dist/index.js"
 ```
 
 Then check it:

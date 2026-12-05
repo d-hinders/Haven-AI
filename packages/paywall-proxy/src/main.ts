@@ -54,7 +54,7 @@ export interface StartOverrides {
   salesRetryDelaysMs?: readonly number[]
   /** Tests only: one attempt's limit before it counts as a timeout. */
   salesAttemptTimeoutMs?: number
-  /** Tests only: the outbox's replay interval (§5's 60 s in the deployment). */
+  /** Tests only: the outbox's replay base interval (§5's 60 s in the deployment; the wait doubles from it, capped at one hour). */
   salesOutboxReplayMs?: number
 }
 
@@ -107,7 +107,9 @@ export async function startProxy(env: Readonly<Record<string, string | undefined
     }
     // §5, §12: the sales reporter and its outbox, only when a merchant key is
     // configured. The outbox's own attempt is the core reporter with no inline
-    // resends, so the outbox's 60 s cadence is the retry.
+    // resends, so the outbox's cadence is the retry: it replays every 60 s at
+    // first, then at growing intervals capped at one hour, and keeps a record
+    // until it is 24 hours old (#5128).
     let sales: SalesReporter | undefined
     if (config.sales !== undefined) {
       const settings = config.sales

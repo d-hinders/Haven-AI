@@ -790,13 +790,24 @@ a record only after 3 confirmations, so a record sent straight after settlement
 usually gets that answer first) — with exponential backoff (1 s, 4 s, 16 s),
 each wait raised to the answer's `Retry-After` (capped at 60 s). After the last
 retry the reporter returns the outcome to its caller. A record still undelivered
-stays in the outbox, which a background task replays every 60 s; a record Haven
-accepts, or refuses for good, is removed from the outbox by key, so no restart
-sends it again. Any other 4xx is not retried: the record was refused, and the
-reporter logs `sales_report_refused` with the answer's status and code. That
-includes 429 (the 120-a-minute limit): the reporter does not resend it, so a
-consumer without an outbox (the demo merchant) loses that record, and #4898
-decides on purpose whether the proxy's outbox takes it. When the outbox is
+stays in the outbox, which a background task replays every 60 s at first, then
+at growing intervals — 2, 4, 8, 16 and 32 minutes, and every hour after that —
+until the record is 24 hours old; a record Haven accepts, or refuses for good,
+is removed from the outbox by key, so no restart sends it again. The outbox
+drops a record only after an attempt made by the running proxy finds it over 24
+hours old (`sales_outbox_gave_up`), so one record gets at most 40 replays in its
+24 hours. A record loaded from the file at startup is due at once, whatever its
+age and `attempts`, so a proxy that was stopped for longer than 24 hours still
+sends what it had queued (#5032). A 401 or a 403 from Haven's auth door — the
+key is missing, wrong or revoked, or Sales is turned off for the account — is
+not a refusal of the record: the outbox keeps it under the same 24-hour rule and
+sends it once the key is accepted. A 429 (the 120-a-minute limit) is kept the
+same way. A 401, 403 or 429 ends the pass: every remaining record would get the
+same answer, so they are not attempted and are not charged an attempt. The
+reporter does not resend a 429, so a consumer without an outbox (the demo
+merchant) loses that record. Any other 4xx is not retried by the reporter: the
+record was refused, and the reporter logs `sales_report_refused` with the
+answer's status and code; the proxy's outbox removes it. When the outbox is
 full the proxy keeps the records it has, logs `sales_outbox_full` for each
 record it cannot add, and the merchant must clear the cause (section 12).
 Haven's ingest is idempotent on chain, transaction hash and account, so a
@@ -1927,7 +1938,12 @@ What the merchant monitors:
 - **Sales reporting.** The outbox depth and `sales_report_refused` lines. The
   depth counts the records waiting for a replay — a record in its first delivery
   round is in the file but not counted — so a growing depth means Haven is not
-  receiving the sales; a refused record means its shape or key is wrong.
+  receiving the sales. A refused record with a 401 or 403 means the key is wrong
+  or Sales is off for the account, and the record is kept; a refused record with
+  any other status means its shape is wrong and it was dropped. The depth can
+  stay above zero for up to an hour after Haven recovers, because the wait
+  between replays grows to one hour, and `sales_outbox_gave_up.attempts` rises
+  to up to 40.
 - **Cost.** Coinbase facilitator usage against the 1,000 free transactions a
   month (section 10), and the upstream provider's spend.
 - **Money.** The receiving account's balance in Haven against the settled

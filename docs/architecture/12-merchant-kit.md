@@ -2309,7 +2309,9 @@ What the merchant monitors:
   hold up startup) logs a `sales_key` line with the state, `source:
   "startup_probe"` and the reason, and `setting: "HAVEN_MERCHANT_KEY"` when the
   key is refused; after that each sale report Haven answers about the key (a
-  401, a 403, or any other answer from the route) moves the state, with
+  401, a 403, an accepted record, or one of the route's own refusals of the
+  record: 400 `invalid_request`/`invalid_record`, 409 `sale_record_conflict`,
+  422 `no_payment_to_account`/`chain_mismatch`) moves the state, with
   `source: "sale_report"`, and a line is written only when it changes, so a key
   revoked while the proxy runs shows as `refused` at the next report. A 429 or
   no answer leaves it as it is (#5153). Then the outbox depth and

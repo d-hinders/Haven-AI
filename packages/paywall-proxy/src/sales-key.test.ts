@@ -64,6 +64,13 @@ describe('the Sales key state (#5153)', () => {
     expect(stateFromReport({ outcome: 'refused', status: 401, code: null, attempts: 1 })).toBe('refused')
     expect(stateFromReport({ outcome: 'refused', status: 403, code: 'sales_off', attempts: 1 })).toBe('sales_off')
     expect(stateFromReport({ outcome: 'refused', status: 422, code: 'no_payment_to_account', attempts: 1 })).toBe('accepted')
+    expect(stateFromReport({ outcome: 'refused', status: 422, code: 'chain_mismatch', attempts: 1 })).toBe('accepted')
+    expect(stateFromReport({ outcome: 'refused', status: 409, code: 'sale_record_conflict', attempts: 1 })).toBe('accepted')
+    expect(stateFromReport({ outcome: 'refused', status: 400, code: 'invalid_record', attempts: 1 })).toBe('accepted')
+    // An answer that is not Haven's route: a wrong HAVEN_SALES_URL says nothing about the key.
+    expect(stateFromReport({ outcome: 'refused', status: 404, code: 'not_found', attempts: 1 })).toBeUndefined()
+    expect(stateFromReport({ outcome: 'refused', status: 400, code: 'bad_request', attempts: 1 })).toBeUndefined()
+    expect(stateFromReport({ outcome: 'refused', status: 422, code: 'unprocessable', attempts: 1 })).toBeUndefined()
     // A 429 says nothing about the key, even with Haven's own error_code on it.
     expect(stateFromReport({ outcome: 'refused', status: 429, code: 'rate_limited', attempts: 1 })).toBeUndefined()
     expect(stateFromReport({ outcome: 'refused', status: 404, code: null, attempts: 1 })).toBeUndefined()
@@ -91,6 +98,16 @@ describe('the Sales key state (#5153)', () => {
       ['accepted', 'sale_report'],
     ])
     expect(lines[1]).toMatchObject({ setting: 'HAVEN_MERCHANT_KEY', reason: SALES_KEY_REFUSED_REASON })
+  })
+
+  it('keeps a report\'s answer when a probe that got no answer about the key returns after it', () => {
+    const tracker = createSalesKeyTracker(() => {})
+    tracker.fromReport({ outcome: 'accepted', status: 201, attempts: 1 })
+    tracker.fromProbe({ state: 'not_verified', checkStatus: 'not verified', reason: 'rate limited' })
+    expect(tracker.state()).toBe('accepted')
+    // A probe that did get an answer about the key still counts.
+    tracker.fromProbe({ state: 'refused', checkStatus: 'fail', reason: SALES_KEY_REFUSED_REASON })
+    expect(tracker.state()).toBe('refused')
   })
 
   it('starts as not verified, then logs the probe\'s answer and shows it in /healthz: accepted', async () => {

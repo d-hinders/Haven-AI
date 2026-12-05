@@ -153,11 +153,11 @@ export function createSalesReporter(deps: SalesReporterDeps): SalesReporter {
         ...(deps.attemptTimeoutMs !== undefined ? { attemptTimeoutMs: deps.attemptTimeoutMs } : {}),
         log: (event, fields) => log(event, fields),
       })
-      deps.onOutcome?.(outcome)
       // Shutdown: the record is in the outbox and the next proxy replays it.
       // Writing to a closed store or a stopped outbox would only corrupt what is
       // already durable.
       if (stopped) return
+      deps.onOutcome?.(outcome)
       if (outcome.outcome === 'accepted') {
         await store.markSaleReported(key)
         await outbox.remove(key, 'accepted')

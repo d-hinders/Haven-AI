@@ -948,9 +948,10 @@ What each line means:
 Run it with the proxy stopped: the store check takes the same exclusive lock the
 proxy takes, so a running proxy makes it fail. The check makes no call that can
 move money or settle (no verify, no settle, no sale record), and it never prints
-a secret or an error's message. A failing line ends with what to look at, in
-the kit's own words: which setting to check, or what this machine must be able
-to reach.
+a secret or an error's message. A line that failed because something did not
+answer or could not be read keeps the error's class and adds, in the kit's own
+words, what to check next: which setting, or what this machine must be able to
+reach.
 
 `GET /healthz` is a different thing: it is the running proxy's readiness probe.
 `check` is what you run before you start it.
@@ -1113,7 +1114,7 @@ Then check it:
 
 ```bash
 curl -s http://127.0.0.1:8080/healthz
-# {"status":"ok","network":"eip155:84532"}
+# {"status":"ok","commit":"<the build's commit>","network":"eip155:84532"}
 # with HAVEN_MERCHANT_KEY set, it also carries "sales":{"reporting":"accepted","outbox_depth":0}
 # ("reporting" is what Haven said about the key: accepted, refused,
 #  Sales off for the account, or not verified)

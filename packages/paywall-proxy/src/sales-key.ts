@@ -138,19 +138,32 @@ export async function probeSalesKey(
 }
 
 /**
+ * The refusals Haven's ingest route gives a record after it has accepted the
+ * key (`packages/backend/src/modules/transactions/merchant-sales.ts` and the
+ * route's schema validation): the status and its `error_code`. A refusal with
+ * any other pair — such as a 404 `not_found` from an origin that is not
+ * Haven's API — says nothing about the key.
+ */
+const REFUSALS_AFTER_AUTH: Readonly<Record<number, ReadonlySet<string>>> = {
+  400: ACCEPTED_KEY_CODES,
+  409: new Set(['sale_record_conflict']),
+  422: new Set(['no_payment_to_account', 'chain_mismatch']),
+}
+
+/**
  * The state a sale report's answer settles, or `undefined` when the report got
  * no answer that says anything about the key. A 401 or 403 is Haven's auth
- * door (#5128); any other answer from Haven's route — accepted, or a refusal of
- * the record itself — means the key was accepted.
+ * door (#5128); an accepted record, or one of the route's own refusals of the
+ * record (`REFUSALS_AFTER_AUTH`), means the key was accepted.
  */
 export function stateFromReport(outcome: SaleReportOutcome): SalesKeyState | undefined {
   if (outcome.outcome === 'accepted') return 'accepted'
   if (outcome.outcome === 'refused') {
     if (outcome.status === 401) return 'refused'
     if (outcome.status === 403) return 'sales_off'
-    if (outcome.status === 429) return undefined
     // Haven's route refused the record with its own error_code: the key got past auth.
-    if (outcome.code !== null) return 'accepted'
+    const codes = REFUSALS_AFTER_AUTH[outcome.status]
+    if (codes !== undefined && outcome.code !== null && codes.has(outcome.code)) return 'accepted'
   }
   return undefined
 }
@@ -189,6 +202,9 @@ export function createSalesKeyTracker(log: LogFn): SalesKeyTracker {
   return {
     state: () => current,
     fromProbe(answer) {
+      // A report that answered while the probe was in flight (an outbox replay
+      // on a restart) is newer than a probe that got no answer about the key.
+      if (answer.state === 'not_verified' && current !== 'not_verified') return
       set(answer.state, 'startup_probe', answer.reason)
     },
     fromReport(outcome) {

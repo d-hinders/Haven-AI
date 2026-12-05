@@ -11,6 +11,14 @@ money lands in the merchant's own Sales account.
 Read [What the kit cannot do yet](#what-the-kit-cannot-do-yet) first: it lists,
 in one place, what this release cannot do.
 
+**This page may be newer than your image.** The README on `dev` describes the
+newest `dev-` image. A `pilot-` image is built only at each release, so this page can describe a feature your image does not have
+yet, and an image refuses a products file that uses a field it does not know.
+Read the README and the example files that belong to your image instead:
+[The files that match your image](#the-files-that-match-your-image) says where.
+Where it matters, a feature's own section names the first image that carries
+it.
+
 You need:
 
 1. A Haven account with Sales turned on, to receive into. This release runs on
@@ -64,6 +72,11 @@ Then:
    ```
 
    `<short-sha>` is the tag you pin ([Which tag to pin](#which-tag-to-pin)).
+   An image older than `dev-44b1e80`, `pilot-48a6ea0` among them, does not
+   carry its examples: it answers `Unknown command`, exits 2 and leaves an empty
+   `products.json`. Delete that file and take the files from the repository at
+   the image's commit instead
+   ([The files that match your image](#the-files-that-match-your-image)).
    Running from source, copy [`products.example.json`](products.example.json)
    instead. Then set your routes, prices and descriptions
    ([The products file](#the-products-file)).
@@ -77,7 +90,9 @@ Then:
      example-settings > .env
    ```
 
-   Running from source, copy [`.env.example`](.env.example) instead. Docker
+   For an image older than `dev-44b1e80`, take `.env.example` from the same
+   commit as the products file. Running from source, copy
+   [`.env.example`](.env.example) instead. Docker
    reads it with `--env-file`; running from source, load it with
    `node --env-file=.env` ([Running from source](#running-from-source)). Inside
    the image, the proxy refuses to start without these:
@@ -550,8 +565,8 @@ different order are treated as different and refused.
 
 **An older image refuses the field.** `path_parameters` is a new field under
 `version: 1`, so an older proxy image given a file that carries it refuses
-startup (it refuses an unknown field). Upgrade the image before you add a
-declaration.
+startup (it refuses an unknown field). Images from `dev-6533046` on read it;
+`pilot-48a6ea0` does not. Upgrade the image before you add a declaration.
 
 **What the proxy does not promise.** The refused values are a list, not a
 promise about your API. An upstream that decodes a path twice or strips `;`
@@ -671,7 +686,8 @@ small has been settled in a test, so treat it as untested.
 
 **The file shape.** `free_routes` is a new top-level key under `version: 1`, so
 an older proxy image given a file that carries it refuses startup (it refuses an
-unknown top-level field). Upgrade the image before you add free routes.
+unknown top-level field). Images from `dev-fb3611c` on read it;
+`pilot-48a6ea0` does not. Upgrade the image before you add free routes.
 
 **What a free call answers.** Your upstream's own status and body, except that
 an upstream 401, 402 or 403 is answered by the proxy itself with 502
@@ -930,31 +946,60 @@ The `docker run` command is step 7 of the
 Every command in this README writes the tag as `dev-<short-sha>`. This is the
 one rule for what to put there:
 
-- **Pin a tag, not `dev`.** A moving tag pulls config-breaking changes into your
-  container on restart. `dev` moves on every publish and is not for a
-  deployment.
-- **Before the kit's first production release, pin the newest
-  `dev-<short-sha>`,** against Haven's dev environment. `<short-sha>` is the
-  short commit hash in the tag's name.
-- **Once a `pilot-<short-sha>` tag exists, pin the newest one** in place of
-  `dev-<short-sha>`. It arrives with that first release.
+- **Pin a tag with a commit in its name, not `dev` or `pilot`.** Those two move:
+  `dev` whenever a change to the kit is merged to `dev`, `pilot` at each
+  release. A moving tag pulls config-breaking changes into your container on
+  restart.
+- **Pin the newest `pilot-<short-sha>` tag when the registry lists one;
+  otherwise the newest `dev-<short-sha>`.** A `pilot-` image is built at each
+  release, a `dev-` image whenever the kit changes on `dev`, so a newer `dev-`
+  tag is normal and does not change the rule.
+
+`<short-sha>` is the commit the image was built from, shortened to seven
+characters. The image's `org.opencontainers.image.revision` label carries the
+full hash (below).
 
 The tags are listed on the
 [package page](https://github.com/d-hinders/Haven-AI/pkgs/container/haven-paywall-proxy),
-but that page does not order them by date. This prints the newest one, using
-the registry's public API and `docker buildx`:
+but that page does not order them by date. This prints the tag the rule names,
+using the registry's public API and `docker buildx`:
 
 ```bash
 IMG=ghcr.io/d-hinders/haven-paywall-proxy
 TOKEN=$(curl -s "https://ghcr.io/token?scope=repository:d-hinders/haven-paywall-proxy:pull" | sed -E 's/.*"token":"([^"]+)".*/\1/')
-for t in $(curl -s -H "Authorization: Bearer $TOKEN" https://ghcr.io/v2/d-hinders/haven-paywall-proxy/tags/list | grep -oE '"(dev|pilot)-[0-9a-f]+"' | tr -d '"'); do
+TAGS=$(curl -s -H "Authorization: Bearer $TOKEN" https://ghcr.io/v2/d-hinders/haven-paywall-proxy/tags/list | grep -oE '"(dev|pilot)-[0-9a-f]+"' | tr -d '"')
+KIND=dev; printf '%s\n' $TAGS | grep -q '^pilot-' && KIND=pilot
+for t in $(printf '%s\n' $TAGS | grep "^$KIND-"); do
   printf '%s %s\n' "$(docker buildx imagetools inspect "$IMG:$t" --format '{{ .Image.Created }}')" "$t"
 done | sort | tail -1
 ```
 
 It prints the build time and the tag, for example
-`2026-11-23 13:03:09.085608048 +0000 UTC dev-b9657c0`. When a `pilot-` tag is listed,
-prefer the newest `pilot-` tag over a newer `dev-` one.
+`2026-11-26 11:42:35.540553599 +0000 UTC pilot-48a6ea0`. It looks at `dev-`
+tags only when no `pilot-` tag is listed. If it prints nothing, the tag list
+could not be read: pick the tag from the package page by the rule above.
+
+### The files that match your image
+
+The README, `products.example.json` and `.env.example` on `dev` belong to the
+newest `dev-` image. For any other image, use the ones from the commit it was
+built from:
+
+- **From `dev-44b1e80` on, the image prints its own examples:**
+  `example-products` and `example-settings` (quickstart steps 4 and 5).
+- **For any image, the repository at the image's commit** holds all three. The
+  commit is the `<short-sha>` in the tag's name, so no Docker command is
+  needed:
+
+  ```
+  https://github.com/d-hinders/Haven-AI/tree/<short-sha>/packages/paywall-proxy
+  ```
+
+  For `pilot-48a6ea0` that is
+  `https://github.com/d-hinders/Haven-AI/tree/48a6ea0/packages/paywall-proxy`.
+  Follow that README for that image's products file, settings and commands.
+  Keep the tag rule and the script from this page: an older README's script
+  can print a `dev-` tag while a `pilot-` tag is listed.
 
 **Read the commit inside the image.** Images from `dev-b9657c0` on carry
 `org.opencontainers.image.revision`, the commit they were built from, beside
@@ -965,8 +1010,8 @@ docker inspect ghcr.io/d-hinders/haven-paywall-proxy:dev-<short-sha> \
   --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}'
 ```
 
-The image prints the same commit, so a merchant who reports a problem can name
-the build without `docker inspect`:
+From `dev-44b1e80` on, the image prints the same commit, so a merchant who
+reports a problem can name the build without `docker inspect`:
 
 ```bash
 docker run --rm ghcr.io/d-hinders/haven-paywall-proxy:dev-<short-sha> --version
@@ -1007,7 +1052,8 @@ docker run --rm --env-file .env -v haven-kit-data:/data \
 `example-settings`, `--version` and `--help`. The last four read no setting and
 open no store, so they run without `--env-file` or a volume.
 
-`dev-<short-sha>` is the tag you pin ([Which tag to pin](#which-tag-to-pin)).
+Put the tag you pin in place of `dev-<short-sha>` ([Which tag to pin](#which-tag-to-pin)).
+An image older than `dev-44b1e80` answers only `check` and `report-sale`.
 
 ### Running from source
 

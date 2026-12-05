@@ -73,7 +73,10 @@ async function run(): Promise<void> {
   let pending: NodeJS.Signals | undefined
   const stop = (signal: NodeJS.Signals): void => {
     if (proxy === undefined) {
-      pending ??= signal
+      // A second signal during startup does not wait for it: exit now, as
+      // before #5156.
+      if (pending !== undefined) process.exit(1)
+      pending = signal
       return
     }
     void proxy.close({ signal }).then(() => process.exit(0))

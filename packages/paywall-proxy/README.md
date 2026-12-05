@@ -171,8 +171,9 @@ Then:
 
      Set `PUBLIC_BASE_URL` to the `https://….trycloudflare.com` address the
      last command prints, and `CLIENT_IP_HEADER=CF-Connecting-IP`, then recreate
-     the proxy container (`docker rm -f haven-paywall-proxy`, the `docker run`
-     above, then `docker network connect` again). The address changes every time
+     the proxy container (`docker stop haven-paywall-proxy && docker rm
+     haven-paywall-proxy`, the `docker run` above, then `docker network connect`
+     again). The address changes every time
      the tunnel starts, so update `PUBLIC_BASE_URL` and recreate the proxy each
      time. The tunnel works only while your machine runs: use it to test, never
      for real traffic.
@@ -885,9 +886,12 @@ so a configured secret is never printed. A refused start happens before that,
 and its messages name variables, never their values.
 
 **Stopping.** A stop logs `stopping` (`signal`, `in_flight`, `drain_limit_s`)
-and then `stopped` (`cut_at_limit`, and `still_open` when calls were cut)
+and then `stopped` (`cut_at_limit`, and `still_open` when calls were cut: those
+whose handler had not finished when the proxy let go)
 ([Stopping the proxy](#stopping-the-proxy)). A `stopped` line with
-`cut_at_limit` above 0 names paid calls that may need a retry.
+`cut_at_limit` above 0 counts calls that may be owed a retry; the
+`upstream_failed_after_settlement` lines name the paid ones. A request handler
+that fails during a stop logs `stop_handler_error` with the error's class.
 
 The `started` line carries `products` (the ids) and, when the products file
 lists free routes, `free_routes`: one entry per route with its `route`,
@@ -1141,25 +1145,33 @@ On `SIGTERM`, `SIGINT` or `SIGHUP` (`docker stop`, Ctrl-C, a closed terminal, a
 process manager), the proxy:
 
 1. stops taking new connections;
-2. lets every call in flight finish, a paid one included, for up to its *drain
-   limit*: the 110 s a paid call can spend before its upstream call (the chain
+2. lets every call in flight finish, a paid one included, and sends each answer
+   whole, even to a slow reader, for up to its *drain limit*: the 110 s a paid call can spend before its upstream call (the chain
    read, verify, the wait for an upstream slot, settle and the settle search)
    plus `UPSTREAM_TIMEOUT_MS`. That is 290 s with the default upstream timeout,
    and a lower `UPSTREAM_TIMEOUT_MS` shortens it;
 3. exits 0.
 
 It logs `stopping`, with `signal`, `in_flight` and `drain_limit_s`, when the
-stop begins, and `stopped`, with `cut_at_limit`, when it ends. A request that
-arrives on an already open connection during the drain is answered 503
-`stopping` with `Retry-After: 5`, before any payment, and that connection is
-closed.
+stop begins, and `stopped`, with `cut_at_limit`, when it ends. Open
+connections with nothing in progress are closed when the stop begins. A request
+sent on a connection that was still answering is answered 503 `stopping` with
+`Retry-After: 5`, before any payment, and that connection is closed.
 
 A call still open at the drain limit is cut, and `cut_at_limit` counts it. A
 paid call cut while it waits on its upstream is recorded failed
 (`upstream_failed_after_settlement` with `reason: "buyer_disconnected"`), as when
 a buyer goes away, so its buyer can get the call with the same payment and a
-`SIGN-IN-WITH-X` proof ([Who can pay](#who-can-pay)). A second signal while the
-proxy drains cuts what is left at once.
+`SIGN-IN-WITH-X` proof ([Who can pay](#who-can-pay)).
+
+A second signal while the proxy drains cuts what is left at once, without
+waiting for the drain limit. A paid call cut that way while its payment is still
+settling is left as after a crash: the stopped proxy cannot know whether the
+transfer landed, so the record stays `settling` and the `stopped` line counts
+it in `still_open`. The next proxy resolves it from the chain when the buyer
+presents the payment again, and the buyer then gets the call with a
+`SIGN-IN-WITH-X` proof ([Who can pay](#who-can-pay)). Send one signal and let
+the drain run, unless you mean to cut.
 
 **Give the host that long.** A host that kills the container before the drain
 ends cuts the calls in flight anyway, and no `stopped` line is written:
@@ -1406,8 +1418,11 @@ Use the same tag as your Dockerfile ([Which tag to pin](#which-tag-to-pin)).
 
 **Redeploys.** Railway does not run two deployments of a service with a volume
 at once: it stops the old container before starting the new one, so the store
-lock is never contended, and a redeploy has a short window with no container
-serving (Railway's healthcheck documentation, checked 2026-11-23). On
+lock is never contended, and a redeploy has a window with no container
+serving (Railway's healthcheck documentation, checked 2026-11-23). With
+`RAILWAY_DEPLOYMENT_DRAINING_SECONDS` set, that window lasts as long as the
+longest call still in flight, up to the drain limit: the old container stops
+taking connections at `SIGTERM` and holds the store until its calls are done. On
 2026-11-26 a second deploy on the same volume started cleanly, but the first
 deploy was the `check` run, which had already exited: taking the lock over from
 a running proxy is still untested. A buyer's call in that window gets a
@@ -1647,7 +1662,7 @@ readable body, so Haven never reads a payment that reached you as rejected.
 | A free route is at its rate across all callers | 429 | `free_route_rate_limited`, with `retry_after_seconds` and `Retry-After` |
 | Too many free forwards from one address | 429 | `rate_limited` |
 | The free forwards in flight are at the cap | 503 | `free_at_capacity`, with `retry_after_seconds` and `Retry-After` |
-| The proxy is stopping, and the request came on an already open connection | 503 | `stopping`, with `message` and `Retry-After`; the connection is closed |
+| The proxy is stopping, and the request came on a connection that was still answering | 503 | `stopping`, with `message` and `Retry-After`; the connection is closed |
 | A free call's upstream refused the merchant's key (401, 402, 403) | 502 | `free_upstream_auth_refused` |
 | A free call's upstream failed, timed out or answered 407 | 502 | `free_upstream_failed` |
 | The product has an `input_schema` and the body fails it (not JSON, not sent as JSON, or a schema rule) | 400 | `invalid_request_body`, with `errors` |

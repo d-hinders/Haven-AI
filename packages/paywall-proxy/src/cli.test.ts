@@ -18,7 +18,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { buildVersion } from './build.js'
 import { resolveBuildCommit } from './build-commit.js'
 import { runChecks } from './check.js'
@@ -35,6 +35,12 @@ const require = createRequire(import.meta.url)
 const tsupBin = join(dirname(require.resolve('tsup/package.json')), 'dist/cli-default.js')
 
 const dirs: string[] = []
+
+// Every case here spawns `node` on the built bundle, about 1 s a process on a
+// quiet machine, and some cases spawn four. Under preflight's load the 5 s
+// default timed out `the commands that need no configuration` (#5156's first
+// preflight), so the file's cases get the time their processes take.
+vi.setConfig({ testTimeout: 30_000 })
 
 beforeAll(() => {
   execFileSync(process.execPath, [tsupBin], {

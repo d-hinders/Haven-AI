@@ -6,7 +6,8 @@
  * come up half-configured.
  */
 import { statSync } from 'node:fs'
-import { createServer, type Server } from 'node:http'
+import { createServer, type Server, type ServerResponse } from 'node:http'
+import { Server as NetServer, type Socket } from 'node:net'
 import {
   CDP_ACCEPTANCE_BOUND_SECONDS,
   CDP_CALL_TIMEOUT_MS,
@@ -250,26 +251,64 @@ export async function startProxy(env: Readonly<Record<string, string | undefined
       ...(overrides.limits ? { limits: overrides.limits } : {}),
       ...(overrides.now ? { now: overrides.now } : {}),
     })
-    // #5156: every request's handler, until it has written its answer and its
-    // record. A stop waits for these, not for sockets: a cut buyer's handler
-    // still has a failure to record.
+    // #5156: every request, until its handler has settled (its record written)
+    // AND its answer has left the process (`finish`: the last byte handed to the
+    // operating system). A stop waits for both: a handler that has returned may
+    // still have megabytes of a paid answer queued for a slow reader, and a cut
+    // buyer's handler still has a failure to record.
     const inFlight = new Set<Promise<void>>()
+    // The connections, and which of them is answering a request now, so a stop
+    // can end the idle ones and leave the busy ones until their answer is out.
+    const sockets = new Set<Socket>()
+    const answering = new Map<Socket, ServerResponse>()
     let stopping = false
     let closing: Promise<void> | undefined
     let cutNow: (() => void) | undefined
     const drainMs = overrides.drainLimitMs ?? drainLimitMs(config.upstreamTimeoutMs, overrides.limits?.upstreamSlotWaitMs)
     const server = createServer((req, res) => {
       if (stopping) {
-        // A new request on a kept-alive connection while the proxy drains: it
-        // has paid nothing here yet, so it is told to come back, and the
-        // connection is closed after the answer.
+        // A new request on a kept-alive connection that was still answering
+        // when the stop began: it has paid nothing here yet, so it is told to
+        // come back, and the connection is closed after the answer.
+        const socket = req.socket
+        answering.set(socket, res)
+        res.once('finish', () => {
+          if (answering.get(socket) === res) answering.delete(socket)
+        })
         res.writeHead(503, { 'content-type': 'application/json', 'retry-after': '5', connection: 'close' })
         res.end(JSON.stringify({ error: 'stopping', message: 'The proxy is stopping. Try again in a moment.' }))
         return
       }
-      // No catch: a handler that throws still takes the process down, as before #5156.
-      const call: Promise<void> = handler(req, res).finally(() => inFlight.delete(call))
+      const socket = req.socket
+      answering.set(socket, res)
+      const answered = new Promise<void>((resolveAnswered) => {
+        res.once('finish', () => resolveAnswered())
+        res.once('close', () => resolveAnswered())
+      }).then(() => {
+        if (answering.get(socket) === res) answering.delete(socket)
+        // During a stop, a kept-alive connection is ended once its answer is
+        // out and it has no next request to answer: `end()` sends what is
+        // queued, then closes.
+        if (stopping && !answering.has(socket)) socket.end()
+      })
+      const handled = handler(req, res).catch((err: unknown) => {
+        // Outside a stop a handler that throws still takes the process down,
+        // as before #5156. During a stop the drain is waiting on it, so it is
+        // logged instead of lost.
+        if (!stopping) throw err
+        log('stop_handler_error', { error: err instanceof Error ? err.name : 'UnknownError' })
+      })
+      const call: Promise<void> = Promise.all([handled, answered])
+        .then(() => undefined)
+        .finally(() => inFlight.delete(call))
       inFlight.add(call)
+    })
+    server.on('connection', (socket: Socket) => {
+      sockets.add(socket)
+      socket.once('close', () => {
+        sockets.delete(socket)
+        answering.delete(socket)
+      })
     })
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject)
@@ -355,9 +394,13 @@ export async function startProxy(env: Readonly<Record<string, string | undefined
           stopping = true
           const open = inFlight.size
           log('stopping', { ...(options?.signal !== undefined ? { signal: options.signal } : {}), in_flight: open, drain_limit_s: Math.ceil(drainMs / 1000) })
-          // Stop listening; idle kept-alive connections close now, busy ones
-          // after their answer (Node closes idle connections on close()).
-          server.close()
+          // Stop listening. Not `server.close()`: in Node 24 it also destroys
+          // the connections it judges idle, and a connection whose handler has
+          // returned can still be writing a paid answer (#5156 review). The
+          // idle ones are ended here instead, and each busy one when its
+          // answer is out (above).
+          NetServer.prototype.close.call(server)
+          for (const socket of sockets) if (!answering.has(socket)) socket.end()
           const drained = Promise.allSettled([...inFlight]).then(() => 'drained' as const)
           let timer: NodeJS.Timeout | undefined
           const limit = new Promise<'limit'>((resolveLimit) => {
@@ -369,17 +412,20 @@ export async function startProxy(env: Readonly<Record<string, string | undefined
             clearTimeout(timer)
             let cut = 0
             if (how === 'limit' && inFlight.size > 0) {
+              // Every request not yet fully answered: still waiting on its
+              // upstream, or still sending its answer.
               cut = inFlight.size
               // Cutting the buyer's connection aborts its upstream call; the
               // handler then records the payment failed (buyer_disconnected),
               // so it gets a moment before the store closes.
-              server.closeAllConnections()
+              for (const socket of sockets) socket.destroy()
               await Promise.race([
                 Promise.allSettled([...inFlight]),
                 new Promise((r) => setTimeout(r, CUT_GRACE_MS).unref()),
               ])
             }
-            server.closeAllConnections()
+            // Every answer is out (or was cut): end what is left, gracefully.
+            for (const socket of sockets) socket.end()
             log('stopped', { cut_at_limit: cut, ...(cut > 0 ? { still_open: inFlight.size } : {}) })
             finish()
           })

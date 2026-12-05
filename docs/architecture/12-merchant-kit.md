@@ -2231,14 +2231,21 @@ What the merchant runs:
   replica on the same store. A stop (`SIGTERM`, `SIGINT` or `SIGHUP`, #5156)
   stops taking connections and waits for every request handler in flight for
   up to the drain limit: the holder's 110 s worst case before the upstream call
-  plus `UPSTREAM_TIMEOUT_MS`, 290 s by default, so a call that started before
-  the signal ends with its own answer and its own record. At the limit it cuts
-  what is left; a paid call cut while waiting on its upstream is recorded
+  plus `UPSTREAM_TIMEOUT_MS`, 290 s by default, and for each answer to have
+  left the process (`finish`), so a call that started before the signal ends
+  with its own answer, sent whole, and its own record. It does not use
+  `server.close()`, which in Node 24 also destroys connections it judges idle,
+  among them one still writing a paid answer; it stops listening, ends idle
+  connections, and ends each busy one when its answer is out. At the limit it
+  cuts what is left; a paid call cut while waiting on its upstream is recorded
   `failed` (`buyer_disconnected`), never left `forwarding`, which is what the
   stop before #5156 did (measured: the buyer saw the socket close and the
   record stayed `forwarding`). It logs `stopping` and `stopped`
-  (`cut_at_limit`); a second signal cuts at once; a request on an open
-  connection during the drain gets 503 `stopping`. The process holds the lock
+  (`cut_at_limit`, `still_open`). A second signal cuts at once; a paid call cut
+  that way while still settling stays `settling`, as after a crash, and the
+  next proxy resolves it from the chain (section 6, *Restart and crash
+  answers*). A request on a connection that was still answering when the stop
+  began gets 503 `stopping`. The process holds the lock
   until it exits, so the host must wait that long before it kills it
   (`docker run --stop-timeout 300`; Railway's `RAILWAY_DEPLOYMENT_DRAINING_SECONDS`,
   default 0), and a replacement started during the drain exits with the locked

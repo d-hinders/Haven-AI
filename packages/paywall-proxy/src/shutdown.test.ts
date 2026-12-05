@@ -61,6 +61,7 @@ describe('a stop lets a paid call in flight finish', () => {
     const got = await answer
     expect(got).toMatchObject({ ok: true, status: 200 })
     expect((await storedState(h, keyOf(paid)))?.state).toBe('delivered')
+    expect(events(h, 'payment_delivered')).toHaveLength(1)
     expect(events(h, 'stopping')).toEqual([{ event: 'stopping', signal: 'SIGTERM', in_flight: 1, drain_limit_s: 5 }])
     expect(events(h, 'stopped')).toEqual([{ event: 'stopped', cut_at_limit: 0 }])
   })
@@ -105,32 +106,114 @@ describe('a stop lets a paid call in flight finish', () => {
     expect((await answer).ok).toBe(true)
   })
 
-  it('a request arriving on a kept-alive connection while the proxy drains gets 503 stopping and the connection is closed', async () => {
+  it('a request sent on a connection that is still answering when the stop begins gets 503 stopping, and the connection is closed', async () => {
     h = await startHarness({ upstream: { delayMs: 400 }, overrides: { drainLimitMs: 5_000 } })
-    const { answer } = await startPaidCall(h)
-    // A second connection, mid-request when the stop begins: its headers are
-    // sent before close(), so Node has not yet dispatched it as idle; its end
-    // arrives during the drain.
-    const port = new URL(h.base).port
-    const socket = connect(Number(port), '127.0.0.1')
+    const paid = await newBuyer().pay(h, CHAT_PATH, chatRequest())
+    const port = Number(new URL(h.base).port)
+    const socket = connect(port, '127.0.0.1')
     await new Promise<void>((resolve) => socket.once('connect', () => resolve()))
     let received = ''
     socket.on('data', (d: Buffer) => {
       received += d.toString('utf8')
     })
     const ended = new Promise<void>((resolve) => socket.once('close', () => resolve()))
-    socket.write('GET /healthz HTTP/1.1\r\nHost: x\r\n')
-    await new Promise((r) => setTimeout(r, 50))
+    socket.write(
+      `POST ${CHAT_PATH} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\ncontent-type: application/json\r\npayment-signature: ${paid.header}\r\ncontent-length: ${Buffer.byteLength(CHAT_BODY)}\r\n\r\n${CHAT_BODY}`,
+    )
+    await until(() => h!.upstream.seen.length === 1)
     const closed = h.proxy.close()
     await until(() => events(h!, 'stopping').length === 1)
-    socket.write('\r\n')
+    socket.write('GET /healthz HTTP/1.1\r\nHost: x\r\n\r\n')
     await ended
     await closed
-    expect(received).toMatch(/^HTTP\/1\.1 503/)
-    expect(received).toMatch(/connection: close/i)
-    expect(received).toContain('"error":"stopping"')
+    const answers = received.split(/(?=HTTP\/1\.1 )/)
+    expect(answers).toHaveLength(2)
+    expect(answers[0]).toMatch(/^HTTP\/1\.1 200/)
+    expect(answers[1]).toMatch(/^HTTP\/1\.1 503/)
+    expect(answers[1]).toMatch(/connection: close/i)
+    expect(answers[1]).toContain('"error":"stopping"')
+    expect((await storedState(h, keyOf(paid)))?.state).toBe('delivered')
+  })
+
+  it('a connection that is idle when the stop begins is closed, and answers nothing more', async () => {
+    h = await startHarness({ upstream: { delayMs: 400 }, overrides: { drainLimitMs: 5_000 } })
+    const { answer } = await startPaidCall(h)
+    const port = Number(new URL(h.base).port)
+    // Accepted by the proxy before the stop: a connection still in the
+    // listener's queue when it closes is refused by the system instead.
+    const accepted = new Promise<void>((resolve) => h!.proxy.server.once('connection', () => resolve()))
+    const idle = connect(port, '127.0.0.1')
+    await accepted
+    let reset = false
+    idle.on('error', () => {
+      reset = true
+    })
+    const idleClosed = new Promise<void>((resolve) => idle.once('close', () => resolve()))
+    await h.proxy.close()
+    await idleClosed
+    expect(reset).toBe(false)
     expect((await answer).ok).toBe(true)
   })
+
+  it('a large paid answer to a slow reader is sent whole before the stop ends, and its record says delivered', async () => {
+    const big = JSON.stringify({ choices: [{ message: { content: 'x'.repeat(4_500_000) } }] })
+    h = await startHarness({ upstream: { delayMs: 300, body: big }, overrides: { drainLimitMs: 10_000 } })
+    const paid = await newBuyer().pay(h, CHAT_PATH, chatRequest())
+    const port = Number(new URL(h.base).port)
+    const socket = connect(port, '127.0.0.1')
+    await new Promise<void>((resolve) => socket.once('connect', () => resolve()))
+    let bytes = 0
+    socket.on('data', (d: Buffer) => {
+      bytes += d.length
+    })
+    socket.pause()
+    const ended = new Promise<void>((resolve) => socket.once('close', () => resolve()))
+    socket.write(
+      `POST ${CHAT_PATH} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\ncontent-type: application/json\r\npayment-signature: ${paid.header}\r\ncontent-length: ${Buffer.byteLength(CHAT_BODY)}\r\n\r\n${CHAT_BODY}`,
+    )
+    // The answer is written while nobody reads: most of it is still queued in
+    // the proxy when the stop begins.
+    await until(() => h!.logs.some((l) => l.event === 'payment_delivered'), 5_000)
+    const closed = h.proxy.close()
+    await new Promise((r) => setTimeout(r, 200))
+    socket.resume()
+    await closed
+    await ended
+    expect(bytes).toBeGreaterThan(big.length)
+    expect((await storedState(h, keyOf(paid)))?.state).toBe('delivered')
+    expect(events(h, 'stopped')).toEqual([{ event: 'stopped', cut_at_limit: 0 }])
+  }, 20_000)
+})
+
+describe('a cut while the payment is still settling', () => {
+  it('leaves the record unresolved, as a crash would, and counts it as still open: the next proxy resolves it from the chain', async () => {
+    h = await startHarness({ overrides: { drainLimitMs: 60_000 } })
+    // A settle that does not answer before the second signal.
+    let releaseSettle: () => void = () => undefined
+    h.facilitator.settleResult = () =>
+      new Promise((resolve) => {
+        releaseSettle = () => resolve({ success: true, transaction: `0x${'1'.repeat(64)}`, network: 'eip155:84532' })
+      })
+    const paid = await newBuyer().pay(h, CHAT_PATH, chatRequest())
+    const { done } = rawRequest(h.base, CHAT_PATH, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'payment-signature': paid.header },
+      body: CHAT_BODY,
+    })
+    done.catch(() => undefined)
+    await until(() => h!.facilitator.settleCalls === 1)
+    const first = h.proxy.close({ signal: 'SIGINT' })
+    await until(() => events(h!, 'stopping').length === 1)
+    await h.proxy.close({ signal: 'SIGINT' })
+    await first
+    releaseSettle()
+    const record = await storedState(h, keyOf(paid))
+    // `settling`: the restart table's first row (design doc §6, *Restart and
+    // crash answers*) — the next proxy resolves it from the chain, and the
+    // buyer gets the call with a SIGN-IN-WITH-X proof.
+    expect(record?.state).toBe('settling')
+    expect(events(h, 'stopped')).toEqual([{ event: 'stopped', cut_at_limit: 1, still_open: 1 }])
+  }, 20_000)
 })
 
 describe('the drain limit', () => {

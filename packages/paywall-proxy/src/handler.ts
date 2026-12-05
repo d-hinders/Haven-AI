@@ -11,6 +11,14 @@
  * until settlement is confirmed. The proxy has no settlement key and never
  * submits a transaction: it asks Coinbase's facilitator through the shared
  * core, and reads the chain to learn what happened when the answer is lost.
+ *
+ * #5130: a route the merchant listed as free is forwarded without a payment.
+ * It makes no verify, settle or chain call, writes nothing to the store, sends
+ * no sale record and issues no receipt; it takes its own limits (a per-address
+ * rate and concurrency, the route's rate across all callers, and a global cap
+ * on free forwards in flight) and never the per-address allowance or the
+ * upstream slots a payment uses. Its answer is the upstream's own status and
+ * body, never the paid wrapper.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { getAddress, isAddress, type Address, type Hex } from 'viem'
@@ -44,15 +52,17 @@ import { buildChallenge, refusalWithChallenge } from './challenge.js'
 import { secretValues, upstreamFor, type ProxyConfig } from './config.js'
 import { DISCOVERY_PATH, buildDiscoveryDocument } from './discovery.js'
 import { applyOutputTokenCap, callUpstream, type UpstreamFailureReason } from './forward.js'
-import { DEFAULT_LIMITS, Gate, IpLimiter, type LimitSettings, type Permit } from './limits.js'
+import { DEFAULT_LIMITS, Gate, IpLimiter, RouteRateLimiter, type LimitSettings, type Permit } from './limits.js'
 import { redactor, type LogFn } from './log.js'
 import { inputValidatorFor, isJsonContentType, type InputSchemaError } from './input-schema.js'
 import {
+  assertFreeRoutesConfigured,
   assertUpstreamsConfigured,
   indexProducts,
   matchRoute,
   matchRoutesOnPath,
   refusedParameter,
+  type FreeRoute,
   type Product,
   type RefusedParameter,
 } from './products.js'
@@ -72,6 +82,8 @@ const AT_CAPACITY_RETRY_SECONDS = 10
 export interface ProxyDeps {
   config: ProxyConfig
   products: readonly Product[]
+  /** #5130: the routes the proxy forwards without a payment. */
+  freeRoutes?: readonly FreeRoute[]
   /** The products file's last change, for the discovery document's `updated` (§4). */
   updated?: string
   store: SqliteConsumedPaymentStore
@@ -177,11 +189,16 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
   const settleResolveMs = deps.settleResolveMs ?? SETTLE_RESOLVE_MS
   const settlePollMs = deps.settlePollMs ?? 2_000
   const reservationDeadlineMs = deps.reservationDeadlineMs ?? config.reservationDeadlineMs
-  // #5126: a product on an upstream nobody configured never reaches a settle.
-  assertUpstreamsConfigured(deps.products, Object.keys(config.upstreams))
-  // #5129: literal routes by exact method and path, and template routes matched
-  // segment by segment. A literal route wins over a template for one method.
-  const routes = indexProducts(deps.products)
+  const freeRoutes = deps.freeRoutes ?? []
+  // #5126, #5130: a product or a free route on an upstream nobody configured
+  // never reaches a settle or a forward.
+  assertUpstreamsConfigured(deps.products, Object.keys(config.upstreams), freeRoutes)
+  // #5130: a free route on a keyed upstream may not carry a path parameter.
+  assertFreeRoutesConfigured(freeRoutes, config.upstreams)
+  // #5129, #5130: literal routes by exact method and path, and template routes
+  // matched segment by segment. A literal route wins over a template for one
+  // method. Products and free routes are one set.
+  const routes = indexProducts(deps.products, freeRoutes)
   /** §5: a settled payment's product, by the id the store recorded. */
   const productById = new Map(deps.products.map((product) => [product.id, product]))
   // §4: the document is built once, from the products file read at startup, so
@@ -189,6 +206,7 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
   const discovery = buildDiscoveryDocument({
     config,
     products: deps.products,
+    freeRoutes,
     ...(deps.updated !== undefined ? { updated: deps.updated } : {}),
   })
   const takeoverMs = config.upstreamTimeoutMs + 30_000
@@ -206,6 +224,17 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
   const verifyGate = new Gate(limits.verifyConcurrency)
   /** §7: concurrent upstream calls, taken after verify and before settle, or before a known key's forward. */
   const upstreamGate = new Gate(limits.upstreamConcurrency)
+  // #5130: free routes have their own limits, so free traffic cannot take the
+  // per-address allowance or the upstream slots a payment uses.
+  const freeIpLimiter = new IpLimiter({
+    unpaidPerMinute: limits.freePerMinute,
+    unpaidBurst: limits.freeBurst,
+    unpaidConcurrentPerIp: limits.freeConcurrentPerIp,
+  })
+  /** #5130: each free route's rate across all callers, in memory for this process. */
+  const freeRouteRates = new RouteRateLimiter()
+  /** #5130: free forwards in flight across all callers. Never queued with paid calls. */
+  const freeGate = new Gate(limits.freeConcurrency)
 
   // ---- responses --------------------------------------------------------
 
@@ -285,6 +314,34 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
       503,
       'at_capacity',
       'The merchant is at capacity. Nothing settled and nothing was reserved. Retry the same payment header shortly.',
+      { retry_after_seconds: AT_CAPACITY_RETRY_SECONDS },
+      { 'Retry-After': String(AT_CAPACITY_RETRY_SECONDS) },
+    )
+  }
+
+  /**
+   * #5130: a free route is at its rate across all callers. Its own code, not
+   * `rate_limited` (whose message says "from this address"): this limit is the
+   * route's, whatever address the caller has.
+   */
+  function freeRouteRateLimited(res: ServerResponse, retryAfter: number): void {
+    refuse(
+      res,
+      429,
+      'free_route_rate_limited',
+      'This free route is at its rate for all callers. Retry after the time given.',
+      { retry_after_seconds: retryAfter },
+      { 'Retry-After': String(retryAfter) },
+    )
+  }
+
+  /** #5130: the free forwards in flight are at the cap. Nothing reached the upstream. */
+  function freeAtCapacity(res: ServerResponse): void {
+    refuse(
+      res,
+      503,
+      'free_at_capacity',
+      'The merchant is at capacity for free routes. Nothing reached the upstream. Retry shortly.',
       { retry_after_seconds: AT_CAPACITY_RETRY_SECONDS },
       { 'Retry-After': String(AT_CAPACITY_RETRY_SECONDS) },
     )
@@ -1123,6 +1180,9 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
     }
 
     if (result.kind === 'failed') return failAfterSettlement(ctx, record, result.reason, result.upstreamStatus)
+    // #5130: a paid call never produces `auth_refused` (the paid rule keeps it a
+    // failure), but the type carries it, so it is answered as the failure it is.
+    if (result.kind === 'auth_refused') return failAfterSettlement(ctx, record, 'upstream_auth_refused', result.upstreamStatus)
     if (res.destroyed || res.closed) return failAfterSettlement(ctx, record, 'buyer_disconnected')
 
     await store.markDelivered(record.key, { upstreamStatus: result.status, deliveredAt: now().toISOString() })
@@ -1253,6 +1313,128 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
     )
   }
 
+  // ---- free routes (#5130) ----------------------------------------------
+
+  /**
+   * #5130: answer a request on a route the merchant listed as free. The order
+   * is the design's: the per-address free limits, then the route's rate across
+   * all callers, then the free in-flight cap; a request refused by an earlier
+   * limit takes nothing from a later one. A free request counts against them
+   * whether or not it carries a payment header, and it makes no verify, settle
+   * or chain call.
+   */
+  async function answerFree(req: IncomingMessage, res: ServerResponse, url: URL, subPath: string, free: FreeRoute): Promise<void> {
+    const ip = clientIp(req)
+    const wait = freeIpLimiter.take(ip)
+    if (wait !== null) return rateLimited(res, wait)
+    if (!freeIpLimiter.enter(ip)) return rateLimited(res, 1)
+    try {
+      const routeWait = freeRouteRates.take(free.route, free.ratePerMinute)
+      if (routeWait !== null) return freeRouteRateLimited(res, routeWait)
+      const permit = freeGate.tryAcquire()
+      if (!permit) return freeAtCapacity(res)
+      try {
+        return await forwardFree(req, res, url, subPath, free)
+      } finally {
+        permit.release()
+      }
+    } finally {
+      freeIpLimiter.leave(ip)
+    }
+  }
+
+  /**
+   * #5130: forward a free call and answer with the upstream's own status and
+   * body. The headers are built by the paid call's builder (`buildUpstreamHeaders`),
+   * so the same strip list applies and a header the caller sends under the
+   * upstream's auth header name is replaced by the merchant's key. The body cap
+   * and the deadline are the paid call's. A text body and the header values go
+   * through the proxy's secret redaction. An upstream 401, 402 or 403 is
+   * answered by the proxy itself: on a keyed upstream it means the merchant's
+   * key was refused, and an anonymous caller is not told so in the upstream's
+   * words. An upstream 407 is not observable through `fetch` (the Fetch
+   * standard turns a 407 into a network error), so it is answered as a failed
+   * call — still a 502 with no upstream body.
+   */
+  async function forwardFree(req: IncomingMessage, res: ServerResponse, url: URL, subPath: string, free: FreeRoute): Promise<void> {
+    const rawBody = await readBody(req)
+    if ('tooLarge' in rawBody) {
+      // An oversized body is not drained: answer, then close the connection.
+      res.setHeader('Connection', 'close')
+      return refuse(res, 413, 'body_too_large', 'The request body is larger than 1 MiB.')
+    }
+
+    const controller = new AbortController()
+    let abortReason: 'timeout' | 'buyer_disconnected' | undefined
+    const timer = setTimeout(() => {
+      abortReason ??= 'timeout'
+      controller.abort()
+    }, config.upstreamTimeoutMs)
+    const onClose = (): void => {
+      if (!res.writableEnded) {
+        abortReason ??= 'buyer_disconnected'
+        controller.abort()
+      }
+    }
+    res.on('close', onClose)
+
+    let result: Awaited<ReturnType<typeof callUpstream>>
+    try {
+      result = await callUpstream({
+        // The free route's own upstream and no other: nothing from the request picks it.
+        upstream: upstreamFor(config, free),
+        method: req.method ?? 'GET',
+        subPath,
+        search: url.search,
+        incomingHeaders: req.headers,
+        body: rawBody.body,
+        signal: controller.signal,
+        abortReason: () => abortReason,
+        fetchImpl,
+        free: true,
+      })
+    } catch (err) {
+      log('free_forward', { route: free.route, reason: 'upstream_unreachable', error: describeError(err) })
+      result = { kind: 'failed', reason: 'upstream_unreachable' }
+    } finally {
+      clearTimeout(timer)
+      res.off('close', onClose)
+    }
+
+    if (result.kind === 'auth_refused') {
+      log('free_forward', { route: free.route, upstream_status: result.upstreamStatus, reason: 'upstream_auth_refused' })
+      if (res.destroyed || res.closed) return
+      return refuse(
+        res,
+        502,
+        'free_upstream_auth_refused',
+        "The upstream refused the merchant's key for this free route. Nothing was delivered.",
+      )
+    }
+    if (result.kind === 'failed') {
+      log('free_forward', {
+        route: free.route,
+        reason: result.reason,
+        ...(result.upstreamStatus !== undefined ? { upstream_status: result.upstreamStatus } : {}),
+      })
+      if (res.destroyed || res.closed) return
+      return refuse(res, 502, 'free_upstream_failed', 'The upstream call failed. Nothing was delivered.')
+    }
+
+    // One line per free forward: the route as listed, never the query string,
+    // and the upstream status or the reason there is none.
+    log('free_forward', { route: free.route, upstream_status: result.status })
+    if (res.destroyed || res.closed) return
+
+    const headers: Record<string, string | string[]> = {}
+    for (const [name, value] of result.headers) headers[name] = redact(value)
+    const text = result.body.toString('utf8')
+    const body = Buffer.from(text, 'utf8').equals(result.body) ? Buffer.from(redact(text), 'utf8') : result.body
+    const bodyless = result.status === 204 || result.status === 304 || (result.status >= 100 && result.status < 200)
+    res.writeHead(result.status, bodyless ? headers : { ...headers, 'Content-Length': body.length })
+    res.end(bodyless ? undefined : body)
+  }
+
   // ---- routing -----------------------------------------------------------
 
   /** The absolute origin the challenge's resource URL is built from (§4, §8). */
@@ -1266,11 +1448,13 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
   }
 
   /**
-   * #4989: an unknown path is still a 404, but it says where the products are
-   * listed. `GET /` lands here unless the products file sells `GET /`.
+   * #4989: an unknown path is still a 404, but it says where the routes are
+   * listed. `GET /` lands here unless the products file sells `GET /` or lists
+   * it as free. #5130: a path that is neither a product nor a listed free route
+   * is still answered 404.
    */
   function unknownRoute(req: IncomingMessage, res: ServerResponse): void {
-    refuse(res, 404, 'unknown_route', 'This route is not sold here. The products this endpoint sells are listed at the discovery document.', {
+    refuse(res, 404, 'unknown_route', 'This route is neither sold nor listed as free here. The routes this endpoint serves are listed at the discovery document.', {
       discovery_url: discoveryUrlFor(req),
     })
   }
@@ -1333,13 +1517,13 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
 
     const match = matchRoute(routes, method, subPath)
     if (!match) {
-      // #4989: a path that is sold, but not with this method, is a 405 with the
-      // methods it is sold with — never an unknown route. OPTIONS answers 204
-      // with the same Allow and makes no facilitator call. #5129: every route
-      // that matches the path counts, literal or not.
+      // #4989: a path that is served, but not with this method, is a 405 with
+      // the methods it is served with — never an unknown route. OPTIONS answers
+      // 204 with the same Allow and makes no facilitator call. #5129, #5130:
+      // every route that matches the path counts, literal or not, paid or free.
       const onPath = matchRoutesOnPath(routes, subPath)
       if (onPath.length > 0) {
-        const allow = [...new Set(onPath.flatMap((onRoute) => onRoute.products.map((product) => product.method)))]
+        const allow = [...new Set(onPath.map((onRoute) => onRoute.method))]
         if (method === 'OPTIONS') {
           res.writeHead(204, { Allow: allow.join(', ') })
           res.end()
@@ -1349,13 +1533,15 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
           res,
           405,
           'method_not_allowed',
-          `This path is sold, but not with ${method}. The methods it is sold with are in the Allow header.`,
+          `This path is served, but not with ${method}. The methods it is served with are in the Allow header.`,
           { expected: allow },
           { Allow: allow.join(', ') },
         )
       }
       return unknownRoute(req, res)
     }
+    // #5130: a free route is forwarded without a payment, whatever header it carries.
+    if (match.free !== undefined) return answerFree(req, res, url, subPath, match.free)
     const candidates = match.products
 
     const ip = clientIp(req)

@@ -3,6 +3,12 @@
  * (docs/architecture/12-merchant-kit.md §7, §6 "What the upstream call failed
  * means"). Called only after settlement is confirmed; it is the only place the
  * upstream key is ever put on a request.
+ *
+ * #5130: a free route's call goes through the same builder and the same body
+ * limits, but the upstream's own status and body are passed through — only
+ * 401, 402, 403 and 407 are refused, because on a keyed upstream they mean the
+ * merchant's key was refused and an anonymous caller is not told so in the
+ * upstream's words.
  */
 import type { UpstreamConfig } from './config.js'
 
@@ -66,6 +72,8 @@ export type UpstreamFailureReason =
 export type UpstreamResult =
   | { kind: 'delivered'; status: number; headers: [string, string][]; body: Buffer }
   | { kind: 'failed'; reason: UpstreamFailureReason; upstreamStatus?: number }
+  /** #5130: a free call whose upstream answered 401, 402, 403 or 407. The body is dropped. */
+  | { kind: 'auth_refused'; upstreamStatus: number }
 
 /** The headers the upstream call carries: the buyer's, minus the stripped ones, plus the merchant's key. */
 export function buildUpstreamHeaders(
@@ -110,7 +118,7 @@ export function classifyUpstreamStatus(status: number): 'delivered' | 'failed' |
 }
 
 export async function callUpstream(params: {
-  /** The matched product's upstream (`upstreamFor`), never one chosen by the request (#5126). */
+  /** The matched product's or free route's upstream (`upstreamFor`), never one chosen by the request (#5126). */
   upstream: UpstreamConfig
   method: string
   subPath: string
@@ -121,6 +129,12 @@ export async function callUpstream(params: {
   /** Why the signal fired, when it did. */
   abortReason: () => 'timeout' | 'buyer_disconnected' | undefined
   fetchImpl: typeof fetch
+  /**
+   * #5130: a free call passes the upstream's own status and body through, so
+   * only 401, 402, 403 and 407 are refused. A paid call keeps the paid rule:
+   * 5xx, 408 and 429 are failures and their bodies are dropped.
+   */
+  free?: boolean
 }): Promise<UpstreamResult> {
   const failedByAbort = (): UpstreamResult => ({
     kind: 'failed',
@@ -142,14 +156,17 @@ export async function callUpstream(params: {
 
   const status = response.status
   const classification = classifyUpstreamStatus(status)
-  if (classification !== 'delivered') {
+  if (classification === 'auth_refused') {
     // The body is not needed: release the connection.
     void response.body?.cancel().catch(() => undefined)
-    return {
-      kind: 'failed',
-      reason: classification === 'auth_refused' ? 'upstream_auth_refused' : 'upstream_status',
-      upstreamStatus: status,
-    }
+    // #5130: on a free call the proxy answers this itself, with no upstream body or headers.
+    if (params.free) return { kind: 'auth_refused', upstreamStatus: status }
+    return { kind: 'failed', reason: 'upstream_auth_refused', upstreamStatus: status }
+  }
+  if (classification === 'failed' && !params.free) {
+    // The body is not needed: release the connection.
+    void response.body?.cancel().catch(() => undefined)
+    return { kind: 'failed', reason: 'upstream_status', upstreamStatus: status }
   }
 
   // Buffer the body up to the cap; the whole call, headers and body, is under the one deadline (the signal).

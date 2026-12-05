@@ -208,6 +208,10 @@ nobody.
       "output_token_cap": 1000,
       "description": "One chat completion on openai/gpt-6-sol, up to 1,000 output tokens."
     }
+  ],
+  "free_routes": [
+    { "route": "GET /v1/status" },
+    { "route": "GET /v1/docs", "upstream": "public", "rate_per_minute": 30 }
   ]
 }
 ```
@@ -227,6 +231,10 @@ nobody.
 | `products[].output_example` | No | An example response body, for the same block. |
 | `products[].output_schema` | No | A JSON object describing the shape of the answer (#4990). Carried into the discovery document only: it is served, never enforced. A value that is not a JSON object is refused at startup, naming the product. |
 | `products[].upstream` | No | The name of the upstream this product is forwarded to (section 7, *Named upstreams*, #5126). Absent: `default`, the unprefixed `UPSTREAM_*` settings. A name the deployment does not configure refuses startup, `check` and `report-sale` alike, naming the product and the upstream. It is the merchant's private wiring and is never served in the discovery document. |
+| `free_routes[]` | No | Routes the proxy forwards **without** a payment (#5130, section 3, *Free routes*). Each entry names its `route` and, optionally, its `upstream` and `rate_per_minute`. A route that is neither a product nor a listed free route is still answered 404. |
+| `free_routes[].route` | Yes | `METHOD /path`, with the same grammar and the same `{name}` path parameters as a product's route. Matched as one set with the products: a route that is both, or two templates that can match the same path with one method, refuse startup and name both. |
+| `free_routes[].upstream` | No | The name of the upstream this free route is forwarded to. Absent: `default`. A name the deployment does not configure refuses startup and `check`, naming the route. A free route with a `{name}` parameter may not name an upstream whose auth is not `none`. Never served in the discovery document. |
+| `free_routes[].rate_per_minute` | No | At most this many forwards to the upstream in any 60 seconds for this route, across all callers, with no burst above it. A whole number from 1 to 100000. Default `60`. |
 
 ### The input schema
 
@@ -335,6 +343,95 @@ again with its proof on `/v1/items/2` and is forwarded there once, and it still
 buys one delivered call of that product (section 6). Binding it would need a
 place to keep the path, and the store's schema has no migration path (#5032).
 
+### Free routes (#5130)
+
+A merchant whose API has both paid and unpaid routes — a status route, a list
+endpoint, documentation — lists the unpaid ones under `free_routes`, so one
+proxy can stand in front of the whole API instead of the merchant putting its
+own ingress in front of the proxy to split the traffic. The owners decided on
+2026-12-04 that the kit forwards unpaid requests on routes the merchant lists
+(Daniel: "it should be up to the merchant to decide what should get routed
+directly to them without payment"; Antonio: yes), and that a free route may name
+an upstream that carries the merchant's key, with three limits (Antonio, after
+Daniel accepted the risk and asked for a rate limit or a similar mitigation):
+each free route has its own rate across all callers, a free route whose upstream
+carries the key has no path parameters, and the README says what the merchant
+accepts.
+
+**The shape.** `free_routes` is a new top-level key under `version: 1`, not a
+version 2: the file's other keys are unchanged, and an older image given a file
+that carries it refuses startup (it refuses an unknown top-level field). Each
+entry is `{ "route": "METHOD /path", "upstream"?: name, "rate_per_minute"?: n }`.
+There is no wildcard and no "forward everything else" setting: a path that is
+neither a product nor a listed free route is still answered 404.
+
+**Matching as one set.** Free routes and products go through the same matcher
+(section 3, *Path parameters*). A free route and a product on the same method and
+path, or that are the same route up to parameter names, or two templates that can
+match the same path with the same method, refuse startup and name both. A literal
+wins over a template whichever of the two is free: a free `GET /v1/items/latest`
+beside a paid `GET /v1/items/{id}` is allowed, and it is the merchant's choice
+(owner decision 1). A free `GET /v1/items` beside a paid `POST /v1/items` is
+allowed, and the 405 answer's `Allow` header lists both methods.
+
+**The upstream.** A free route's upstream is resolved and checked like a
+product's: an unknown name refuses startup and fails `check`, never the first
+request. A free route with a `{name}` parameter may not name an upstream whose
+auth is not `none`: startup refuses it and `check` fails, naming the route.
+Otherwise anyone could walk through ids in the path with the merchant's key and
+pay nothing. Ids carried in the query string or the request body are not covered
+(the README says so). A free route on an upstream whose auth is `none` may carry
+parameters, with the same rules for refused values as a product.
+
+**The limits.** Free forwards have their own limits, separate from the
+per-address unpaid limit and from the 32 upstream slots (section 7): a
+per-address rate and concurrency, a global cap on free forwards in flight that
+never queues with paid calls, and a per-route rate across all callers. A free
+request counts against them whether or not it carries a payment header. The
+order is the per-address limits, then the route's rate, then the in-flight cap;
+a request refused by an earlier limit takes nothing from a later one. The
+route's rate is the one number that bounds what anonymous callers can spend on
+the merchant's upstream: the per-address rate does not bound a caller with many
+addresses, and the in-flight cap bounds concurrency, not volume. The count is in
+memory, for the one process the kit runs as; a restart resets it.
+
+**What a free call does.** It makes no verify, settle or chain call, writes
+nothing to the consumed-payment store, sends no sale record and issues no
+receipt. Its answer is the upstream's own status and body, with the same
+response-header strip, 5 MiB cap and deadline as a paid call, and never the paid
+wrapper. A text body and the header values go through the proxy's secret
+redaction. One exception: an upstream 401, 402 or 403 on a free call is answered
+by the proxy itself, with 502 `free_upstream_auth_refused`, no upstream body or
+headers, and a log line — on a keyed upstream those statuses mean the merchant's
+key was refused, and an anonymous caller is not told so in the upstream's words.
+An upstream 402 is never passed on as a payment challenge. An upstream 407 is
+not observable through the proxy's HTTP client (the Fetch standard turns a 407
+into a network error), so it is answered as a failed call, 502
+`free_upstream_failed`, with no upstream body either.
+
+**What the merchant accepts.** Anyone who finds the route gets whatever the
+upstream returns to the merchant's own key, up to the limits; an upstream route
+that echoes request headers can hand the key to the caller (the redaction
+replaces only the key written out in full, not an encoded or partial copy); and
+a call that is free at the proxy can still be billed to the merchant's account
+by the upstream. Anyone can keep a free route at its rate and so deny it to
+every other caller, and with it any paid flow that depends on the free call. The
+merchant chooses which routes to expose; the proxy does not judge whether a
+route is safe to give away. The README states all of this in a section a
+merchant reads before listing a free route, and names the alternative that needs
+no free route: a product at a small price (the products file accepts a price as
+low as 1 atomic unit; no payment that small has been settled in a test).
+
+**The discovery document** lists free routes apart from the products, with the
+base path in front, and omits the field when there are none (section 4). There
+is no switch to leave a free route out of the document.
+
+**Haven's own tools.** `haven_quote_x402` and `haven_pay_x402_quote` expect a
+402 challenge. A free route answers 200 with the upstream's body, so a quote or
+pay call on it fails with `API_ERROR` (the SDK's `X402UnexpectedStatusError`,
+carrying the status). A buyer's agent calls a free route directly, as a plain
+HTTP request, and not through the payment tools; the README says so.
+
 ## 4. The discovery document
 
 The proxy serves the discovery document at `/.well-known/x402`, the x402
@@ -411,6 +508,7 @@ route, or refused when it is not a product route.
       "description": "One chat completion on openai/gpt-6-sol, up to 1,000 output tokens."
     }
   ],
+  "free_routes": [{ "route": "GET /v1/status" }],
   "updated": "2026-11-17T00:00:00Z"
 }
 ```
@@ -436,6 +534,7 @@ route, or refused when it is not a product route.
 | `products[]` | Yes | The products-file objects, with one change: `route` carries the deployment's `BASE_PATH` in front of the path, so it is the absolute path a buyer calls (#5034). A path parameter is listed as the file writes it, `{name}`, and the buyer replaces it with a value (#5129). The other fields are as the products file spells them: `id`, `name`, `model`, `price`, `price_usdc`, `output_token_cap`, `description`, and the optional `input_example`, `input_schema`, `output_example` and `output_schema`. |
 | `products[].price_usdc` | Yes | The same price as a decimal USDC string with no trailing zeros: `"0.01"` for `"10000"`, `"0.018"` for `"18000"`, `"0.0001"` for `"100"`. `price` stays the atomic string, unchanged. |
 | `products[].output_schema` | No | The shape of the answer, when the products file carries one beside `output_example`. Served only, never enforced. |
+| `free_routes[]` | No | The routes the proxy forwards without a payment (#5130), listed apart from the products. Each entry is `{ "route": "METHOD /path" }`, with `BASE_PATH` in front, so it is the absolute path a buyer calls. The field is omitted when the products file lists no free route, so a document for a deployment with no free route is unchanged. The upstream is never listed: it is the merchant's private wiring. |
 | `updated` | No | RFC 3339 timestamp of the last change, for caches. |
 
 Every field #4990 adds is optional for readers: a reader that knows version 1
@@ -1372,6 +1471,16 @@ carries `upstream_auth: "none"`. Unset, the rule above stands, so a forgotten
 key still refuses startup instead of becoming an upstream 401 after the buyer
 has paid. A buyer's own `Authorization` is stripped either way.
 
+**A free route may name a keyed upstream (#5130).** The owners decided on
+2026-12-04 that it may, with three limits (section 3, *Free routes*): the route's
+own rate across all callers, no path parameters on a free route whose upstream
+carries the key, and a README that says what the merchant accepts. A free call's
+headers are built by the same `buildUpstreamHeaders` a paid call uses, so the
+same strip list applies and a header the caller sends under the upstream's auth
+header name is replaced by the merchant's key. An upstream whose auth is `none`
+but which only the proxy can reach is as privileged as a keyed one: the proxy is
+the only thing in front of it.
+
 ### Named upstreams
 
 One proxy may sell products that live on different APIs (#5126). The
@@ -1496,6 +1605,36 @@ the throttle is shared. Haven can limit failed relays per agent on its side;
 whether the kit should exempt or separately limit a known Haven address is an
 open owner question (section 13).
 
+### Free routes' limits (#5130)
+
+A free route has its own limits, separate from the per-address unpaid limit and
+from the 32 upstream slots, so free traffic cannot take what payments need. A
+free request counts against them whether or not it carries a payment header, and
+the order is the per-address limits, then the route's rate, then the in-flight
+cap; a request refused by an earlier limit takes nothing from a later one.
+
+- **Per address:** 60 free forwards a minute with a burst of 10, and 10 at once,
+  counted against the same client address the unpaid limit uses. Over it the
+  answer is 429 `rate_limited`. Buyers whose free call goes through Haven's
+  servers share one address, so they share this rate.
+- **Per route, across all callers:** at most `rate_per_minute` forwards to the
+  upstream in any 60 seconds for that route, whatever address they come from,
+  with no burst above it. The default is 60; the products file sets it per route.
+  Over it the answer is 429 `free_route_rate_limited` with `Retry-After`, and the
+  upstream is not reached. The count is in memory, for the one process the kit
+  runs as; a restart resets it. This is the one number that bounds what
+  anonymous callers can spend on the merchant's upstream: the per-address rate
+  does not bound a caller with many addresses, and the in-flight cap bounds
+  concurrency, not volume.
+- **In flight, across all callers:** 16 free forwards at once, taken without
+  waiting and never queued with paid calls. Over it the answer is 503
+  `free_at_capacity`, and the upstream is not reached.
+
+A flood of free traffic therefore cannot take the per-address allowance or the
+upstream slots a payment uses: a paid call is still verified, settled and served
+while the free in-flight cap is reached, and a fresh payment from an address
+that is flooding a free route is not answered 429 because of its free traffic.
+
 ### Streamed responses
 
 The proxy buffers the upstream response in full and does not stream. A request
@@ -1591,21 +1730,49 @@ that fails them is refused before a payment is ever signed.
 ### A way in, and a wrong method (#4989)
 
 An agent given only the base URL has to be able to find the products. `GET /`
-(unless the products file sells `GET /`) and every unknown path answer 404
-`unknown_route` with `discovery_url`: the absolute URL of the discovery
-document, `<origin>/.well-known/x402`, which is where the products are listed.
-The origin is `PUBLIC_BASE_URL` when set, otherwise the request's `Host`. It is
-still a 404 for an unknown path, and the discovery document is still served
-outside `BASE_PATH`.
+(unless the products file sells `GET /` or lists it as free) and every unknown
+path answer 404 `unknown_route` with `discovery_url`: the absolute URL of the
+discovery document, `<origin>/.well-known/x402`, which is where the products and
+the free routes are listed. The origin is `PUBLIC_BASE_URL` when set, otherwise
+the request's `Host`. It is still a 404 for an unknown path, and the discovery
+document is still served outside `BASE_PATH`. #5130: a path that is neither a
+product nor a listed free route is still answered 404.
 
-A path that is sold, but not with the request's method, is a 405
-`method_not_allowed` with an `Allow` header listing the methods it is sold with,
-and `expected` carrying the same list. `HEAD` is not a sold method (the products
-file's methods are `GET`, `POST`, `PUT`, `PATCH` and `DELETE`), so it gets the
-405 too. `OPTIONS` answers 204 with the same `Allow` and no body. Neither makes
-a facilitator call. Every route that matches the path counts, literal or not
-(#5129), so a path sold by `GET /v1/items/latest` and `DELETE /v1/items/{id}`
-answers `Allow: GET, DELETE`.
+A path that is served, but not with the request's method, is a 405
+`method_not_allowed` with an `Allow` header listing the methods it is served
+with, and `expected` carrying the same list. `HEAD` is not a served method (the
+products file's methods are `GET`, `POST`, `PUT`, `PATCH` and `DELETE`), so it
+gets the 405 too. `OPTIONS` answers 204 with the same `Allow` and no body.
+Neither makes a facilitator call. Every route that matches the path counts,
+literal or not, paid or free (#5129, #5130), so a path sold by
+`GET /v1/items/latest` and `DELETE /v1/items/{id}` answers `Allow: GET, DELETE`,
+and a free `GET /v1/items` beside a paid `POST /v1/items` answers
+`Allow: GET, POST`.
+
+### A free route (#5130)
+
+A request on a route the merchant listed as free is forwarded without a payment,
+whatever header it carries. It makes no verify, settle or chain call, writes
+nothing to the consumed-payment store, sends no sale record and issues no
+receipt. Its answer is the upstream's own status and body, with the same
+response-header strip, 5 MiB cap and deadline as a paid call, and never the paid
+wrapper; a text body and the header values go through the proxy's secret
+redaction. The limits are section 7's *Free routes' limits*.
+
+| Condition | Status | Body `error` |
+|---|---|---|
+| The route is at its rate across all callers | 429 | `free_route_rate_limited`, with `retry_after_seconds` and `Retry-After` |
+| The address is over its free per-address limit | 429 | `rate_limited` |
+| The free forwards in flight are at the cap | 503 | `free_at_capacity`, with `retry_after_seconds` and `Retry-After` |
+| The upstream answered 401, 402 or 403 | 502 | `free_upstream_auth_refused`, with no upstream body or headers |
+| The upstream failed, timed out, answered 407, or its body was over 5 MiB | 502 | `free_upstream_failed`, with no upstream body or headers |
+| The request body is over 1 MiB | 413 | `body_too_large` |
+
+An upstream 402 is never passed on as a payment challenge. An upstream 407 is
+not observable through the proxy's HTTP client (the Fetch standard turns a 407
+into a network error), so it is answered as a failed call. Each free forward
+logs one `free_forward` line with the route as listed (never the query string)
+and either `upstream_status` or the `reason` there is none, and never a secret.
 
 ### A refused path parameter (#5129)
 
@@ -1649,7 +1816,12 @@ is still encoded from the challenge itself, whose `error` stays the sentence
 | The signed validity window (`validBefore - validAfter`) is longer than 42,600 s | 402 | `payment_invalid`, with `field: "payload.authorization.validAfter"`, `expected` (the longest window accepted, in seconds) and `next` (sign with a `validAfter` close to now) | Yes | Rejected after funding if funded | Sign with a `validAfter` close to now; verify, then sweep the delegate |
 | The facilitator rejects the payment at verify | 402 | `payment_invalid` | Yes | Rejected after funding if funded | Verify, then sweep the delegate |
 | Settle failed and the authorization is unused (the facilitator answered a definite failure, and no transfer is found on the chain) | 402 | `settle_failed` | Yes | Rejected after funding if funded | Verify, then sweep the delegate |
-| Route is not in the products file, including `GET /` | 404 | `unknown_route`, with `discovery_url` | No | Rejected after funding if paid | Read the products at `discovery_url`; verify, then sweep the delegate |
+| Route is neither a product nor a listed free route, including `GET /` | 404 | `unknown_route`, with `discovery_url` | No | Rejected after funding if paid | Read the products at `discovery_url`; verify, then sweep the delegate |
+| A free route is at its rate across all callers | 429 | `free_route_rate_limited`, with `retry_after_seconds` and `Retry-After` | No | No payment yet | Retry after the time given |
+| The address is over its free per-address limit | 429 | `rate_limited` | No | No payment yet | Retry after the time given |
+| The free forwards in flight are at the cap | 503 | `free_at_capacity`, with `retry_after_seconds` and `Retry-After` | No | No payment yet | Retry shortly |
+| A free call's upstream answered 401, 402 or 403 | 502 | `free_upstream_auth_refused`, with no upstream body or headers | No | No payment yet | Nothing was delivered; the merchant's key was refused |
+| A free call's upstream failed, timed out, answered 407, or its body was over 5 MiB | 502 | `free_upstream_failed`, with no upstream body or headers | No | No payment yet | Retry shortly |
 | A path parameter is refused: it contains `%2F` or `%5C`, does not decode, or is the route's own `{name}` sent unfilled (#5129) | 400 | `invalid_path_parameter`, with `field: "path"` and `next` | No | Rejected after funding if paid | Replace the parameter with a value; verify, then sweep the delegate |
 | The path is sold, but not with this method | 405 | `method_not_allowed`, with `expected` and an `Allow` header | No | Rejected after funding if paid | Retry with a method in `Allow`; verify, then sweep the delegate |
 | The product has an `input_schema` and the body fails it: not JSON, a non-JSON Content-Type, or a schema rule (section 3) | 400 | `invalid_request_body`, with `errors` | No | Rejected after funding if paid | Fix the body named by `errors`; if funded, verify, then sweep the delegate |

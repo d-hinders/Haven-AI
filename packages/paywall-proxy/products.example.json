@@ -34,5 +34,11 @@
       "price": "20000",
       "description": "One lookup against your data."
     }
+  ],
+  "free_routes": [
+    {
+      "route": "GET /v1/status",
+      "rate_per_minute": 60
+    }
   ]
 }

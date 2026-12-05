@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_LIMITS, Gate, IpLimiter } from './limits.js'
+import { DEFAULT_LIMITS, Gate, IpLimiter, RouteRateLimiter } from './limits.js'
 
 describe('the design limits (§7)', () => {
   it('are 60 a minute with a burst of 10 and 10 concurrent unpaid per address, 16 verifies, 32 upstream calls and a 10 s slot wait', () => {
@@ -10,7 +10,35 @@ describe('the design limits (§7)', () => {
       verifyConcurrency: 16,
       upstreamConcurrency: 32,
       upstreamSlotWaitMs: 10_000,
+      // #5130: free routes have their own limits, separate from the unpaid ones
+      // and from the 32 upstream slots.
+      freePerMinute: 60,
+      freeBurst: 10,
+      freeConcurrentPerIp: 10,
+      freeConcurrency: 16,
     })
+  })
+})
+
+describe('RouteRateLimiter (#5130)', () => {
+  it('serves exactly the rate in any 60 seconds, with no burst above it, and refuses with the wait', () => {
+    let t = 0
+    const limiter = new RouteRateLimiter(() => t)
+    expect(limiter.take('GET /status', 3)).toBeNull()
+    expect(limiter.take('GET /status', 3)).toBeNull()
+    expect(limiter.take('GET /status', 3)).toBeNull()
+    // The fourth is refused, and takes nothing.
+    expect(limiter.take('GET /status', 3)).toBe(60)
+    expect(limiter.count('GET /status')).toBe(3)
+    // A second route has its own window.
+    expect(limiter.take('GET /version', 3)).toBeNull()
+    // 30 s later the oldest is still inside the window.
+    t += 30_000
+    expect(limiter.take('GET /status', 3)).toBe(30)
+    // 60 s after the first, one slot comes free.
+    t += 30_000
+    expect(limiter.take('GET /status', 3)).toBeNull()
+    expect(limiter.count('GET /status')).toBe(1)
   })
 })
 

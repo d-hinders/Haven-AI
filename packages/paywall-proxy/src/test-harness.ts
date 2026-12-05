@@ -272,6 +272,13 @@ export interface ProductFixture {
   upstream?: string
 }
 
+/** #5130: a free route, as the products file writes it. */
+export interface FreeRouteFixture {
+  route: string
+  upstream?: string
+  rate_per_minute?: number
+}
+
 export const CHAT_PRODUCT: ProductFixture = {
   id: 'chat-sol-1k',
   name: 'Chat, 1,000 output tokens',
@@ -312,6 +319,8 @@ export interface Harness {
 
 export async function startHarness(options: {
   products?: ProductFixture[]
+  /** #5130: the routes the products file lists as free. */
+  freeRoutes?: FreeRouteFixture[]
   /** A value of `undefined` removes the variable, so a test can unset one the harness sets. */
   env?: Record<string, string | undefined>
   upstream?: Partial<UpstreamBehaviour>
@@ -330,7 +339,14 @@ export async function startHarness(options: {
   const facilitator = new FakeFacilitator()
   const chain = new FakeChain()
   const productsFile = join(dir, 'products.json')
-  writeFileSync(productsFile, JSON.stringify({ version: 1, products: options.products ?? [CHAT_PRODUCT, PLAIN_PRODUCT, OTHER_PRODUCT] }))
+  writeFileSync(
+    productsFile,
+    JSON.stringify({
+      version: 1,
+      products: options.products ?? [CHAT_PRODUCT, PLAIN_PRODUCT, OTHER_PRODUCT],
+      ...(options.freeRoutes !== undefined ? { free_routes: options.freeRoutes } : {}),
+    }),
+  )
   const env: Record<string, string> = {
     NETWORK: 'eip155:84532',
     PAY_TO,

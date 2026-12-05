@@ -1486,10 +1486,13 @@ process.`
 tag you moved from. Going back works on the same volume only while the store's
 schema is the same in both tags.
 
-**On Railway**, the tag is in your Dockerfile's `FROM` line
-([Host it on Railway](#host-it-on-railway)): change it and deploy, and Railway
-stops the old container before it starts the new one. Run step 1 as its own
-deploy first, as for the first `check`.
+**On Railway**, run step 1 on your own machine, with a local `.env` holding the
+service's variables and no `/data` volume
+([Host it on Railway](#host-it-on-railway), *Check before the first deploy*).
+Do not run it as a `check` deploy on a live service: Railway stops the running
+container first, so that deploy takes the proxy offline until the next one, and
+it fails the healthcheck. Then change the tag in your Dockerfile's `FROM` line
+and deploy; Railway stops the old container before it starts the new one.
 
 ### Back up and restore `/data`
 
@@ -1553,8 +1556,9 @@ A sale record still waiting in the outbox when the backup was taken is restored
 with it and sent. A sale record queued after the backup and not yet accepted by
 Haven is lost, and `report-sale` cannot rebuild it: it reads the payment from
 the store, and for a payment the restored store never saw it answers
-`PAYMENTS_DB has no payment with transaction hash …`. That payment is not reported when its buyer presents
-it again either. Records Haven had already accepted stay on your Sales
+`PAYMENTS_DB has no payment with transaction hash …`. That payment is usually not reported when its buyer
+presents it again either: only when the proxy could not read the settlement's
+transaction at once, and finds it later, is the sale reported then. Records Haven had already accepted stay on your Sales
 page.
 
 ## Who can pay

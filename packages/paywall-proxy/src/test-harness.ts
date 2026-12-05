@@ -53,6 +53,8 @@ export interface UpstreamBehaviour {
   body: string | Buffer
   /** Never answer: the request hangs until the client goes away. */
   hang?: boolean
+  /** #5156: answer after this many ms, as a slow upstream would. */
+  delayMs?: number
   /** Send these headers and `declared` as Content-Length, then end early. */
   truncateAfter?: number
 }
@@ -93,6 +95,16 @@ export async function startUpstream(initial?: Partial<UpstreamBehaviour>): Promi
       })
       const b = mock.behaviour
       if (b.hang) return
+      if (b.delayMs !== undefined) {
+        const answerLater = { ...b, delayMs: undefined }
+        setTimeout(() => {
+          if (res.destroyed) return
+          const later = typeof answerLater.body === 'string' ? Buffer.from(answerLater.body) : answerLater.body
+          res.writeHead(answerLater.status, { ...answerLater.headers, 'content-length': String(later.length) })
+          res.end(later)
+        }, b.delayMs)
+        return
+      }
       const body = typeof b.body === 'string' ? Buffer.from(b.body) : b.body
       if (b.truncateAfter !== undefined) {
         res.writeHead(b.status, { ...b.headers, 'content-length': String(body.length) })

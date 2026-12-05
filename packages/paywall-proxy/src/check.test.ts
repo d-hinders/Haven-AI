@@ -894,6 +894,84 @@ describe('the pre-flight check (#5008)', () => {
     expect(printed).toHaveLength(0)
   })
 
+  describe('check --products (#5156)', () => {
+    /** Every network and chain dependency throws: `--products` must not reach one. */
+    const unreachable: CheckDeps = {
+      readChainId: async () => {
+        throw new Error('rpc called')
+      },
+      createFacilitator: async () => {
+        throw new Error('facilitator built')
+      },
+      preflight: () => {
+        throw new Error('preflight called')
+      },
+      fetch: async () => {
+        throw new Error('fetch called')
+      },
+    }
+
+    it('prints only the settings and products lines and exits 0, beside a proxy that holds the store, with no network call', async () => {
+      const { env } = workspace()
+      const held = openSqliteConsumedPaymentStore(env.PAYMENTS_DB!, { takeoverAfterMs: 1 })
+      const globalFetch = vi.spyOn(globalThis, 'fetch')
+      try {
+        const printed: string[] = []
+        const code = await runCheckCommand(['--products'], env, { ...unreachable, print: (line) => printed.push(line) })
+        expect(printed).toEqual(['settings: ok', 'products: ok (2 products: lookup, chat)'])
+        expect(code).toBe(0)
+        expect(globalFetch).not.toHaveBeenCalled()
+      } finally {
+        globalFetch.mockRestore()
+        held.close()
+      }
+    })
+
+    it('exits 1 when the edited products file is refused, with the problems under the line', async () => {
+      const { env } = workspace()
+      writeFileSync(env.PRODUCTS_FILE!, JSON.stringify({ version: 1, products: [{ id: 'lookup', route: 'GET /v1/lookup', price: '0', description: 'One lookup.' }] }))
+      const printed: string[] = []
+      const code = await runCheckCommand(['--products'], env, { ...unreachable, print: (line) => printed.push(line) })
+      expect(code).toBe(1)
+      expect(printed[0]).toBe('settings: ok')
+      expect(printed[1]).toBe('products: fail (1 problem)')
+      expect(printed[2]).toMatch(/^ {2}product "lookup": "price"/)
+    })
+
+    it('makes the same refusals startup makes when the settings are valid: a free route on an unconfigured upstream', async () => {
+      const { env } = workspace()
+      writeFileSync(
+        env.PRODUCTS_FILE!,
+        JSON.stringify({
+          version: 1,
+          products: [{ id: 'lookup', route: 'GET /v1/lookup', price: '20000', description: 'One lookup.' }],
+          free_routes: [{ route: 'GET /v1/status', rate_per_minute: 10, upstream: 'nowhere' }],
+        }),
+      )
+      const printed: string[] = []
+      const code = await runCheckCommand(['--products'], env, { ...unreachable, print: (line) => printed.push(line) })
+      expect(code).toBe(1)
+      expect(printed[1]).toMatch(/^products: fail/)
+      expect(printed.slice(2).join("\n")).toMatch(/nowhere/)
+    })
+
+    it('exits 1 on invalid settings, and still judges the products file', async () => {
+      const { env } = workspace({ PAY_TO: undefined })
+      const printed: string[] = []
+      const code = await runCheckCommand(['--products'], env, { ...unreachable, print: (line) => printed.push(line) })
+      expect(code).toBe(1)
+      expect(printed).toEqual(['settings: fail (1 problem)', '  PAY_TO is required', 'products: ok (2 products: lookup, chat)'])
+    })
+
+    it('refuses --products with another argument, with exit 2', async () => {
+      const { env } = workspace()
+      const printed: string[] = []
+      const code = await runCheckCommand(['--products', '--nope'], env, { ...unreachable, print: (line) => printed.push(line) })
+      expect(code).toBe(2)
+      expect(printed).toHaveLength(0)
+    })
+  })
+
   it('prints the details of a failing check under its line', async () => {
     const { env } = workspace({ NETWORK: undefined, PAY_TO: undefined })
     const printed: string[] = []

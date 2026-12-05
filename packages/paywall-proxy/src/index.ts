@@ -62,7 +62,26 @@ async function run(): Promise<void> {
       break
   }
 
-  let proxy
+  // #5156: SIGTERM, SIGINT and SIGHUP all stop the proxy the same way: calls in
+  // flight finish (up to the drain limit), then it exits. A second signal cuts
+  // what is left at once. SIGHUP used to end the process with no log line. The
+  // handlers are installed before startup: `started` is logged before
+  // `startProxy` returns, so a signal sent on that line must not find the
+  // default action (exit with no log). A signal during startup stops the proxy
+  // as soon as it is up.
+  let proxy: Awaited<ReturnType<typeof startProxy>> | undefined
+  let pending: NodeJS.Signals | undefined
+  const stop = (signal: NodeJS.Signals): void => {
+    if (proxy === undefined) {
+      // A second signal during startup does not wait for it: exit now, as
+      // before #5156.
+      if (pending !== undefined) process.exit(1)
+      pending = signal
+      return
+    }
+    void proxy.close({ signal }).then(() => process.exit(0))
+  }
+  for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) process.on(signal, stop)
   try {
     proxy = await startProxy(process.env)
   } catch (err) {
@@ -79,11 +98,7 @@ async function run(): Promise<void> {
     }
     process.exit(1)
   }
-  const stop = (): void => {
-    void proxy.close().then(() => process.exit(0))
-  }
-  process.on('SIGTERM', stop)
-  process.on('SIGINT', stop)
+  if (pending !== undefined) stop(pending)
 }
 
 void run()

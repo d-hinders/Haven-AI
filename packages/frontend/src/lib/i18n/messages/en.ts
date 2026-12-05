@@ -105,7 +105,7 @@ export function merchantKitSetupPrompt(params: { accountAddress: string; salesUr
     'Set up Haven’s merchant kit so my Sales account can take payments.',
     '',
     `1. Run the merchant kit from its container image, ${MERCHANT_KIT_IMAGE}, pinned to the newest pilot-<short-sha> tag if the package page lists one, otherwise the newest dev-<short-sha> tag. The tags are listed at ${MERCHANT_KIT_TAGS_URL}, but that page does not order them by date: the setup guide’s “Which tag to pin” section has a command that prints the tag to pin, and its quickstart shows the run command. The setup guide on dev can describe features a pilot- image does not have yet, so take the README and example files from the repository at the commit in the tag’s name: ${MERCHANT_KIT_REPO_TREE_URL}<short-sha>/packages/paywall-proxy`,
-    `2. Read the merchant kit’s setup guide: ${MERCHANT_KIT_README_URL}`,
+    `2. Read the merchant kit’s setup guide (for a pilot- tag, read the copy at the tag’s commit from step 1 for the products file, settings and commands, and keep the tag rule from step 1): ${MERCHANT_KIT_README_URL}`,
     `3. ${MERCHANT_KIT_PILOT_LINE}`,
     '4. Ask me where I host the merchant kit. Any host with HTTPS and a persistent disk works; the setup guide has Railway as a worked example.',
     '5. Set these in the merchant kit’s environment:',

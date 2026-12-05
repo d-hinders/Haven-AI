@@ -12,8 +12,7 @@ Read [What the kit cannot do yet](#what-the-kit-cannot-do-yet) first: it lists,
 in one place, what this release cannot do.
 
 **This page may be newer than your image.** The README on `dev` describes the
-newest `dev-` image. A `pilot-` image is built only
-at each release, so this page can describe a feature your image does not have
+newest `dev-` image. A `pilot-` image is built only at each release, so this page can describe a feature your image does not have
 yet, and an image refuses a products file that uses a field it does not know.
 Read the README and the example files that belong to your image instead:
 [The files that match your image](#the-files-that-match-your-image) says where.
@@ -74,8 +73,9 @@ Then:
 
    `<short-sha>` is the tag you pin ([Which tag to pin](#which-tag-to-pin)).
    An image older than `dev-44b1e80`, `pilot-48a6ea0` among them, does not
-   carry its examples: it answers `Unknown command` and exits 2. Take the files
-   from the repository at the image's commit instead
+   carry its examples: it answers `Unknown command`, exits 2 and leaves an empty
+   `products.json`. Delete that file and take the files from the repository at
+   the image's commit instead
    ([The files that match your image](#the-files-that-match-your-image)).
    Running from source, copy [`products.example.json`](products.example.json)
    instead. Then set your routes, prices and descriptions
@@ -976,7 +976,8 @@ done | sort | tail -1
 
 It prints the build time and the tag, for example
 `2026-11-26 11:42:35.540553599 +0000 UTC pilot-48a6ea0`. It looks at `dev-`
-tags only when no `pilot-` tag is listed.
+tags only when no `pilot-` tag is listed. If it prints nothing, the tag list
+could not be read: pick the tag from the package page by the rule above.
 
 ### The files that match your image
 
@@ -996,7 +997,9 @@ built from:
 
   For `pilot-48a6ea0` that is
   `https://github.com/d-hinders/Haven-AI/tree/48a6ea0/packages/paywall-proxy`.
-  Follow that README, not this one, for that image.
+  Follow that README for that image's products file, settings and commands.
+  Keep the tag rule and the script from this page: an older README's script
+  can print a `dev-` tag while a `pilot-` tag is listed.
 
 **Read the commit inside the image.** Images from `dev-b9657c0` on carry
 `org.opencontainers.image.revision`, the commit they were built from, beside

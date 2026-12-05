@@ -54,6 +54,12 @@ describe('the merchant kit setup prompt (#5058)', () => {
     expect(readFileSync(README, 'utf8')).toContain('### The files that match your image')
     expect(readFileSync(README, 'utf8')).toContain(MATCHING_FILES)
   })
+
+  it('keeps the tag rule from step 1 when step 2 sends a pilot merchant to an older guide (#5152)', () => {
+    expect(prompt.split('\n')[3]).toBe(
+      '2. Read the merchant kit’s setup guide (for a pilot- tag, read the copy at the tag’s commit from step 1 for the products file, settings and commands, and keep the tag rule from step 1): https://github.com/d-hinders/Haven-AI/blob/dev/packages/paywall-proxy/README.md',
+    )
+  })
 })
 
 /**

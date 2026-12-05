@@ -796,7 +796,7 @@ test('MUTATION PROOF: the mode check refuses a snapshot version WITHOUT --snapsh
   // lockfile guard, the manifest-table check and the bundle verifier are all
   // happy with it, and publish.yml would then see it on the `main` ref.
   const violation = snapshotModeViolation(SNAP, { snapshot: false })
-  assert.match(String(violation), /alpha\/latest|alpha or latest/)
+  assert.match(String(violation), /reach the latest channel/)
   // And it is the SNAPSHOT-ness that trips it, not the string's novelty:
   // ordinary release versions pass the same call unchanged.
   for (const ok of ['0.1.29-alpha.0', '0.2.0', '1.0.0-beta.3']) {

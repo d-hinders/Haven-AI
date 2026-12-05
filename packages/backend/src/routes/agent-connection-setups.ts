@@ -230,9 +230,9 @@ const PRODUCTION_API_HOST = 'havenbackend-production-8a00.up.railway.app'
  * `x402_expected_context_version` it does not know, so a dev backend paired
  * with a prod signer is exactly the skew this epic exists to make testable.
  *
- * `config.connectorChannel` is `alpha` unless `HAVEN_CONNECTOR_CHANNEL` is set,
- * and production does not set it, so this constant is byte-identical to the
- * literal it replaced in every production environment. It is resolved ONCE at
+ * `config.connectorChannel` is `latest` unless `HAVEN_CONNECTOR_CHANNEL` is
+ * set, and production does not set it, so this constant names the production
+ * channel there. It is resolved ONCE at
  * import, like the channel itself: the channel is deployment configuration, so
  * a per-request read would only add the ability for two requests in one process
  * to disagree.

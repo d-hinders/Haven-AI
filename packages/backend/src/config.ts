@@ -347,9 +347,9 @@ export const config = {
   // dashboard hands out. The dev Railway service is INTENDED to be set to
   // `dev`, so a developer testing against the dev backend installs the dev
   // package set — but that is an OPERATOR action, never an agent's, and it has
-  // NOT been performed: until it is, dev resolves to `alpha` like everywhere
-  // else. PRODUCTION LEAVES IT UNSET permanently and gets `alpha`,
-  // byte-for-byte as before. See parseConnectorChannel above for why an
+  // NOT been performed: until it is, dev resolves to `latest` like everywhere
+  // else. PRODUCTION LEAVES IT UNSET permanently and gets `latest`, the one
+  // production channel since #5138. See parseConnectorChannel above for why an
   // invalid value refuses the boot instead of falling back.
   connectorChannel: parseConnectorChannel(process.env.HAVEN_CONNECTOR_CHANNEL),
 

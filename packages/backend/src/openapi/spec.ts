@@ -13415,7 +13415,7 @@ export const openapiSpec = {
            * #2422: the npm package spec named inside `connector_command`,
            * exposed on its own so a client never has to parse the command or
            * restate the literal. The dist-tag is deployment configuration
-           * (`HAVEN_CONNECTOR_CHANNEL`, default `alpha`), so a hard-coded
+           * (`HAVEN_CONNECTOR_CHANNEL`, default `latest`), so a hard-coded
            * client-side `@latest` is wrong on the dev backend.
            *
            * REQUIRED, not optional, and deliberately so: the backend always

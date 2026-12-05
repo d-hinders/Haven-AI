@@ -1497,6 +1497,8 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
     // Unpriced routes: health, and the public discovery document (§4). The
     // discovery document is served at the x402 well-known path and nowhere
     // else, outside BASE_PATH, and answering it makes no facilitator call.
+    // #5149: both paths are `RESERVED_PATHS` in products.ts, and a route served
+    // at either is refused at startup and by `check`; keep the two in step.
     if (method === 'GET' && url.pathname === '/healthz') {
       const ready = store.isWritable()
       // §12: readiness includes the sales outbox's depth when reporting is on.

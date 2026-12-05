@@ -307,6 +307,38 @@ describe('the pre-flight check (#5008)', () => {
     expect(exitCode).toBe(1)
   })
 
+  it('a route with a "*" fails the products line and names the route (#5149)', async () => {
+    const { dir, env } = workspace()
+    writeFileSync(
+      join(dir, 'products.json'),
+      JSON.stringify({ version: 1, products: [{ id: 'any', route: 'GET /v1/*', price: '30000', description: 'Anything.' }] }),
+    )
+    const { lines, exitCode } = await run(env)
+
+    const products = line(lines, 'products')
+    expect(products.status).toBe('fail')
+    expect(products.details).toEqual([expect.stringContaining('product "any": "route" "GET /v1/*" has a "*": there is no wildcard')])
+    expect(exitCode).toBe(1)
+  })
+
+  it("a route served at one of the proxy's own paths fails the products line, on the served path (#5149)", async () => {
+    const { dir, env } = workspace()
+    writeFileSync(
+      join(dir, 'products.json'),
+      JSON.stringify({ version: 1, products: [{ id: 'doc', route: 'GET /x402', price: '30000', description: 'A document.' }] }),
+    )
+    // The route alone is an ordinary path: the line passes.
+    expect(line((await run(env)).lines, 'products').status).toBe('ok')
+
+    const { lines, exitCode } = await run({ ...env, BASE_PATH: '/.well-known' })
+    const products = line(lines, 'products')
+    expect(products.status).toBe('fail')
+    expect(products.details).toEqual([
+      expect.stringContaining('product "doc": route "GET /x402" is served at /.well-known/x402 (BASE_PATH "/.well-known" + the route\'s path)'),
+    ])
+    expect(exitCode).toBe(1)
+  })
+
   it('shows each free route with its rate and whether its upstream carries the key (#5130)', async () => {
     const { dir, env } = workspace()
     writeFileSync(

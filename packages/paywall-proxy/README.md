@@ -348,7 +348,7 @@ product and the field.
 | `version` | Yes | The products-file schema version. `1` is the only version. |
 | `products[].id` | Yes | Stable, unique, lower-case identifier. It is the key the discovery document lists. |
 | `products[].name` | No | Human name. When absent the document omits it; the receipt line and the sale record use the `id`. |
-| `products[].route` | Yes | `METHOD /path`, matched against the request's method and path after `BASE_PATH`. A whole segment written `{name}` is a path parameter, so one product can sell a family of paths such as `GET /v1/items/{id}` ([Path parameters](#path-parameters)). A route with no brace is matched exactly, as before. The discovery document lists it with `BASE_PATH` in front, so the listed route is how a buyer calls the product. |
+| `products[].route` | Yes | `METHOD /path`, matched against the request's method and path after `BASE_PATH`. A whole segment written `{name}` is a path parameter, so one product can sell a family of paths such as `GET /v1/items/{id}` ([Path parameters](#path-parameters)). A route with no brace is matched exactly, as before. There is no wildcard: a `*` in the path is refused when the file is loaded, and the refusal names the route. A route that would be served at `/healthz` or `/.well-known/x402` is refused too ([Paths the proxy answers itself](#paths-the-proxy-answers-itself)). The discovery document lists it with `BASE_PATH` in front, so the listed route is how a buyer calls the product. |
 | `products[].model` | No | When present, the request body's `model` must equal it, or the request is refused before settlement. |
 | `products[].price` | Yes | The price in whole atomic USDC units, as a decimal string. USDC has 6 decimals, so `"10000"` is $0.01. A JSON number is refused. |
 | `products[].output_token_cap` | No | The maximum output tokens one purchase buys. Required for an inference product. |
@@ -389,6 +389,22 @@ Three things that fail startup when you paste a schema from elsewhere: a
 `example` keyword (2020-12 spells it `examples`), and `x-*` extension keys.
 Remove them.
 
+### Paths the proxy answers itself
+
+The proxy answers two paths before it looks at your routes: `GET /healthz`, its
+readiness probe, and `/.well-known/x402`, the discovery document. Both sit
+outside `BASE_PATH`. A product or a free route served at either one would load
+and never receive a request, so the proxy refuses to start, `check` prints
+`products: fail`, and the refusal names the route and the path.
+
+What is compared is the path the route is **served** at, which is `BASE_PATH`
+followed by the route's path. So `BASE_PATH=/.well-known` with the route
+`GET /x402` is refused, and so is `BASE_PATH=/healthz` with the route `GET /`.
+With `BASE_PATH=/api`, the route `GET /healthz` is served at `/api/healthz` and
+is fine. A route with a parameter in that position, such as `GET /{page}`, is
+not refused: it serves every other value, and a request for `/healthz` still
+gets the health answer.
+
 ## Path parameters
 
 A route can sell a family of paths instead of one. Write a parameter as a whole
@@ -409,7 +425,8 @@ matched exactly, as before.
 product: an unclosed or stray brace, an empty name, a parameter that is only
 part of a segment (`/items/x{id}`), and the same name twice in one route. There
 is no way to write a literal brace. `haven-paywall-proxy check` refuses the same
-file.
+file. A parameter is the only way to sell a family of paths: there is no
+wildcard, and a route with a `*` in it is refused the same way.
 
 **One segment, and precedence.** A parameter matches exactly one non-empty path
 segment, so `GET /v1/items`, `GET /v1/items/` and `GET /v1/items/1/extra` are
@@ -485,7 +502,10 @@ route, a list endpoint, documentation. List it under `free_routes`:
 ```
 
 There is no wildcard and no "forward everything else" setting: a path that is
-neither a product nor a listed free route is still answered 404. A free route
+neither a product nor a listed free route is still answered 404, and a free
+route with a `*` in its path is refused when the file is loaded, like a
+product's. The example file lists no free route, so a copy of it forwards
+nothing unpaid; you add this block yourself. A free route
 makes no verify, settle or chain call, writes nothing to the payments store,
 sends no sale record and issues no receipt. Its answer is your upstream's own
 status and body, with the same response-header strip, 5 MiB cap and deadline as

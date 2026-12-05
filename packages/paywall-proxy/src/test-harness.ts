@@ -128,10 +128,19 @@ export interface HavenBehaviour {
 
 export interface MockHaven {
   url: string
+  /** The sale records the proxy sent: every request except the Sales-key probe. */
   seen: HavenRequest[]
   behaviour: HavenBehaviour
-  /** When set, the nth request gets `answers[n]` (the last one repeats). */
+  /** When set, the nth sale record gets `answers[n]` (the last one repeats). */
   answers?: HavenBehaviour[]
+  /**
+   * #5153: the proxy's Sales-key probes — `POST /merchant/sales` with the body
+   * `{}`, which no sale record is — kept apart from `seen`, so a test that
+   * counts sale records is not moved by the probe startup makes.
+   */
+  probes: HavenRequest[]
+  /** #5153: the probe's answer. Default: 400 `invalid_request`, an accepted key. */
+  probeBehaviour: HavenBehaviour
   close(): Promise<void>
 }
 
@@ -146,9 +155,12 @@ export async function startHaven(
   answers?: HavenBehaviour[],
 ): Promise<MockHaven> {
   const seen: HavenRequest[] = []
+  const probes: HavenRequest[] = []
   const mock: MockHaven = {
     url: '',
     seen,
+    probes,
+    probeBehaviour: { status: 400, body: { error_code: 'invalid_request' } },
     behaviour: { status: 201, body: { sale: { id: 'sale-1' } }, ...initial },
     ...(answers !== undefined ? { answers } : {}),
     close: () =>
@@ -161,14 +173,18 @@ export async function startHaven(
     const chunks: Buffer[] = []
     req.on('data', (chunk: Buffer) => chunks.push(chunk))
     req.on('end', () => {
-      seen.push({
+      const request: HavenRequest = {
         method: req.method ?? '',
         url: req.url ?? '',
         headers: req.headers,
         body: Buffer.concat(chunks).toString('utf8'),
-      })
-      const behaviour =
-        mock.answers !== undefined
+      }
+      const probe = request.body.trim() === '{}'
+      if (probe) probes.push(request)
+      else seen.push(request)
+      const behaviour = probe
+        ? mock.probeBehaviour
+        : mock.answers !== undefined
           ? mock.answers[Math.min(seen.length - 1, mock.answers.length - 1)]!
           : mock.behaviour
       if (behaviour.hang) return

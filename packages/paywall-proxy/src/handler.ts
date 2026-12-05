@@ -69,8 +69,10 @@ import {
 } from './products.js'
 import { buildReceiptForPayment, encodeReceiptHeader } from './receipt.js'
 import type { SalesReporter } from './sales.js'
+import { SALES_KEY_STATE_TEXT, type SalesKeyTracker } from './sales-key.js'
 import { buildSiwxChallenge, checkSiwxProof, siwxBinding, type SiwxChallenge } from './siwx.js'
 import type { SqliteConsumedPaymentStore } from './sqlite-store.js'
+import { createUnpaidTrace, type RateLimit, type UnpaidTrace } from './unpaid-trace.js'
 
 export const MAX_REQUEST_BODY_BYTES = 1024 * 1024
 /** An oversized body is read and discarded up to this many bytes, so its 413 can be delivered; past it the connection is cut. */
@@ -92,6 +94,14 @@ export interface ProxyDeps {
   log: LogFn
   /** §5: the sales reporter, present only when reporting is on. */
   sales?: SalesReporter
+  /** #5153: what Haven says about the Sales key, for `/healthz`. `not verified` when absent. */
+  salesKey?: SalesKeyTracker
+  /**
+   * #5153: the trace of unpaid answers. `startProxy` passes one it flushes every
+   * minute and on close; without one the handler keeps its own, which writes
+   * only when flushed.
+   */
+  trace?: UnpaidTrace
   fetchImpl?: typeof fetch
   now?: () => Date
   /** How long a holder polls the chain for a lost settle answer. Default `SETTLE_RESOLVE_MS`. */
@@ -185,6 +195,7 @@ function firstHeader(value: string | string[] | undefined): string | undefined {
 export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
   const { config, store, cdp, log } = deps
   const sales = deps.sales
+  const trace = deps.trace ?? createUnpaidTrace({ log })
   const fetchImpl = deps.fetchImpl ?? fetch
   const now = deps.now ?? (() => new Date())
   const settleResolveMs = deps.settleResolveMs ?? SETTLE_RESOLVE_MS
@@ -298,7 +309,9 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
     )
   }
 
-  function rateLimited(res: ServerResponse, retryAfter: number): void {
+  /** §7, #5130: a per-address 429. #5153: the trace records which limit answered it, never the address. */
+  function rateLimited(res: ServerResponse, retryAfter: number, limit: Exclude<RateLimit, 'free_per_route'>): void {
+    trace.rateLimited(limit)
     refuse(
       res,
       429,
@@ -326,6 +339,7 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
    * route's, whatever address the caller has.
    */
   function freeRouteRateLimited(res: ServerResponse, retryAfter: number): void {
+    trace.rateLimited('free_per_route')
     refuse(
       res,
       429,
@@ -987,7 +1001,7 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
 
     // §7: an address over the limit gets 429 before its unknown key is reserved; then the global verify cap.
     const over = ipLimiter.over(ctx.ip)
-    if (over !== null) return rateLimited(res, over)
+    if (over !== null) return rateLimited(res, over, 'unpaid_per_address')
     const verifyPermit = verifyGate.tryAcquire()
     if (!verifyPermit) return atCapacity(res)
 
@@ -1334,8 +1348,8 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
   async function answerFree(req: IncomingMessage, res: ServerResponse, url: URL, subPath: string, free: FreeRoute): Promise<void> {
     const ip = clientIp(req)
     const wait = freeIpLimiter.take(ip)
-    if (wait !== null) return rateLimited(res, wait)
-    if (!freeIpLimiter.enter(ip)) return rateLimited(res, 1)
+    if (wait !== null) return rateLimited(res, wait, 'free_per_address')
+    if (!freeIpLimiter.enter(ip)) return rateLimited(res, 1, 'free_per_address')
     try {
       const routeWait = freeRouteRates.take(free.route, free.ratePerMinute)
       if (routeWait !== null) return freeRouteRateLimited(res, routeWait)
@@ -1462,6 +1476,7 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
    * is still answered 404.
    */
   function unknownRoute(req: IncomingMessage, res: ServerResponse): void {
+    trace.unknownRoute()
     refuse(res, 404, 'unknown_route', 'This route is neither sold nor listed as free here. The routes this endpoint serves are listed at the discovery document.', {
       discovery_url: discoveryUrlFor(req),
     })
@@ -1521,7 +1536,17 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
     if (method === 'GET' && url.pathname === '/healthz') {
       const ready = store.isWritable()
       // §12: readiness includes the sales outbox's depth when reporting is on.
-      const salesBlock = sales !== undefined ? { sales: { reporting: 'on', outbox_depth: sales.outboxDepth() } } : {}
+      // #5153: `reporting` is what Haven has said about the Sales key — never
+      // "working" before Haven has answered.
+      const salesBlock =
+        sales !== undefined
+          ? {
+              sales: {
+                reporting: SALES_KEY_STATE_TEXT[deps.salesKey?.state() ?? 'not_verified'],
+                outbox_depth: sales.outboxDepth(),
+              },
+            }
+          : {}
       // #5151: the commit this build was made from, the same value `--version`
       // prints and the `started` line carries. A commit of a public repository
       // is not a secret, and the body carries nothing else new.
@@ -1561,6 +1586,7 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
           res.end()
           return
         }
+        trace.methodNotAllowed()
         return refuse(
           res,
           405,
@@ -1581,8 +1607,8 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
     if (!header) {
       // §7: unpaid requests are limited per address, in rate and in concurrency.
       const wait = ipLimiter.take(ip)
-      if (wait !== null) return rateLimited(res, wait)
-      if (!ipLimiter.enter(ip)) return rateLimited(res, 1)
+      if (wait !== null) return rateLimited(res, wait, 'unpaid_per_address')
+      if (!ipLimiter.enter(ip)) return rateLimited(res, 1, 'unpaid_per_address')
       try {
         return await answerPriced(req, res, url, subPath, candidates, ip, undefined)
       } finally {
@@ -1628,6 +1654,8 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
 
     if (!header) {
       if (body.problem) return refuseProblem(res, body.problem)
+      // #5153: the challenge itself is not logged per request; the trace counts it by product.
+      trace.challenge(body.product!.id)
       return send402(ctx, body.product!, undefined, 'Payment required')
     }
 

@@ -53,7 +53,11 @@ export interface SalesSettings {
   outboxPath: string
 }
 
-/** What the startup log says about sales reporting. */
+/**
+ * Whether sales reporting is configured. `on` means a key and an origin are
+ * set, not that Haven accepted the key: the `started` line and `/healthz` print
+ * what Haven has said about the key instead (#5153, `sales-key.ts`).
+ */
 export type SalesStatus = 'on' | 'off (no HAVEN_MERCHANT_KEY)'
 
 /**
@@ -122,6 +126,8 @@ export interface SalesReporterDeps {
   sleep?: (ms: number) => Promise<void>
   retryDelaysMs?: readonly number[]
   attemptTimeoutMs?: number
+  /** #5153: every answer a report got, so the proxy can settle what Haven says about the key. */
+  onOutcome?: (outcome: SaleReportOutcome) => void
 }
 
 export function createSalesReporter(deps: SalesReporterDeps): SalesReporter {
@@ -151,6 +157,7 @@ export function createSalesReporter(deps: SalesReporterDeps): SalesReporter {
       // Writing to a closed store or a stopped outbox would only corrupt what is
       // already durable.
       if (stopped) return
+      deps.onOutcome?.(outcome)
       if (outcome.outcome === 'accepted') {
         await store.markSaleReported(key)
         await outbox.remove(key, 'accepted')

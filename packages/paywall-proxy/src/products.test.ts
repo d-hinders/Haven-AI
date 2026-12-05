@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -392,5 +392,50 @@ describe('the example products file gives nothing away (#5149)', () => {
   it('lists no free route', () => {
     const example = fileURLToPath(new URL('../products.example.json', import.meta.url))
     expect(readProductsFile(example).freeRoutes).toEqual([])
+  })
+})
+
+/**
+ * #5153: a products file that cannot be read is named — the path that was
+ * tried, and which of missing, not a file or unreadable it was. Before #5153 all
+ * three were "the file at PRODUCTS_FILE could not be read".
+ */
+describe('a products file that cannot be read (#5153)', () => {
+  function problemsFor(path: string): readonly string[] {
+    try {
+      readProductsFile(path)
+    } catch (err) {
+      if (err instanceof ProductsFileError) return err.problems
+      throw err
+    }
+    throw new Error('readProductsFile accepted a file it cannot read')
+  }
+
+  it('names the path when there is no file', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'products-read-'))
+    const path = join(dir, 'missing.json')
+    expect(problemsFor(path)).toEqual([
+      `PRODUCTS_FILE: no file at ${path}; check the path, and that the file is mounted into the container`,
+    ])
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('says the path is a directory', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'products-read-'))
+    expect(problemsFor(dir)).toEqual([`PRODUCTS_FILE: ${dir} is a directory, not a file`])
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it.skipIf(process.getuid?.() === 0)('says the file is not readable by this user', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'products-read-'))
+    const path = join(dir, 'products.json')
+    writeFileSync(path, '{}')
+    chmodSync(path, 0o000)
+    try {
+      expect(problemsFor(path)).toEqual([`PRODUCTS_FILE: the file at ${path} is not readable by this user`])
+    } finally {
+      chmodSync(path, 0o600)
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

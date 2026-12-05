@@ -788,13 +788,27 @@ export function parseProducts(raw: unknown): Product[] {
   return parseProductsFile(raw).products
 }
 
+/**
+ * #5153: why `PRODUCTS_FILE` could not be read, naming the path that was tried
+ * and which of missing, not a file or unreadable it was. Only the error's code
+ * is read; its message is never printed.
+ */
+export function productsFileReadProblem(path: string, err: unknown): string {
+  const code = (err as { code?: unknown } | null)?.code
+  if (code === 'ENOENT') return `PRODUCTS_FILE: no file at ${path}; check the path, and that the file is mounted into the container`
+  if (code === 'EISDIR') return `PRODUCTS_FILE: ${path} is a directory, not a file`
+  if (code === 'EACCES' || code === 'EPERM') return `PRODUCTS_FILE: the file at ${path} is not readable by this user`
+  const name = err instanceof Error && err.name ? err.name : 'UnknownError'
+  return `PRODUCTS_FILE: the file at ${path} could not be read (${typeof code === 'string' ? code : name})`
+}
+
 /** The whole products file, read from disk (#5130). */
 export function readProductsFile(path: string): ProductsFile {
   let text: string
   try {
     text = readFileSync(path, 'utf8')
-  } catch {
-    throw new ProductsFileError([`the file at PRODUCTS_FILE could not be read`])
+  } catch (err) {
+    throw new ProductsFileError([productsFileReadProblem(path, err)])
   }
   let raw: unknown
   try {

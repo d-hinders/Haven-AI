@@ -26,8 +26,10 @@ import type { LimitSettings } from './limits.js'
 import { createLogger, installConsoleRedaction, type LogFn } from './log.js'
 import { assertFreeRoutesConfigured, assertRoutesNotReserved, assertUpstreamsConfigured, readProductsFile, type FreeRoute, type Product } from './products.js'
 import { createSalesReporter, type SalesReporter } from './sales.js'
+import { createSalesKeyTracker, probeSalesKey, SALES_KEY_STATE_TEXT, type SalesKeyTracker } from './sales-key.js'
 import { openSalesOutbox, type SalesOutbox } from './sales-outbox.js'
 import { openSqliteConsumedPaymentStore, type SqliteConsumedPaymentStore } from './sqlite-store.js'
+import { createUnpaidTrace, UNPAID_TRACE_WINDOW_MS } from './unpaid-trace.js'
 
 export interface RunningProxy {
   server: Server
@@ -38,6 +40,10 @@ export interface RunningProxy {
   store: SqliteConsumedPaymentStore
   /** The sales reporter, present only when reporting is on (§5). */
   sales?: SalesReporter
+  /** #5153: what Haven has said about the Sales key, present only when reporting is on. */
+  salesKey?: SalesKeyTracker
+  /** #5153: resolves when the startup Sales-key probe has answered (tests). */
+  salesKeyProbed?: Promise<void>
   port: number
   close(): Promise<void>
 }
@@ -60,6 +66,10 @@ export interface StartOverrides {
   salesAttemptTimeoutMs?: number
   /** Tests only: the outbox's replay base interval (§5's 60 s in the deployment; the wait doubles from it, capped at one hour). */
   salesOutboxReplayMs?: number
+  /** Tests only: the unpaid trace's window (one minute in the deployment). */
+  unpaidTraceWindowMs?: number
+  /** Tests only: the Sales-key probe's `fetch`. The deployment uses the global one, as the reporter does. */
+  salesFetch?: typeof fetch
 }
 
 /**
@@ -130,6 +140,7 @@ export async function startProxy(env: Readonly<Record<string, string | undefined
     throw err
   }
   let outbox: SalesOutbox | undefined
+  let traceTimer: ReturnType<typeof setInterval> | undefined
   try {
     const cdp: CdpSettlementConfig = overrides.cdp ?? {
       facilitator: await createCdpFacilitator(config.cdp),
@@ -147,6 +158,10 @@ export async function startProxy(env: Readonly<Record<string, string | undefined
     // first, then at growing intervals capped at one hour, and keeps a record
     // until it is 24 hours old (#5128).
     let sales: SalesReporter | undefined
+    // #5153: what Haven says about the key. It starts at `not verified`, is set
+    // by one probe after startup, and then follows each sale report Haven
+    // answers about the key (first deliveries and outbox replays alike).
+    const salesKey = config.sales !== undefined ? createSalesKeyTracker(log) : undefined
     if (config.sales !== undefined) {
       const settings = config.sales
       outbox = openSalesOutbox({
@@ -164,6 +179,7 @@ export async function startProxy(env: Readonly<Record<string, string | undefined
               : {}),
             log: (event, fields) => log(event, fields),
           })
+          salesKey?.fromReport(outcome)
           // §5: the store's flag records that the sale reached Haven, however it got there.
           if (outcome.outcome === 'accepted') await store.markSaleReported(key)
           return outcome
@@ -179,9 +195,15 @@ export async function startProxy(env: Readonly<Record<string, string | undefined
         ...(overrides.salesAttemptTimeoutMs !== undefined
           ? { attemptTimeoutMs: overrides.salesAttemptTimeoutMs }
           : {}),
+        onOutcome: (outcome) => salesKey?.fromReport(outcome),
       })
       outbox.start()
     }
+    // #5153: unpaid answers are counted in memory and written as one line a
+    // window, so a flood of unpaid requests cannot grow the log without bound.
+    const trace = createUnpaidTrace({ log })
+    traceTimer = setInterval(() => trace.flush(), overrides.unpaidTraceWindowMs ?? UNPAID_TRACE_WINDOW_MS)
+    traceTimer.unref()
     const handler = createProxyHandler({
       config,
       products,
@@ -191,6 +213,8 @@ export async function startProxy(env: Readonly<Record<string, string | undefined
       cdp,
       log,
       ...(sales !== undefined ? { sales } : {}),
+      ...(salesKey !== undefined ? { salesKey } : {}),
+      trace,
       ...(overrides.fetchImpl ? { fetchImpl: overrides.fetchImpl } : {}),
       ...(overrides.settleResolveMs !== undefined ? { settleResolveMs: overrides.settleResolveMs } : {}),
       ...(overrides.settlePollMs !== undefined ? { settlePollMs: overrides.settlePollMs } : {}),
@@ -233,10 +257,22 @@ export async function startProxy(env: Readonly<Record<string, string | undefined
       ...startupUpstreamFields(config),
       // #5130: each free route with its rate and whether its upstream carries the key.
       ...startupFreeRouteFields(config, freeRoutes),
-      sales_reporting: config.salesStatus,
+      // #5153: what Haven has said about the key — `not verified` here, because
+      // the probe has not answered yet; its answer follows as a `sales_key` line.
+      sales_reporting: salesKey !== undefined ? SALES_KEY_STATE_TEXT[salesKey.state()] : config.salesStatus,
       ...(sales !== undefined ? { sales_outbox_depth: sales.outboxDepth() } : {}),
       receipt: config.receiptStatus,
     })
+    // #5153: one probe per start, never on a timer, and never blocking startup:
+    // the proxy is already listening. It is `check`'s Sales-key call — no sale
+    // record, no payment data.
+    const probeStop = new AbortController()
+    const salesKeyProbed =
+      salesKey !== undefined && config.sales !== undefined
+        ? probeSalesKey(config.sales, overrides.salesFetch ?? fetch, undefined, probeStop.signal).then((answer) => {
+            if (!probeStop.signal.aborted) salesKey.fromProbe(answer)
+          })
+        : undefined
     return {
       server,
       config,
@@ -244,10 +280,17 @@ export async function startProxy(env: Readonly<Record<string, string | undefined
       freeRoutes,
       store,
       ...(sales !== undefined ? { sales } : {}),
+      ...(salesKey !== undefined ? { salesKey } : {}),
+      ...(salesKeyProbed !== undefined ? { salesKeyProbed } : {}),
       port,
       close: () =>
         new Promise<void>((resolve) => {
           const finish = (): void => {
+            // #5153: the probe still in flight is dropped, and the last window's
+            // unpaid answers are written before the proxy stops.
+            probeStop.abort()
+            clearInterval(traceTimer)
+            trace.flush()
             // #5032: the reporter stops writing first. The record it was
             // delivering is already in the outbox, and the next proxy replays it.
             sales?.stop()
@@ -262,6 +305,7 @@ export async function startProxy(env: Readonly<Record<string, string | undefined
         }),
     }
   } catch (err) {
+    clearInterval(traceTimer)
     outbox?.stop()
     store.close()
     restoreConsole()

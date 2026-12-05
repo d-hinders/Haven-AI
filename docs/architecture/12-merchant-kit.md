@@ -67,7 +67,9 @@ the discovery document. The sales reporter is required for the pilot, because
 the pilot's point is Haven's sales ingest, and for any merchant that wants the
 sale to appear on Haven's Sales page. A merchant that only wants to accept
 payments can run the proxy without the sales settings; the proxy then logs
-`sales_reporting: off` at startup and sends nothing.
+`sales_reporting: "off (no HAVEN_MERCHANT_KEY)"` at startup and sends nothing.
+With the key set the `started` line says `not verified`, and what Haven says
+about the key follows as a `sales_key` line (section 12, #5153).
 
 The shared payment core (#4890) is not a part the merchant fills in. It is a
 dependency of the proxy, and the demo merchant uses the same core.
@@ -2237,8 +2239,12 @@ What the merchant runs:
   `PAYMENTS_DB`: two stores on one receiving address would each owe the payer
   a proof-backed call;
 - a health route, `GET /healthz`, which needs no payment and reports
-  readiness (the upstream key present, the store and outbox writable) and the
-  commit the build was made from (#5151);
+  readiness (the upstream key present, the store and outbox writable), the
+  commit the build was made from (#5151), and, with sales reporting on,
+  `sales.reporting`: what Haven last said about the Sales key, in `check`'s four
+  words (`accepted`, `refused`, `Sales off for the account`, `not verified`),
+  and the outbox depth (#5153). It carries no traffic counts: it is public, and
+  per-product counts there would publish the merchant's demand;
 - a pre-flight check, `haven-paywall-proxy check` (#5008), which the merchant
   runs with the proxy stopped before real traffic. It prints one line per check
   (`ok`, `fail`, `skipped` or `not verified`, and a reason in words) for the
@@ -2279,6 +2285,16 @@ What the merchant monitors:
   `payment_exhausted` and `payment_in_flight` answers, and any
   `upstream_auth_refused`, which means the merchant's own key is wrong. Every failed call is a payment
   the merchant owes a retry.
+- **Buyers asked to pay (#5153).** The `unpaid_traffic` line: the requests
+  answered without a payment, counted in memory and written as one line a
+  minute (and once at shutdown), never one per request, and nothing for a
+  minute with none. It carries `challenges` (the unpaid 402s, by product id; a
+  402 refusing a payment header the buyer sent is not counted),
+  `unknown_route` (404), `method_not_allowed` (405) and `rate_limited` (429, by
+  the limit that answered: `unpaid_per_address`, `free_per_address`,
+  `free_per_route`, section 7). It never carries an address, a path, a query, a
+  header or a body. `rate_limited.unpaid_per_address` is where hosted Haven
+  buyers being throttled would show (section 13).
 - **Retry proofs.** The rate of `payment_retry_needs_proof` answers. A spike
   means strangers are replaying public payment headers, or paying buyers
   cannot sign the proof and are owed a refund by hand.
@@ -2288,8 +2304,18 @@ What the merchant monitors:
   empty because the hidden reasoning spent the whole cap (section 7). A product
   whose answers often come back empty needs a larger cap, or a model that does
   not reason.
-- **Sales reporting.** The outbox depth and `sales_report_refused` lines. The
-  depth counts the records waiting for a replay — a record in its first delivery
+- **Sales reporting.** What Haven says about the key: one probe after the
+  proxy listens (`check`'s Sales-key call, which writes nothing and does not
+  hold up startup) logs a `sales_key` line with the state, `source:
+  "startup_probe"` and the reason, and `setting: "HAVEN_MERCHANT_KEY"` when the
+  key is refused; after that each sale report Haven answers about the key (a
+  401, a 403, an accepted record, or one of the route's own refusals of the
+  record: 400 `invalid_request`/`invalid_record`, 409 `sale_record_conflict`,
+  422 `no_payment_to_account`/`chain_mismatch`) moves the state, with
+  `source: "sale_report"`, and a line is written only when it changes, so a key
+  revoked while the proxy runs shows as `refused` at the next report. A 429 or
+  no answer leaves it as it is (#5153). Then the outbox depth and
+  `sales_report_refused` lines. The depth counts the records waiting for a replay — a record in its first delivery
   round is in the file but not counted — so a growing depth means Haven is not
   receiving the sales. A refused record with a 401 or 403 means the key is wrong
   or Sales is off for the account, and the record is kept; a refused record with
@@ -2315,7 +2341,7 @@ merchant key takes effect on the next sales report.
 - The sales ingest route's path (`POST /merchant/sales`) is settled by #4897 (section 5); the merchant key's format is #4896's.
 - The licence and the distribution decision come after the pilot (owner decision on [#4884](https://github.com/d-hinders/Haven-AI/issues/4884)).
 - Listing a deployment in Coinbase's directory, and any other directory, is outside the kit epic (#4884) and parked in #4887; section 4 names the fields and keeps them off by default.
-- **Open question (owner):** per-IP limits cannot tell hosted Haven buyers apart, because they all reach a merchant from Haven's servers (section 7). Does the pilot accept the shared throttle, with Haven limiting failed relays per agent, or does the kit exempt or separately limit a known Haven address?
+- **Owner decision (2026-12-05, recorded on #5148):** per-IP limits cannot tell hosted Haven buyers apart, because they all reach a merchant from Haven's servers (section 7). The pilot accepts the shared throttle for now; the question is reopened only if a pilot shows Haven buyers being throttled. A request whose header matches a known key's digest is never answered 429 (section 7), so the exposure is unpaid and unverified requests. The evidence is read from the proxy's `unpaid_traffic` lines, `rate_limited.unpaid_per_address` (section 12, #5153): a run of those counts on a deployment Haven buyers use is what the shared throttle looks like.
 - **Owner decision (2026-12-03):** a Haven buyer has paid for nothing, until a Haven-side retry path exists, whenever its payment needs any forward other than the reserving request's first, because that forward needs a `SIGN-IN-WITH-X` proof the SDK does not send yet (section 6). The cases: its call fails after settlement (section 8); its settle outcome is unknown, the proxy answers 503 `settlement_unknown`, and the settle lands later; the proxy restarts mid-settle, or the holder passes `RESERVATION_DEADLINE_MS`, and the settle had landed; the proxy crashes mid-forward; and Haven's own 300 s deadline passes first when every step runs to its limit (all section 6). **Decided 2026-12-03 (owner, recorded on #4884): the pilot accepts that.** The merchant refunds by hand from its log. A Haven-side retry (which would present the payment again with a `SIGN-IN-WITH-X` proof) is not built before the first live payment and is later work in #4887.
 - A periodic statement that sums a buyer's per-call receipts is later work (section 11).
 - ERC-7710 support, and advertising it when a facilitator supports it, is

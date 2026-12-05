@@ -12,7 +12,7 @@
  * configured `RPC_URL` beyond its host), and `check` makes no call that can
  * move money — no `verify`, no `settle`, no sale record.
  */
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -412,7 +412,7 @@ describe('the pre-flight check (#5008)', () => {
 
     expect(line(lines, 'rpc')).toMatchObject({
       status: 'fail',
-      reason: `the node at ${RPC_HOST} reports chain 8453, not 84532`,
+      reason: `the node at ${RPC_HOST} reports chain 8453, not 84532; RPC_URL points at another network's node`,
     })
     expect(line(lines, 'coinbase key').status).toBe('ok')
     expect(exitCode).toBe(1)
@@ -428,9 +428,11 @@ describe('the pre-flight check (#5008)', () => {
 
     expect(line(lines, 'rpc')).toMatchObject({
       status: 'fail',
-      reason: `the node at ${RPC_HOST} did not answer (Error)`,
+      // #5153: the class, then a sentence the kit wrote — never the error's message.
+      reason: `the node at ${RPC_HOST} did not answer (Error); check that RPC_URL is reachable from this machine, or leave it unset to use the public default`,
     })
     expect(printed.join('\n')).not.toContain(RPC_PATH_SECRET)
+    expect(printed.join('\n')).not.toContain('fetch failed')
     expect(exitCode).toBe(1)
   })
 
@@ -522,7 +524,7 @@ describe('the pre-flight check (#5008)', () => {
 
     expect(line(lines, 'upstream')).toMatchObject({
       status: 'fail',
-      reason: 'the upstream at api.example.com did not answer (TypeError)',
+      reason: `the upstream at api.example.com did not answer (TypeError); check that UPSTREAM_BASE_URL is reachable from this machine and answers ${CHECK_PATH} within 10 s`,
     })
     expect(printed.join('\n')).not.toContain('fetch failed')
     expect(exitCode).toBe(1)
@@ -611,7 +613,7 @@ describe('the pre-flight check (#5008)', () => {
 
     expect(line(lines, 'coinbase key')).toMatchObject({
       status: 'fail',
-      reason: 'the facilitator did not answer (TypeError)',
+      reason: 'the facilitator did not answer (TypeError); check that this machine can reach api.cdp.coinbase.com over HTTPS',
     })
     expect(printed.join('\n')).not.toContain('fetch failed')
     expect(exitCode).toBe(1)
@@ -799,6 +801,89 @@ describe('the pre-flight check (#5008)', () => {
     expect(line(lines, 'store').reason).toContain('does not exist')
     expect(line(lines, 'outbox').status).toBe('fail')
     expect(exitCode).toBe(1)
+  })
+
+  // #5153: a line that fails on a network or driver error keeps the error's
+  // class and adds a sentence the kit wrote. The error's message is never printed.
+  describe('a sentence the kit wrote after the error class (#5153)', () => {
+    it('a Coinbase client that cannot be built says to check the key id and secret', async () => {
+      const { env } = workspace()
+      const { lines, printed } = await run(env, {
+        createFacilitator: async () => {
+          throw new TypeError('DRIVER-MESSAGE-5153')
+        },
+      })
+      expect(line(lines, 'coinbase key')).toMatchObject({
+        status: 'fail',
+        reason:
+          'the Coinbase client could not be built (TypeError); check CDP_API_KEY_ID and CDP_API_KEY_SECRET against the key in the Coinbase Developer Platform',
+      })
+      expect(printed.join('\n')).not.toContain('DRIVER-MESSAGE-5153')
+    })
+
+    it('a signing dry run that fails with another error says to paste the secret again', async () => {
+      const { env } = workspace()
+      const { lines, printed } = await run(env, {
+        preflight: async () => {
+          throw new RangeError('DRIVER-MESSAGE-5153')
+        },
+      })
+      expect(line(lines, 'coinbase key')).toMatchObject({
+        status: 'fail',
+        reason:
+          'CDP_API_KEY_SECRET cannot sign a request (RangeError); paste the secret again from the Coinbase Developer Platform, whole',
+      })
+      expect(printed.join('\n')).not.toContain('DRIVER-MESSAGE-5153')
+    })
+
+    it('a Haven that does not answer says to check HAVEN_SALES_URL and reachability', async () => {
+      const { env } = workspace()
+      const { lines, printed } = await run(env, {
+        fetch: (async () => {
+          throw new TypeError('DRIVER-MESSAGE-5153')
+        }) as unknown as typeof fetch,
+      })
+      expect(line(lines, 'sales key')).toMatchObject({
+        status: 'fail',
+        reason:
+          "Haven at api.haven.example did not answer (TypeError); check that HAVEN_SALES_URL is Haven's API origin and that this machine can reach it over HTTPS",
+      })
+      expect(printed.join('\n')).not.toContain('DRIVER-MESSAGE-5153')
+    })
+
+    it('a store file that is not a payments store says so', async () => {
+      const { dir, env } = workspace()
+      writeFileSync(join(dir, 'payments.sqlite'), 'not a database, and long enough to be read as a header '.repeat(4))
+      const { lines } = await run(env)
+      expect(line(lines, 'store').status).toBe('fail')
+      expect(line(lines, 'store').reason).toMatch(
+        /^the file at .*payments\.sqlite could not be opened \([A-Za-z]+\); it may not be a payments store, or this user may not be allowed to read and write it$/,
+      )
+    })
+
+    it('an outbox path that is a directory is not reported as an empty outbox', async () => {
+      const { dir, env } = workspace()
+      const outboxDir = join(dir, 'outbox-is-a-directory')
+      mkdirSync(outboxDir)
+      const { lines } = await run({ ...env, SALES_OUTBOX: outboxDir })
+      expect(line(lines, 'outbox')).toMatchObject({ status: 'fail', reason: `${outboxDir} is not a file` })
+    })
+
+    it.skipIf(process.getuid?.() === 0)('an outbox this user cannot read says it may be damaged or unreadable', async () => {
+      const { dir, env } = workspace()
+      const outbox = join(dir, 'sales-outbox.jsonl')
+      writeFileSync(outbox, '')
+      chmodSync(outbox, 0o000)
+      try {
+        const { lines } = await run({ ...env, SALES_OUTBOX: outbox })
+        expect(line(lines, 'outbox')).toMatchObject({
+          status: 'fail',
+          reason: `the file at ${outbox} could not be read (Error); it may be damaged, or this user may not be allowed to read it`,
+        })
+      } finally {
+        chmodSync(outbox, 0o600)
+      }
+    })
   })
 
   it('refuses an argument it does not take, with exit 2', async () => {

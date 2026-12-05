@@ -44,7 +44,7 @@
  *    the body `{}`. The route's auth runs as an `onRequest` hook, before
  *    Fastify's schema validation, so an invalid key answers 401 and a valid one
  *    answers 400 `invalid_request` — the key was accepted and nothing was
- *    written. `backend/src/routes/__tests__/merchant-sales.db.test.ts` pins that
+ *    written. `packages/backend/src/routes/__tests__/merchant-sales.db.test.ts` pins that
  *    ordering, so a future reordering turns red there and not on a merchant's
  *    machine.
  * 7. **Store and outbox** — `openSqliteConsumedPaymentStore` is not read-only
@@ -83,6 +83,7 @@ import {
   readProductsFile,
   ProductsFileError,
 } from './products.js'
+import { probeSalesKey, SALES_KEY_PROBE_TIMEOUT_MS } from './sales-key.js'
 import { openSalesOutbox } from './sales-outbox.js'
 import type { SalesSettings } from './sales.js'
 import { StoreLockedError } from './sqlite-store.js'
@@ -122,11 +123,8 @@ export const RPC_CHECK_TIMEOUT_MS = 10_000
 export const UPSTREAM_CHECK_TIMEOUT_MS = 10_000
 /** One facilitator call's deadline. `getSupported`'s own default is 90 s; `check` is a pre-flight. */
 export const FACILITATOR_CHECK_TIMEOUT_MS = 15_000
-/** One Sales probe's deadline. */
-export const SALES_CHECK_TIMEOUT_MS = 15_000
-
-/** The two `error_code`s that mean Haven's route accepted the key and refused the empty body. */
-const ACCEPTED_KEY_CODES: ReadonlySet<string> = new Set(['invalid_request', 'invalid_record'])
+/** One Sales probe's deadline: the running proxy's startup probe uses the same one (`sales-key.ts`). */
+export const SALES_CHECK_TIMEOUT_MS = SALES_KEY_PROBE_TIMEOUT_MS
 
 export interface CheckDeps {
   /** Builds the facilitator. Tests inject a fake; the real one is built from the credentials. */
@@ -158,6 +156,9 @@ export function formatCheckReport(report: CheckReport): string[] {
   }
   return out
 }
+
+/** The facilitator's host, named in the hint when it does not answer (`merchant-payments/src/cdp.ts`). */
+const CDP_FACILITATOR_HOST_FOR_CHECK = 'api.cdp.coinbase.com'
 
 /** An error's class only: a driver or transport message is not ours to print next to a key. */
 function errorName(err: unknown): string {
@@ -313,12 +314,16 @@ async function checkRpc(config: ProxyConfig, read: (rpcUrl: string) => Promise<n
       return {
         name: 'rpc',
         status: 'fail',
-        reason: `the node at ${host} reports chain ${chainId}, not ${config.chain.chainId}`,
+        reason: `the node at ${host} reports chain ${chainId}, not ${config.chain.chainId}; RPC_URL points at another network's node`,
       }
     }
     return { name: 'rpc', status: 'ok', reason: `${config.chain.network} at ${host}` }
   } catch (err) {
-    return { name: 'rpc', status: 'fail', reason: `the node at ${host} did not answer (${errorName(err)})` }
+    // #5153: the class, then a sentence the kit wrote. The error's message is never printed.
+    const next = config.rpcUrlDefault
+      ? 'the public default node may be down or unreachable from this machine; set RPC_URL to your own Base Sepolia provider'
+      : 'check that RPC_URL is reachable from this machine, or leave it unset to use the public default'
+    return { name: 'rpc', status: 'fail', reason: `the node at ${host} did not answer (${errorName(err)}); ${next}` }
   }
 }
 
@@ -381,7 +386,11 @@ async function checkUpstream(name: string, upstream: UpstreamConfig, label: stri
     }
     return { name: label, status: 'ok', reason: `GET ${path} at ${host} answered ${status}` }
   } catch (err) {
-    return { name: label, status: 'fail', reason: `the upstream at ${host} did not answer (${errorName(err)})` }
+    return {
+      name: label,
+      status: 'fail',
+      reason: `the upstream at ${host} did not answer (${errorName(err)}); check that ${prefix}BASE_URL is reachable from this machine and answers ${path} within ${UPSTREAM_CHECK_TIMEOUT_MS / 1000} s`,
+    }
   } finally {
     clearTimeout(timer)
   }
@@ -401,7 +410,10 @@ async function checkCoinbaseKey(
     return {
       name: 'coinbase key',
       status: 'fail',
-      reason: err instanceof CdpSecretError ? err.message : `CDP_API_KEY_SECRET cannot sign a request (${errorName(err)})`,
+      reason:
+        err instanceof CdpSecretError
+          ? err.message
+          : `CDP_API_KEY_SECRET cannot sign a request (${errorName(err)}); paste the secret again from the Coinbase Developer Platform, whole`,
     }
   }
   let facilitator: CdpFacilitator
@@ -412,7 +424,7 @@ async function checkCoinbaseKey(
     return {
       name: 'coinbase key',
       status: 'fail',
-      reason: `the Coinbase client could not be built (${errorName(err)})`,
+      reason: `the Coinbase client could not be built (${errorName(err)}); check CDP_API_KEY_ID and CDP_API_KEY_SECRET against the key in the Coinbase Developer Platform`,
     }
   }
   if (typeof facilitator.getSupported !== 'function') {
@@ -450,77 +462,20 @@ async function checkCoinbaseKey(
     return {
       name: 'coinbase key',
       status: 'fail',
-      reason: `the facilitator did not answer (${errorName(err)})`,
+      reason: `the facilitator did not answer (${errorName(err)}); check that this machine can reach ${CDP_FACILITATOR_HOST_FOR_CHECK} over HTTPS`,
     }
-  }
-}
-
-/** The `error_code` (or `error`) of a JSON answer, or `undefined` when the body is not JSON. */
-async function errorCodeOf(response: Response): Promise<string | undefined> {
-  try {
-    const body = (await response.json()) as Record<string, unknown>
-    if (typeof body.error_code === 'string') return body.error_code
-    if (typeof body.error === 'string') return body.error
-    return undefined
-  } catch {
-    return undefined
   }
 }
 
 /**
  * Check 6: `POST {HAVEN_SALES_URL}/merchant/sales` with the key and the body
- * `{}`. Auth runs before validation, so 401 is a refused key and 400 with
- * Haven's `error_code` is an accepted key. Nothing is written either way.
+ * `{}`, through the probe the running proxy also makes at startup (#5153,
+ * `sales-key.ts`). Auth runs before validation, so 401 is a refused key and 400
+ * with Haven's `error_code` is an accepted key. Nothing is written either way.
  */
 async function checkSalesKey(settings: SalesSettings, doFetch: typeof fetch): Promise<CheckLine> {
-  const host = hostOf(settings.havenBaseUrl) ?? 'HAVEN_SALES_URL'
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), SALES_CHECK_TIMEOUT_MS)
-  try {
-    const response = await doFetch(`${settings.havenBaseUrl.replace(/\/+$/, '')}/merchant/sales`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${settings.merchantKey}`, 'Content-Type': 'application/json' },
-      body: '{}',
-      signal: controller.signal,
-    })
-    const status = response.status
-    if (status === 401) {
-      return {
-        name: 'sales key',
-        status: 'fail',
-        reason: 'the key is missing, wrong or revoked, or its account is no longer a merchant account',
-      }
-    }
-    if (status === 403) return { name: 'sales key', status: 'fail', reason: 'Sales is off for the account' }
-    if (status === 429) return { name: 'sales key', status: 'not verified', reason: 'rate limited' }
-    if (status === 400) {
-      const code = await errorCodeOf(response)
-      if (code !== undefined && ACCEPTED_KEY_CODES.has(code)) {
-        return { name: 'sales key', status: 'ok', reason: 'the key was accepted' }
-      }
-      return {
-        name: 'sales key',
-        status: 'fail',
-        reason: "HAVEN_SALES_URL is not Haven's API origin (400 without Haven's error_code)",
-      }
-    }
-    if (status >= 200 && status < 300) {
-      return {
-        name: 'sales key',
-        status: 'fail',
-        reason: 'the route accepted an empty record, which it should refuse',
-      }
-    }
-    return {
-      name: 'sales key',
-      status: 'fail',
-      reason: `HAVEN_SALES_URL is not Haven's API origin (${status})`,
-    }
-  } catch (err) {
-    return { name: 'sales key', status: 'fail', reason: `Haven at ${host} did not answer (${errorName(err)})` }
-  } finally {
-    clearTimeout(timer)
-  }
+  const answer = await probeSalesKey(settings, doFetch, SALES_CHECK_TIMEOUT_MS)
+  return { name: 'sales key', status: answer.checkStatus, reason: answer.reason }
 }
 
 /** Check 7a: the store's directory, and the exclusive lock when the file already exists. */
@@ -535,7 +490,11 @@ function checkStore(path: string): CheckLine {
     if (err instanceof StoreLockedError) {
       return { name: 'store', status: 'fail', reason: 'in use by a running proxy; stop it first' }
     }
-    return { name: 'store', status: 'fail', reason: `the file at ${path} could not be opened (${errorName(err)})` }
+    return {
+      name: 'store',
+      status: 'fail',
+      reason: `the file at ${path} could not be opened (${errorName(err)}); it may not be a payments store, or this user may not be allowed to read and write it`,
+    }
   }
 }
 
@@ -545,6 +504,11 @@ function checkOutbox(path: string): CheckLine {
   if (problem !== undefined) return { name: 'outbox', status: 'fail', reason: problem }
   if (!existsSync(path)) return { name: 'outbox', status: 'ok', reason: `will be created at ${path}` }
   try {
+    // #5153: the outbox treats a file it cannot read as empty, so `check` asks
+    // first: a path that is not a file, or a file this user cannot read, is not
+    // an empty outbox.
+    if (!statSync(path).isFile()) return { name: 'outbox', status: 'fail', reason: `${path} is not a file` }
+    accessSync(path, constants.R_OK)
     // Opening the outbox only reads it; `queue`, `release`, `remove` and
     // `replay` are what write, and `check` calls none of them. The `send` below
     // is never reached.
@@ -560,7 +524,11 @@ function checkOutbox(path: string): CheckLine {
       reason: depth === 0 ? `empty at ${path}` : `${depth} record${depth === 1 ? '' : 's'} waiting at ${path}`,
     }
   } catch (err) {
-    return { name: 'outbox', status: 'fail', reason: `the file at ${path} could not be read (${errorName(err)})` }
+    return {
+      name: 'outbox',
+      status: 'fail',
+      reason: `the file at ${path} could not be read (${errorName(err)}); it may be damaged, or this user may not be allowed to read it`,
+    }
   }
 }
 

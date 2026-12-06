@@ -361,14 +361,19 @@ async function checkUpstream(name: string, upstream: UpstreamConfig, label: stri
     // The body is never read, so it can never be printed.
     void response.body?.cancel().catch(() => undefined)
     const classification = classifyUpstreamStatus(status)
-    if (classification === 'auth_refused') {
+    if (classification === 'auth_refused' || classification === 'payment_required') {
+      // #5154: a 402 is the upstream asking the merchant for payment, not a
+      // wrong key, so the line says which.
+      const what =
+        classification === 'payment_required'
+          ? 'asked for payment'
+          : upstream.auth === 'none'
+            ? 'refused a call without a key'
+            : 'refused the key'
       return {
         name: label,
         status: 'fail',
-        reason:
-          upstream.auth === 'none'
-            ? `the upstream at ${host} refused a call without a key (${status})`
-            : `the upstream at ${host} refused the key (${status})`,
+        reason: `the upstream at ${host} ${what} (${status})`,
       }
     }
     if (classification === 'failed') {

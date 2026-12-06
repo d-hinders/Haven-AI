@@ -813,6 +813,50 @@ can reach from where it runs:
   to make that change. Railway's private networking documentation has the
   details.
 
+### When your API refuses your key
+
+A paid call is forwarded with your key. If your API answers `401`, `403` or
+`407`, or `402`, the proxy treats it as your key or account being refused. A
+`402` is its own case: several APIs answer it for their own billing state, such
+as an account out of credit, so the proxy reports it as
+`upstream_payment_required` and a `401`, `403` or `407` as
+`upstream_auth_refused`.
+
+The buyer has already paid for that call, so the proxy stops asking for payment
+for the products on that upstream. An unpaid request is answered `503`
+`merchant_not_ready` with a `reason_code` (`upstream_auth_refused` or
+`upstream_payment_required`) and `retry_after_s`, before any verify or settle
+call. A payment header presented while the upstream is closed is not settled.
+The payment that was refused keeps today's answer: it is recorded failed and
+answered `200` `upstream_failed_after_settlement` with the retry information
+([What the proxy answers](#what-the-proxy-answers)).
+
+One refusal on a paid call is enough. A refusal seen on a free route is logged
+and does not stop paid products.
+
+The proxy starts selling again in one of two ways:
+
+- **With `UPSTREAM_CHECK_PATH` set**, it probes that path every 30 seconds and
+  reopens only when the probe answers a 2xx, so no buyer pays for the test. The
+  probe is started by the first request that arrives at or after the interval; a
+  proxy with no traffic probes nothing.
+- **Without it**, after a 60-second cool-down it issues challenges again and
+  lets one paid call through. If that call is delivered the upstream reopens; if
+  it is refused the proxy stays closed for another 60 seconds. A call that never
+  reaches your API (a payment refused at verify, a settle that failed, no
+  upstream slot) gives the trial back, so the next paid call may be the trial.
+
+The state is per upstream ([Named upstreams](#named-upstreams)), so one
+upstream's refusal stops only the products on it. It lives in the proxy process:
+a restart starts selling again, and the first paid call after it is the evidence
+that decides. `/healthz` carries `upstreams_refusing`, the count of refusing
+upstreams, and never their names.
+
+**A Haven agent paying the kit over plain HTTP does not get `MERCHANT_NOT_READY`
+from this.** Haven's buyer side maps a `503` `merchant_not_ready` to
+`MERCHANT_NOT_READY` on its MCP-merchant path only; the plain-HTTP quote path
+has no such mapping yet, and that is its own issue, filed after this one lands.
+
 ## Named upstreams
 
 By default every product is forwarded to the one upstream the `UPSTREAM_*`
@@ -857,6 +901,9 @@ Rules:
   no discovery document and adds them to no response (a delivered upstream
   response is the upstream's own text). The `started` line names the upstreams
   and prints no key; every upstream's key is removed from every log line.
+- #5154: the refusal state is per upstream. One upstream's refusal stops only
+  the products on it; the products on the others keep selling
+  ([When your API refuses your key](#when-your-api-refuses-your-key)).
 - `check` prints one `upstream <name>` line per named upstream. With no default
   upstream configured there is no plain `upstream` line.
 - The response rules are shared and have no per-upstream form: the status
@@ -898,6 +945,17 @@ lists free routes, `free_routes`: one entry per route with its `route`,
 `rate_per_minute` and `upstream_auth` (`key` or `none`). Each free forward logs
 one `free_forward` line with the route as listed (never the query string) and
 either `upstream_status` or the `reason` there is none.
+
+**An upstream that refuses your key (#5154).** A paid call whose upstream
+answers `401`, `402`, `403` or `407` logs `upstream_refused_stop` with
+`upstream`, `reason` (`upstream_auth_refused` for 401, 403 and 407;
+`upstream_payment_required` for 402), `upstream_status`, `resume` (`probe` or
+`cool_down`) and `retry_after_s`. A trial call that is refused logs
+`upstream_refused_stay_closed` with the same fields. The proxy logs
+`upstream_resumed` with `upstream` and `via` (`probe` or `paid_call`) when it
+starts selling again. The upstream's name is in these lines and never in a
+response; the key is in neither. A free route's refusal logs `free_forward` with
+the same `reason` and does not stop paid products.
 
 **Requests answered without a payment.** The proxy counts the requests it
 answers without taking a payment and writes the counts as one `unpaid_traffic`
@@ -1253,6 +1311,8 @@ curl -s http://127.0.0.1:8080/healthz
 # with HAVEN_MERCHANT_KEY set, it also carries "sales":{"reporting":"accepted","outbox_depth":0}
 # ("reporting" is what Haven said about the key: accepted, refused,
 #  Sales off for the account, or not verified)
+# while an upstream is refusing your key, it also carries "upstreams_refusing":1
+# (a count, never the upstream's name)
 
 curl -s http://127.0.0.1:8080/.well-known/x402
 # the discovery document: your products, prices, network, asset, pay_to, operator
@@ -1773,7 +1833,7 @@ Optional:
 | `UPSTREAM_AUTH_HEADER` | The header the upstream key is sent in. Default `Authorization`. |
 | `UPSTREAM_AUTH_SCHEME` | The scheme before the key. Default `Bearer`; set it empty to send the key bare, for an `x-api-key` style header. |
 | `UPSTREAM_AUTH` | Set to `none` for an upstream that needs no key. Then `UPSTREAM_API_KEY`, `UPSTREAM_AUTH_HEADER` and `UPSTREAM_AUTH_SCHEME` must be unset, and the proxy sends no upstream auth header. Unset: `UPSTREAM_API_KEY` is required. |
-| `UPSTREAM_CHECK_PATH` | A cheap authenticated `GET` path on `UPSTREAM_BASE_URL` that `check` calls to prove the upstream key, for example `/v3/compat/models`. It is joined onto `UPSTREAM_BASE_URL` the way a paid call's path is, so it starts with `/` and carries no query string. Unset: the `upstream` line prints `skipped` and `check` reaches no upstream. |
+| `UPSTREAM_CHECK_PATH` | A cheap authenticated `GET` path on `UPSTREAM_BASE_URL` that `check` calls to prove the upstream key, for example `/v3/compat/models`. It is joined onto `UPSTREAM_BASE_URL` the way a paid call's path is, so it starts with `/` and carries no query string. Unset: the `upstream` line prints `skipped` and `check` reaches no upstream. #5154: the running proxy also probes it every 30 seconds while the upstream is refusing the merchant's key, and reopens only when the probe answers a 2xx ([When your API refuses your key](#when-your-api-refuses-your-key)). |
 | `UPSTREAMS` | Names of further upstreams, comma-separated ([Named upstreams](#named-upstreams)). Each name `<NAME>` is read from `UPSTREAM_<NAME>_BASE_URL` (required), `UPSTREAM_<NAME>_API_KEY`, `UPSTREAM_<NAME>_AUTH_HEADER`, `UPSTREAM_<NAME>_AUTH_SCHEME`, `UPSTREAM_<NAME>_AUTH` and `UPSTREAM_<NAME>_CHECK_PATH`, with the meaning, defaults and refusals of the unprefixed settings. Unset: one upstream, as before. With it set, the unprefixed `UPSTREAM_*` settings are optional and define the upstream called `default`. |
 | `BASE_PATH` | The path prefix your products' routes are matched under. Empty by default. The discovery document lists each route with it in front. |
 | `PUBLIC_BASE_URL` | The public origin the challenge names. Set it whenever the proxy is reached through an `https` front: without it the challenge names `http://<Host>`, and a Haven agent does not pay a plain `http` origin. |
@@ -1883,6 +1943,7 @@ readable body, so Haven never reads a payment that reached you as rejected.
 | A free route is at its rate across all callers | 429 | `free_route_rate_limited`, with `retry_after_seconds` and `Retry-After` |
 | Too many free forwards from one address | 429 | `rate_limited` |
 | The free forwards in flight are at the cap | 503 | `free_at_capacity`, with `retry_after_seconds` and `Retry-After` |
+| The product's upstream refused the merchant's key (401, 403, 407) or asked for payment (402), and the proxy has stopped selling that upstream's products | 503 | `merchant_not_ready`, with `reason_code` (`upstream_auth_refused` or `upstream_payment_required`) and `retry_after_s`; no challenge, and no verify or settle call |
 | The proxy is stopping, and the request came on a connection that was still answering | 503 | `stopping`, with `message` and `Retry-After`; the connection is closed |
 | A free call's upstream refused the merchant's key (401, 402, 403) | 502 | `free_upstream_auth_refused` |
 | A free call's upstream failed, timed out or answered 407 | 502 | `free_upstream_failed` |
@@ -2155,6 +2216,11 @@ to the section that explains it.
 - **A payment from your own agent or account is not a sale.** It is a move
   between your accounts, so it does not appear as revenue on the Sales page
   ([Who can pay](#who-can-pay)).
+- **A Haven agent paying over plain HTTP does not get `MERCHANT_NOT_READY`.** The
+  kit answers `503` `merchant_not_ready` while its upstream refuses your key, but
+  Haven's buyer side maps that shape on its MCP-merchant path only; the
+  plain-HTTP quote path has no mapping yet
+  ([When your API refuses your key](#when-your-api-refuses-your-key)).
 
 ### What can be sold
 

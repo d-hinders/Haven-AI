@@ -36,7 +36,9 @@ covers:
   - packages/backend/src/modules/mpp/merchant-receipt.ts
   - packages/sdk/src/x402.ts
   - packages/signer/src/siwx.ts
-last-verified: "2026-12-05"
+  - packages/mcp-server/src/tools/support/mcp-context.ts
+  - packages/mcp-server/src/tools/plain-http-x402.ts
+last-verified: "2026-12-06"
 ---
 
 # Merchant kit: design
@@ -1480,9 +1482,14 @@ payment as funded but undelivered, which is the loss path the pilot accepts
 - the deadline passed before the response was complete;
 - the connection was refused, reset, or the DNS lookup failed;
 - the upstream answered 5xx, 408 or 429;
-- the upstream answered 401, 402, 403 or 407: the merchant's own key or
-  account was refused, which is not the buyer's fault (logged as
-  `upstream_auth_refused`; the merchant must fix its key);
+- the upstream answered 401, 403 or 407: the merchant's own key or account was
+  refused, which is not the buyer's fault (logged as `upstream_auth_refused`;
+  the merchant must fix its key);
+- the upstream answered 402: several APIs answer 402 for their own billing state
+  (an account out of credit), so it is logged as `upstream_payment_required`,
+  distinct from a refused key (#5154). It is still a failed call, and it still
+  stops the proxy selling that upstream's products (§7, *An upstream that
+  refuses the merchant's key*);
 - the response body was truncated: fewer bytes than `Content-Length`, or an
   SSE stream that ended without the upstream's terminal event (`data: [DONE]`
   for an OpenAI-compatible stream);
@@ -1603,6 +1610,59 @@ setting.
   `UPSTREAM_TIMEOUT_MS` and the rule that an event stream not ending in
   `data: [DONE]` is failed apply to every upstream and have no per-upstream
   form.
+
+### An upstream that refuses the merchant's key (#5154)
+
+A paid call is forwarded with the merchant's key. When the upstream answers 401,
+403 or 407, or 402, the buyer has already paid for a call that will fail the same
+way, so the proxy stops asking for payment for the products on that upstream.
+The state is per upstream (`upstream-health.ts`), so one upstream's refusal stops
+only the products on it.
+
+- **The stop.** One refusal on a paid call is enough. An unpaid request for a
+  product on that upstream is answered 503 `merchant_not_ready` with
+  `reason_code` (`upstream_auth_refused` for 401, 403 and 407;
+  `upstream_payment_required` for 402) and `retry_after_s`, before any verify or
+  settle call. A payment header presented while the upstream is closed is
+  answered the same way and is not settled. A refusal seen on a free route (the
+  502 path) is logged and does not stop paid products (owner decision 3,
+  2026-12-05).
+- **The payment that was refused keeps today's answer.** It is recorded failed,
+  logged, and answered 200 `upstream_failed_after_settlement` with the retry
+  information (section 8). Nothing about money that has moved changes.
+- **The resume, with `UPSTREAM_CHECK_PATH` set.** The proxy probes that path
+  every `UPSTREAM_PROBE_INTERVAL_MS` (30 s) and reopens only when the probe
+  answers a 2xx, so no buyer pays for the test. The probe is started by the first
+  request that arrives at or after the interval; a proxy with no traffic probes
+  nothing. A probe that fails restarts the interval.
+- **The resume, without a check path.** After `UPSTREAM_COOL_DOWN_MS` (60 s) the
+  proxy issues challenges again and lets one paid call through. If that call is
+  delivered the upstream reopens; if it is refused the proxy stays closed for
+  another 60 s. A call that never reaches the upstream (a payment refused at
+  verify, a settle that failed, no upstream slot) gives the trial back, so the
+  next paid call may be the trial.
+- **The boundary.** The state lives in the proxy process: a restart starts
+  selling again, and the first paid call after it is the evidence that decides.
+  A known key — a payment that already settled — is never gated: it keeps
+  today's answer.
+- **What is logged.** `upstream_refused_stop` (with `upstream`, `reason`,
+  `upstream_status`, `resume` and `retry_after_s`), `upstream_refused_stay_closed`
+  for a refused trial, and `upstream_resumed` (with `upstream` and `via`, `probe`
+  or `paid_call`). The upstream's name is in these lines and never in a response;
+  the key is in neither.
+- **`/healthz`.** It stays 200 for a proxy that is up and carries
+  `upstreams_refusing`, the count of refusing upstreams, only when it is above
+  zero. It never carries their names: `/healthz` is public and the README keeps
+  upstream names private. The discovery document is unchanged.
+- **The 503's body.** `{ error: "merchant_not_ready", message, reason_code,
+  retry_after_s }`, the shape Haven's MCP-merchant path reads
+  (`packages/mcp-server/src/tools/support/mcp-context.ts`). The kit's other 503s
+  send `retry_after_seconds`; this one carries `retry_after_s` because that is
+  the name Haven reads. A Haven agent paying the kit over plain HTTP does not get
+  `MERCHANT_NOT_READY` from this: the plain-HTTP quote path
+  (`packages/mcp-server/src/tools/plain-http-x402.ts`) has no such mapping, and
+  that is its own issue, filed after this one lands (owner decision 4,
+  2026-12-05).
 
 ### Body size limits
 
@@ -1856,6 +1916,9 @@ not observable through the proxy's HTTP client (the Fetch standard turns a 407
 into a network error), so it is answered as a failed call. Each free forward
 logs one `free_forward` line with the route as listed (never the query string)
 and either `upstream_status` or the `reason` there is none, and never a secret.
+#5154: the `reason` is `upstream_auth_refused` for 401 and 403 and
+`upstream_payment_required` for 402, so a merchant can tell the two apart. A free
+route's refusal is logged and does not stop paid products.
 
 ### A refused path parameter (#5129, #5155)
 
@@ -1925,6 +1988,7 @@ is still encoded from the challenge itself, whose `error` stays the sentence
 | Rate limit: an unpaid request, or an unknown-key payment header from an IP over the limit (section 7) | 429 | `rate_limited` | No | No payment yet; rejected after funding if a Haven agent funded its delegate | Retry after `Retry-After`; verify, then sweep the delegate if funded |
 | Coinbase's facilitator gave no answer at verify, or the settle call was never sent (the reservation is released; nothing settled) | 503 | `facilitator_unavailable`, with `Retry-After` | No | Rejected after funding if a Haven agent funded its delegate | Retry the same header after `Retry-After`; otherwise verify, then sweep the delegate |
 | No verify capacity (before reserve), or no upstream slot within 10 s after verify (the reservation is released; nothing settled) | 503 | `at_capacity` | No | Rejected after funding if paid | Verify, then sweep the delegate |
+| The product's upstream refused the merchant's key (401, 403, 407) or asked for payment (402), and the proxy has stopped selling that upstream's products (#5154) | 503 | `merchant_not_ready`, with `reason_code` (`upstream_auth_refused` or `upstream_payment_required`) and `retry_after_s` | No | No payment yet; rejected after funding if a Haven agent funded its delegate | Retry after `retry_after_s`; verify, then sweep the delegate if funded |
 | Proxy not ready (missing upstream key) | 503 | `not_ready` | No | Rejected after funding if paid | Verify, then sweep the delegate |
 
 **Precedence with `input_schema` (#4988, #4989).** The product is picked by
@@ -1995,7 +2059,8 @@ end of the table. The body's `error` field carries the outcome:
 The response carries the standard `PAYMENT-RESPONSE` header with the settlement
 transaction hash, so Haven can anchor the evidence. `reason` is one of
 `upstream_timeout`, `upstream_unreachable`, `upstream_status`,
-`upstream_auth_refused`, `response_too_large` or `buyer_disconnected`. A body
+`upstream_auth_refused`, `upstream_payment_required` (#5154: an upstream 402,
+distinct from a refused key), `response_too_large` or `buyer_disconnected`. A body
 shorter than its `Content-Length`, a stream error mid-body, and an
 event stream that ends without `data: [DONE]` are reported as
 `upstream_unreachable`: the upstream did not deliver a complete answer. The
@@ -2267,8 +2332,10 @@ What the merchant runs:
   commit the build was made from (#5151), and, with sales reporting on,
   `sales.reporting`: what Haven last said about the Sales key, in `check`'s four
   words (`accepted`, `refused`, `Sales off for the account`, `not verified`),
-  and the outbox depth (#5153). It carries no traffic counts: it is public, and
-  per-product counts there would publish the merchant's demand;
+  and the outbox depth (#5153). #5154: while an upstream is refusing the
+  merchant's key it also carries `upstreams_refusing`, the count of refusing
+  upstreams, and never their names. It carries no traffic counts: it is public,
+  and per-product counts there would publish the merchant's demand;
 - a pre-flight check, `haven-paywall-proxy check` (#5008), which the merchant
   runs with the proxy stopped before real traffic. It prints one line per check
   (`ok`, `fail`, `skipped` or `not verified`, and a reason in words) for the
@@ -2277,7 +2344,8 @@ What the merchant runs:
   upstream (one authenticated `GET` to `UPSTREAM_CHECK_PATH`, and one line per
   named upstream to its own check path, classified by the
   live path's own `classifyUpstreamStatus`, so a refused key is named before a
-  buyer pays, #5108), the
+  buyer pays, #5108; #5154: a 402 prints `asked for payment`, distinct from
+  `refused the key`), the
   Coinbase key (one authenticated `GET …/supported`, and `exact` on the
   configured network), the Sales key (`POST /merchant/sales` with the body `{}`:
   `401` is a refused key, `403` is Sales off for the account, `400` with Haven's

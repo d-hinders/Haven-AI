@@ -66,14 +66,20 @@ export type UpstreamFailureReason =
   | 'upstream_unreachable'
   | 'upstream_status'
   | 'upstream_auth_refused'
+  /** #5154: an upstream 402, which several APIs answer for their own billing state. */
+  | 'upstream_payment_required'
   | 'response_too_large'
   | 'buyer_disconnected'
 
 export type UpstreamResult =
   | { kind: 'delivered'; status: number; headers: [string, string][]; body: Buffer }
   | { kind: 'failed'; reason: UpstreamFailureReason; upstreamStatus?: number }
-  /** #5130: a free call whose upstream answered 401, 402, 403 or 407. The body is dropped. */
-  | { kind: 'auth_refused'; upstreamStatus: number }
+  /**
+   * #5130: a free call whose upstream answered 401, 402, 403 or 407. The body is
+   * dropped. #5154: `reason` tells a 402 (the upstream wants payment from the
+   * merchant) from a refused key.
+   */
+  | { kind: 'auth_refused'; upstreamStatus: number; reason: 'upstream_auth_refused' | 'upstream_payment_required' }
 
 /** The headers the upstream call carries: the buyer's, minus the stripped ones, plus the merchant's key. */
 export function buildUpstreamHeaders(
@@ -110,10 +116,15 @@ export function upstreamUrl(upstream: UpstreamConfig, subPath: string, search: s
   return url
 }
 
-/** 5xx, 408 and 429 failed; 401/402/403/407 mean the merchant's own key was refused. */
-export function classifyUpstreamStatus(status: number): 'delivered' | 'failed' | 'auth_refused' {
+/**
+ * 5xx, 408 and 429 failed; 401, 403 and 407 mean the merchant's own key was
+ * refused; 402 is its own case (#5154), because several APIs answer it for
+ * their own billing state rather than for a wrong key.
+ */
+export function classifyUpstreamStatus(status: number): 'delivered' | 'failed' | 'auth_refused' | 'payment_required' {
   if (status >= 500 || status === 408 || status === 429) return 'failed'
-  if (status === 401 || status === 402 || status === 403 || status === 407) return 'auth_refused'
+  if (status === 402) return 'payment_required'
+  if (status === 401 || status === 403 || status === 407) return 'auth_refused'
   return 'delivered'
 }
 
@@ -156,12 +167,15 @@ export async function callUpstream(params: {
 
   const status = response.status
   const classification = classifyUpstreamStatus(status)
-  if (classification === 'auth_refused') {
+  if (classification === 'auth_refused' || classification === 'payment_required') {
     // The body is not needed: release the connection.
     void response.body?.cancel().catch(() => undefined)
+    // #5154: a 402 is its own reason, so a merchant can tell "the upstream
+    // wants payment from me" from "my key is wrong".
+    const reason = classification === 'payment_required' ? 'upstream_payment_required' : 'upstream_auth_refused'
     // #5130: on a free call the proxy answers this itself, with no upstream body or headers.
-    if (params.free) return { kind: 'auth_refused', upstreamStatus: status }
-    return { kind: 'failed', reason: 'upstream_auth_refused', upstreamStatus: status }
+    if (params.free) return { kind: 'auth_refused', upstreamStatus: status, reason }
+    return { kind: 'failed', reason, upstreamStatus: status }
   }
   if (classification === 'failed' && !params.free) {
     // The body is not needed: release the connection.

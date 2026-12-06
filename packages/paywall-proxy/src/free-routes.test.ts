@@ -248,7 +248,9 @@ describe('a free forward (#5130)', () => {
         const body = (await res.json()) as { error: string }
         expect(body.error, `status ${status}`).toBe('free_upstream_auth_refused')
         expect(JSON.stringify(body)).not.toContain('the merchant key is wrong')
-        expect(harness.logs.some((l) => l.event === 'free_forward' && l.reason === 'upstream_auth_refused')).toBe(true)
+        // #5154: a 402 is its own reason, distinct from a refused key.
+        const reason = status === 402 ? 'upstream_payment_required' : 'upstream_auth_refused'
+        expect(harness.logs.some((l) => l.event === 'free_forward' && l.reason === reason)).toBe(true)
       } finally {
         await harness.stop()
       }

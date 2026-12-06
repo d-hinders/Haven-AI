@@ -481,13 +481,13 @@ describe('the pre-flight check (#5008)', () => {
     expect(exitCode).toBe(1)
   })
 
-  it('a 402 fails too: the upstream refused the call for payment', async () => {
+  it('a 402 fails too, and says the upstream asked for payment rather than refusing the key (#5154)', async () => {
     const { env } = workspace({ UPSTREAM_CHECK_PATH: CHECK_PATH })
     const { lines, exitCode } = await run(env, { fetch: probeFetch({ status: 402 }).fetch })
 
     expect(line(lines, 'upstream')).toMatchObject({
       status: 'fail',
-      reason: 'the upstream at api.example.com refused the key (402)',
+      reason: 'the upstream at api.example.com asked for payment (402)',
     })
     expect(exitCode).toBe(1)
   })

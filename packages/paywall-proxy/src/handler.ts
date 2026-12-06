@@ -73,6 +73,7 @@ import { SALES_KEY_STATE_TEXT, type SalesKeyTracker } from './sales-key.js'
 import { buildSiwxChallenge, checkSiwxProof, siwxBinding, type SiwxChallenge } from './siwx.js'
 import type { SqliteConsumedPaymentStore } from './sqlite-store.js'
 import { createUnpaidTrace, type RateLimit, type UnpaidTrace } from './unpaid-trace.js'
+import { createUpstreamHealth, upstreamNameFor, type TrialPermit, type UpstreamRefusalReason } from './upstream-health.js'
 
 export const MAX_REQUEST_BODY_BYTES = 1024 * 1024
 /** An oversized body is read and discarded up to this many bytes, so its 413 can be delivered; past it the connection is cut. */
@@ -247,6 +248,10 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
   const freeRouteRates = new RouteRateLimiter()
   /** #5130: free forwards in flight across all callers. Never queued with paid calls. */
   const freeGate = new Gate(limits.freeConcurrency)
+  // #5154: whether an upstream is refusing the merchant's key. A paid call's
+  // refusal stops new payments for that upstream's products; a free route's
+  // refusal is logged and does not.
+  const upstreamHealth = createUpstreamHealth({ upstreams: config.upstreams, log, fetchImpl, now })
 
   // ---- responses --------------------------------------------------------
 
@@ -359,6 +364,29 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
       'The merchant is at capacity for free routes. Nothing reached the upstream. Retry shortly.',
       { retry_after_seconds: AT_CAPACITY_RETRY_SECONDS },
       { 'Retry-After': String(AT_CAPACITY_RETRY_SECONDS) },
+    )
+  }
+
+  /**
+   * #5154: the upstream refused the merchant's key, so the proxy stops asking
+   * for payment for this upstream's products. Answered before any verify or
+   * settle call, so nothing is charged. The body is the `merchant_not_ready`
+   * shape Haven's MCP-merchant path reads (`error`, `reason_code`,
+   * `retry_after_s`); the kit's other 503s send `retry_after_seconds`, and this
+   * one carries `retry_after_s` because that is the name Haven reads. The
+   * upstream's name is never in the body: `/healthz` and this answer are public,
+   * and the README keeps upstream names private.
+   */
+  function merchantNotReady(res: ServerResponse, reason: UpstreamRefusalReason, retryAfterS: number): void {
+    refuse(
+      res,
+      503,
+      'merchant_not_ready',
+      reason === 'upstream_payment_required'
+        ? "The merchant cannot serve this product right now: its upstream is asking the merchant for payment. Nothing was verified, settled or charged."
+        : "The merchant cannot serve this product right now: its upstream refused the merchant's key. Nothing was verified, settled or charged.",
+      { reason_code: reason, retry_after_s: retryAfterS },
+      { 'Retry-After': String(retryAfterS) },
     )
   }
 
@@ -950,7 +978,7 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
     return { kind: 'unknown' }
   }
 
-  async function handleUnknownKey(ctx: RequestContext, pay: PaymentContext): Promise<void> {
+  async function handleUnknownKey(ctx: RequestContext, pay: PaymentContext, trial?: TrialPermit): Promise<void> {
     const { res } = ctx
     const product = ctx.body.product
     if (ctx.body.problem || !product) {
@@ -1091,7 +1119,7 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
             // §5: one record per payment, sent after settlement and before the
             // forward, so the buyer's answer never waits on Haven.
             reportSaleFor(ctx, record)
-            return await forwardAndAnswer(ctx, record, product)
+            return await forwardAndAnswer(ctx, record, product, trial)
           }
           // The token was voided (a restart, or this holder passed its deadline): answer by the record's state.
           releaseSlot()
@@ -1162,8 +1190,12 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
     sales.report(record, sold ?? { id: record.productId }, sold ? receiptFor(ctx, record, sold) : undefined)
   }
 
-  async function forwardAndAnswer(ctx: RequestContext, record: ConsumedPaymentRecord, product: Product): Promise<void> {
+  async function forwardAndAnswer(ctx: RequestContext, record: ConsumedPaymentRecord, product: Product, trial?: TrialPermit): Promise<void> {
     const { req, res } = ctx
+    // #5154: the upstream this product is on, and its health state. A refusal
+    // here stops new payments for that upstream's products; a delivery reopens it.
+    const upstream = upstreamFor(config, product)
+    const upstreamName = upstreamNameFor(product)
     const controller = new AbortController()
     let abortReason: 'timeout' | 'buyer_disconnected' | undefined
     const timer = setTimeout(() => {
@@ -1183,7 +1215,7 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
     try {
       result = await callUpstream({
         // The matched product's own upstream and no other: nothing from the request picks it (#5126).
-        upstream: upstreamFor(config, product),
+        upstream,
         method: req.method ?? 'POST',
         subPath: ctx.subPath,
         search: ctx.url.search,
@@ -1201,11 +1233,30 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
       res.off('close', onClose)
     }
 
-    if (result.kind === 'failed') return failAfterSettlement(ctx, record, result.reason, result.upstreamStatus)
+    if (result.kind === 'failed') {
+      // #5154: a refusal on a paid call is evidence the merchant's key or
+      // account is refused, so the proxy stops selling this upstream's products.
+      if (result.reason === 'upstream_auth_refused' || result.reason === 'upstream_payment_required') {
+        upstreamHealth.recordRefusal(upstreamName, { reason: result.reason, upstreamStatus: result.upstreamStatus ?? 0 })
+      }
+      trial?.finished(false)
+      return failAfterSettlement(ctx, record, result.reason, result.upstreamStatus)
+    }
     // #5130: a paid call never produces `auth_refused` (the paid rule keeps it a
     // failure), but the type carries it, so it is answered as the failure it is.
-    if (result.kind === 'auth_refused') return failAfterSettlement(ctx, record, 'upstream_auth_refused', result.upstreamStatus)
-    if (res.destroyed || res.closed) return failAfterSettlement(ctx, record, 'buyer_disconnected')
+    if (result.kind === 'auth_refused') {
+      upstreamHealth.recordRefusal(upstreamName, { reason: result.reason, upstreamStatus: result.upstreamStatus })
+      trial?.finished(false)
+      return failAfterSettlement(ctx, record, result.reason, result.upstreamStatus)
+    }
+    if (res.destroyed || res.closed) {
+      trial?.finished(false)
+      return failAfterSettlement(ctx, record, 'buyer_disconnected')
+    }
+
+    // #5154: the upstream delivered, so it is serving again.
+    upstreamHealth.recordDelivery(upstreamName)
+    trial?.finished(true)
 
     await store.markDelivered(record.key, { upstreamStatus: result.status, deliveredAt: now().toISOString() })
     log('payment_delivered', { key: record.key, tx_hash: record.txHash, product_id: product.id, upstream_status: result.status, path: ctx.subPath })
@@ -1314,7 +1365,11 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
 
   async function failAfterSettlement(ctx: RequestContext, record: ConsumedPaymentRecord, reason: UpstreamFailureReason, upstreamStatus?: number): Promise<void> {
     await store.markFailed(record.key, { reason, failedAt: now().toISOString() })
-    log(reason === 'upstream_auth_refused' ? 'upstream_auth_refused' : 'upstream_failed_after_settlement', {
+    // #5154: a refusal gets its own line, and a 402 its own reason, so a
+    // merchant can tell "the upstream wants payment from me" from "my key is wrong".
+    const event =
+      reason === 'upstream_auth_refused' || reason === 'upstream_payment_required' ? reason : 'upstream_failed_after_settlement'
+    log(event, {
       key: record.key,
       tx_hash: record.txHash,
       reason,
@@ -1424,7 +1479,9 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
     }
 
     if (result.kind === 'auth_refused') {
-      log('free_forward', { route: free.route, upstream_status: result.upstreamStatus, reason: 'upstream_auth_refused' })
+      // #5154: the reason tells a 402 from a refused key. A free route's refusal
+      // is logged and does NOT stop paid products (owner decision 3, 2026-12-05).
+      log('free_forward', { route: free.route, upstream_status: result.upstreamStatus, reason: result.reason })
       if (res.destroyed || res.closed) return
       return refuse(
         res,
@@ -1551,10 +1608,17 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
       // prints and the `started` line carries. A commit of a public repository
       // is not a secret, and the body carries nothing else new.
       const commit = buildVersion()
+      // #5154: how many upstreams are refusing the merchant's key. A count, never
+      // their names: `/healthz` is public and the README keeps upstream names
+      // private. Omitted when none is, so a healthy body is unchanged.
+      const refusing = upstreamHealth.refusingCount()
+      const upstreamBlock = refusing > 0 ? { upstreams_refusing: refusing } : {}
       return send(
         res,
         ready ? 200 : 503,
-        ready ? { status: 'ok', commit, network: config.chain.network, ...salesBlock } : { status: 'not_ready', commit },
+        ready
+          ? { status: 'ok', commit, network: config.chain.network, ...salesBlock, ...upstreamBlock }
+          : { status: 'not_ready', commit },
       )
     }
     if ((method === 'GET' || method === 'HEAD') && url.pathname === DISCOVERY_PATH) {
@@ -1654,6 +1718,11 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
 
     if (!header) {
       if (body.problem) return refuseProblem(res, body.problem)
+      // #5154: an upstream that refused the merchant's key stops new payment
+      // challenges for its products. An unpaid request never takes the trial a
+      // cool-down grants: only a paid call can prove the upstream serves again.
+      const gate = upstreamHealth.gate(upstreamNameFor(body.product!))
+      if (gate.kind === 'closed') return merchantNotReady(res, gate.reason, gate.retryAfterS)
       // #5153: the challenge itself is not logged per request; the trace counts it by product.
       trace.challenge(body.product!.id)
       return send402(ctx, body.product!, undefined, 'Payment required')
@@ -1677,6 +1746,33 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
 
     const known = await store.get(pay.key)
     if (known) return answerKnown(ctx, pay, known)
+    // #5154: a payment that has not settled yet is refused before verify or
+    // settle while the upstream is refusing, so nothing is charged. A known key
+    // above is untouched: a payment that already settled keeps today's answer.
+    if (body.product && !body.problem) {
+      const gate = upstreamHealth.gate(upstreamNameFor(body.product), { trial: true })
+      if (gate.kind === 'closed') return merchantNotReady(res, gate.reason, gate.retryAfterS)
+      if (gate.kind === 'trial') {
+        // The trial is given back if the call never reaches the upstream (a
+        // payment refused at verify, a settle that failed, no upstream slot).
+        let consumed = false
+        const permit: TrialPermit = {
+          finished(delivered) {
+            consumed = true
+            gate.permit.finished(delivered)
+          },
+          release() {
+            consumed = true
+            gate.permit.release()
+          },
+        }
+        try {
+          return await handleUnknownKey(ctx, pay, permit)
+        } finally {
+          if (!consumed) gate.permit.release()
+        }
+      }
+    }
     return handleUnknownKey(ctx, pay)
   }
 

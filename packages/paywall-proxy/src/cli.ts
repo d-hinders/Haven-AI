@@ -14,6 +14,7 @@ export const USAGE = `Usage: haven-paywall-proxy [command]
 Commands:
   (no command)  run the proxy
   check  check the deployment before real traffic
+  check --products  check the settings and the products file only, beside a running proxy
   report-sale <tx-hash> [--vat-treatment SE_25|REVERSE_CHARGE] [--new-reference]  send a past settled call to Haven again
   example-products  print the products example file, as it was at this build's commit
   example-settings  print the settings example file, as it was at this build's commit

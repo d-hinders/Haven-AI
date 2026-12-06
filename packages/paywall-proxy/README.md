@@ -142,6 +142,7 @@ Then:
 
    ```bash
    docker run -d --name haven-paywall-proxy \
+     --stop-timeout 300 \
      --env-file .env \
      -v "$PWD/products.json:/config/products.json:ro" \
      -v haven-kit-data:/data \
@@ -150,6 +151,8 @@ Then:
    ```
 
    On an Apple Silicon Mac, add `--platform linux/amd64` here too.
+   `--stop-timeout 300` gives a call in flight time to finish when the
+   container is stopped ([Stopping the proxy](#stopping-the-proxy)).
 
    Then give it a public `https` address. Pick the one that fits:
 
@@ -168,8 +171,9 @@ Then:
 
      Set `PUBLIC_BASE_URL` to the `https://….trycloudflare.com` address the
      last command prints, and `CLIENT_IP_HEADER=CF-Connecting-IP`, then recreate
-     the proxy container (`docker rm -f haven-paywall-proxy`, the `docker run`
-     above, then `docker network connect` again). The address changes every time
+     the proxy container (`docker stop haven-paywall-proxy && docker rm
+     haven-paywall-proxy`, the `docker run` above, then `docker network connect`
+     again). The address changes every time
      the tunnel starts, so update `PUBLIC_BASE_URL` and recreate the proxy each
      time. The tunnel works only while your machine runs: use it to test, never
      for real traffic.
@@ -262,6 +266,8 @@ You run:
   proxy process uses it at a time: the proxy locks the file at startup and
   refuses to start while another process holds it. Deploy by stopping the old
   process before starting the new one, and never run two replicas on one store.
+  A stop lets calls in flight finish first, when the host gives it time
+  ([Stopping the proxy](#stopping-the-proxy)).
   Back the file up like a ledger: losing it loses the one-call rule for payments
   already delivered ([Back up and restore `/data`](#back-up-and-restore-data)).
 - Persistent disk for the sales outbox (`SALES_OUTBOX`), when you report sales.
@@ -879,6 +885,14 @@ proxy is running, every line, JSON or not, passes through the same redaction,
 so a configured secret is never printed. A refused start happens before that,
 and its messages name variables, never their values.
 
+**Stopping.** A stop logs `stopping` (`signal`, `in_flight`, `drain_limit_s`)
+and then `stopped` (`cut_at_limit`, and `still_open` when calls were cut: those
+whose handler had not finished when the proxy let go)
+([Stopping the proxy](#stopping-the-proxy)). A `stopped` line with
+`cut_at_limit` above 0 counts calls that may be owed a retry; the
+`upstream_failed_after_settlement` lines name the paid ones. A request handler
+that fails during a stop logs `stop_handler_error` with the error's class.
+
 The `started` line carries `products` (the ids) and, when the products file
 lists free routes, `free_routes`: one entry per route with its `route`,
 `rate_per_minute` and `upstream_auth` (`key` or `none`). Each free forward logs
@@ -962,7 +976,22 @@ What each line means:
 | `outbox` | The same directory check for `SALES_OUTBOX`, and its depth when the file exists. It never replays or changes it. |
 
 Run it with the proxy stopped: the store check takes the same exclusive lock the
-proxy takes, so a running proxy makes it fail. The check makes no call that can
+proxy takes, so a running proxy makes it fail.
+
+**Check an edited products file while the proxy runs.** `check --products`
+prints only the `settings` and `products` lines, and exits 0 when both pass. It
+opens no store and makes no network call, so it runs beside a running proxy:
+
+```bash
+docker run --rm --env-file .env \
+  -v "$PWD/products.json:/config/products.json:ro" \
+  ghcr.io/d-hinders/haven-paywall-proxy:dev-<short-sha> check --products
+```
+
+The `products` line is the same as in the full check, with the same refusals
+startup makes. The running proxy keeps the products file it read when it
+started: restart it to use the edited one
+([Stopping the proxy](#stopping-the-proxy)). The check makes no call that can
 move money or settle (no verify, no settle, no sale record), and it never prints
 a secret or an error's message. A line that failed because something did not
 answer or could not be read keeps the error's class and adds, in the kit's own
@@ -1084,8 +1113,11 @@ not writable — rather than printing a bare error class.
 **One container per `/data` volume.** The proxy locks `PAYMENTS_DB` and refuses
 to start while another process holds it. So: stop the old container before
 starting the new one, never scale above one replica on a volume, and run
-`report-sale` and `check` with the proxy container stopped. A second container
-started on the same volume exits non-zero with the store's locked message.
+`report-sale` and the full `check` with the proxy container stopped
+(`check --products` runs beside it,
+[Check the deployment before real traffic](#check-the-deployment-before-real-traffic)).
+A second container started on the same volume exits non-zero with the store's
+locked message.
 
 **Back `/data` up like a ledger**: a disk snapshot, or a copy with the proxy
 stopped ([Back up and restore `/data`](#back-up-and-restore-data)). Nothing can
@@ -1098,12 +1130,69 @@ docker run --rm --env-file .env -v haven-kit-data:/data \
   ghcr.io/d-hinders/haven-paywall-proxy:dev-<short-sha> report-sale 0x<transaction-hash>
 ```
 
-`--help` lists them all: `check`, `report-sale`, `example-products`,
-`example-settings`, `--version` and `--help`. The last four read no setting and
-open no store, so they run without `--env-file` or a volume.
+`--help` lists them all: `check`, `check --products`, `report-sale`,
+`example-products`, `example-settings`, `--version` and `--help`. The last four
+read no setting and open no store, so they run without `--env-file` or a volume.
+`check --products` reads the settings and the products file only, so it needs
+`--env-file` and the products file but no volume.
 
 Put the tag you pin in place of `dev-<short-sha>` ([Which tag to pin](#which-tag-to-pin)).
 An image older than `dev-44b1e80` answers only `check` and `report-sale`.
+
+### Stopping the proxy
+
+On `SIGTERM`, `SIGINT` or `SIGHUP` (`docker stop`, Ctrl-C, a closed terminal, a
+process manager), the proxy:
+
+1. stops taking new connections;
+2. lets every call in flight finish, a paid one included, and sends each answer
+   whole, even to a slow reader, for up to its *drain limit*: the 110 s a paid call can spend before its upstream call (the chain
+   read, verify, the wait for an upstream slot, settle and the settle search)
+   plus `UPSTREAM_TIMEOUT_MS`. That is 290 s with the default upstream timeout,
+   and a lower `UPSTREAM_TIMEOUT_MS` shortens it;
+3. exits 0.
+
+It logs `stopping`, with `signal`, `in_flight` and `drain_limit_s`, when the
+stop begins, and `stopped`, with `cut_at_limit`, when it ends. Open
+connections with nothing in progress are closed when the stop begins. A request
+sent on a connection that was still answering is answered 503 `stopping` with
+`Retry-After: 5`, before any payment, and that connection is closed.
+
+A call still open at the drain limit is cut, and `cut_at_limit` counts it. A
+paid call cut while it waits on its upstream is recorded failed
+(`upstream_failed_after_settlement` with `reason: "buyer_disconnected"`), as when
+a buyer goes away, so its buyer can get the call with the same payment and a
+`SIGN-IN-WITH-X` proof ([Who can pay](#who-can-pay)).
+
+A second signal while the proxy drains cuts what is left at once, without
+waiting for the drain limit. A paid call cut that way while its payment is still
+settling is left as after a crash: the stopped proxy cannot know whether the
+transfer landed, so the record stays `settling` and the `stopped` line counts
+it in `still_open`. The next proxy resolves it from the chain when the buyer
+presents the payment again, and the buyer then gets the call with a
+`SIGN-IN-WITH-X` proof ([Who can pay](#who-can-pay)). Send one signal and let
+the drain run, unless you mean to cut.
+
+**Give the host that long.** A host that kills the container before the drain
+ends cuts the calls in flight anyway, and no `stopped` line is written:
+
+- **Docker:** `--stop-timeout 300` on `docker run` (Quickstart step 7 carries
+  it), or `docker stop -t 300`. Docker documents a default of 10 s, and on
+  Docker Desktop we measured 1 s (2026-12-05). With the step 7 command and no
+  `--stop-timeout`, a 15 s call was cut when `docker stop` ran a second after
+  it started (the client saw the connection close, and the container exited
+  137). With `--stop-timeout 300`, the same call answered 200 and the proxy
+  logged `stopped` with `cut_at_limit` 0.
+- **Railway:** set the service variable `RAILWAY_DEPLOYMENT_DRAINING_SECONDS` to
+  `300` ([Host it on Railway](#host-it-on-railway)). Railway's default is 0
+  seconds between `SIGTERM` and `SIGKILL`, so without it Railway cuts the calls
+  in flight at once. Railway's documentation, read on 2026-12-05, names no
+  maximum. Haven has not run this on Railway.
+
+The stopping proxy holds the store's lock until it exits, so a new container
+started on the same volume during the drain exits with `PAYMENTS_DB is locked by
+another process.` Start the new one once the old one has exited: `docker stop`
+returns then.
 
 ### Running from source
 
@@ -1225,13 +1314,14 @@ the healthcheck path `/healthz`:
 | Sleep | your choice; see *Sleep* below |
 
 **Variables.** Set the variables from Quickstart step 5, with these values on
-Railway (`PUBLIC_BASE_URL` is in step 5 already; the other two are new):
+Railway (`PUBLIC_BASE_URL` is in step 5 already; the other three are new):
 
 | Variable | Value |
 |---|---|
 | `PUBLIC_BASE_URL` | the service's `https://` Railway domain, with no port |
 | `CLIENT_IP_HEADER` | `X-Real-IP`, the client address Railway's edge sets (what Haven's own service uses) |
 | `RAILWAY_RUN_UID` | `0` — see *Volume ownership* below |
+| `RAILWAY_DEPLOYMENT_DRAINING_SECONDS` | `300`, so a redeploy lets calls in flight finish. Railway's default, 0, cuts them ([Stopping the proxy](#stopping-the-proxy)) |
 
 Do not set `PORT`: Railway injects it, and the proxy listens on it (checked
 2026-11-23: the container saw `PORT=8080`, the proxy logged `port=8080`, and
@@ -1328,8 +1418,11 @@ Use the same tag as your Dockerfile ([Which tag to pin](#which-tag-to-pin)).
 
 **Redeploys.** Railway does not run two deployments of a service with a volume
 at once: it stops the old container before starting the new one, so the store
-lock is never contended, and a redeploy has a short window with no container
-serving (Railway's healthcheck documentation, checked 2026-11-23). On
+lock is never contended, and a redeploy has a window with no container
+serving (Railway's healthcheck documentation, checked 2026-11-23). With
+`RAILWAY_DEPLOYMENT_DRAINING_SECONDS` set, that window lasts as long as the
+longest call still in flight, up to the drain limit: the old container stops
+taking connections at `SIGTERM` and holds the store until its calls are done. On
 2026-11-26 a second deploy on the same volume started cleanly, but the first
 deploy was the `check` run, which had already exited: taking the lock over from
 a running proxy is still untested on Railway. In Docker on 2026-12-05, a second
@@ -1358,14 +1451,15 @@ container, removes it, and runs it again with the quickstart's
 changed variable is held as a staged change until you click **Deploy**, and that
 deploy does the same ([Host it on Railway](#host-it-on-railway)).
 
-**What a stop does to a call in flight.** At this commit, stopping the proxy
-closes every open connection at once: a call being served is cut, and its buyer
-sees the connection close. A paid call is settled before it is forwarded, so a
-cut call may already be paid for: its buyer can get the call only by presenting
-the same payment again with a `SIGN-IN-WITH-X` proof, which a Haven agent cannot
-send yet ([Who can pay](#who-can-pay)). A buyer who calls while no container is
-running gets a connection error, not a charge. #5156 changes the stop so that
-calls in flight can finish; until it lands, make changes at a quiet moment.
+**What a stop does to a call in flight.** `docker stop` lets the calls in
+flight finish and sends their answers before the proxy exits, for as long as
+the container's stop timeout allows: the step 7 command sets
+`--stop-timeout 300`. A call still open when the host kills the container is
+cut, and a paid one among them may already be settled: its buyer can get the
+call only by presenting the same payment again with a `SIGN-IN-WITH-X` proof,
+which a Haven agent cannot send yet ([Who can pay](#who-can-pay)). Send one
+stop and let it run ([Stopping the proxy](#stopping-the-proxy)). A buyer who
+calls while no container is running gets a connection error, not a charge.
 
 The examples use the quickstart's names: the container `haven-paywall-proxy`,
 the volume `haven-kit-data`, and `dev-<short-sha>` for the tag you pin. On an
@@ -1789,6 +1883,7 @@ readable body, so Haven never reads a payment that reached you as rejected.
 | A free route is at its rate across all callers | 429 | `free_route_rate_limited`, with `retry_after_seconds` and `Retry-After` |
 | Too many free forwards from one address | 429 | `rate_limited` |
 | The free forwards in flight are at the cap | 503 | `free_at_capacity`, with `retry_after_seconds` and `Retry-After` |
+| The proxy is stopping, and the request came on a connection that was still answering | 503 | `stopping`, with `message` and `Retry-After`; the connection is closed |
 | A free call's upstream refused the merchant's key (401, 402, 403) | 502 | `free_upstream_auth_refused` |
 | A free call's upstream failed, timed out or answered 407 | 502 | `free_upstream_failed` |
 | The product has an `input_schema` and the body fails it (not JSON, not sent as JSON, or a schema rule) | 400 | `invalid_request_body`, with `errors` |
@@ -2081,11 +2176,14 @@ to the section that explains it.
 
 - **The image runs on `linux/amd64` only.** On an Apple Silicon Mac it runs
   under emulation ([Which tag to pin](#which-tag-to-pin)).
-- **One container per `/data` volume, and `check` and `report-sale` need the
-  proxy stopped.** The proxy locks the store and refuses to start while another
-  process holds it, so you cannot scale above one replica
-  ([Run it as a container](#run-it-as-a-container)). #5156 adds a products-only
-  check beside a running proxy.
+- **One container per `/data` volume, and the full `check` and `report-sale`
+  need the proxy stopped.** The proxy locks the store and refuses to start while
+  another process holds it, so you cannot scale above one replica
+  ([Run it as a container](#run-it-as-a-container)). `check --products` runs
+  beside a running proxy.
+- **A stop drains.** Calls in flight finish for up to the drain limit, 290 s by
+  default, when the host waits that long
+  ([Stopping the proxy](#stopping-the-proxy)).
 - **Taking the store's lock over from a running proxy is untested.** Railway
   stops the old container before starting the new one, but a takeover from a
   running proxy has not been tried ([Host it on Railway](#host-it-on-railway)).

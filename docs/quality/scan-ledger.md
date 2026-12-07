@@ -7,7 +7,7 @@ covers:
   - scripts/test-support/guard-cli.mjs
   - scripts/docs/scan-remeasure.mjs
   - docs/quality/scan-baselines.json
-last-verified: "2026-10-27"
+last-verified: "2026-12-07"
 ---
 
 # Quality-Scan Ledger

@@ -35,7 +35,7 @@ covers:
   - packages/mcp-server/src/x402-expected-wire-contract.test.ts
   - packages/demo-merchant-mcp/src/x402.ts
   - packages/demo-merchant-mcp/src/http.ts
-last-verified: "2026-11-17"
+last-verified: "2026-12-07"
 ---
 
 # Agent QA — run the automated QA layers against dev

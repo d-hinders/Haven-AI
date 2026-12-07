@@ -88,7 +88,7 @@ covers:
   - packages/backend/src/middleware/ops-auth.ts
   - packages/ops/**
   - packages/frontend/scripts/check-kit-analytics-define.mjs
-last-verified: "2026-11-17"
+last-verified: "2026-12-07"
 ---
 
 # Delegation rail — security model & exit story (epic #821, gate G4)

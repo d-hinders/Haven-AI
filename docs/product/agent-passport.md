@@ -3,7 +3,7 @@ owner: "@d-hinders"
 status: current
 covers:
   - docs/architecture/11-agent-passport-schema.md
-last-verified: "2026-08-27"
+last-verified: "2026-12-07"
 ---
 
 # Agent Passport

@@ -15,7 +15,7 @@ covers:
   - packages/frontend/src/components/NetworkGate.tsx
   - packages/frontend/src/components/EditAgentModal.tsx
   - docs/contributing/session-retrospective-2026-09-06.md
-last-verified: "2026-10-24"
+last-verified: "2026-12-07"
 ---
 
 # AI Review Patterns

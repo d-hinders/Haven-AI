@@ -149,8 +149,11 @@ refuses, with a settled basis, because the payment already completed.
 
 ## Tools
 
+- `haven_send` — send ETH or USDC directly from the agent's Haven wallet to a recipient address (a plain transfer, not an x402 purchase)
 - `haven_quote_x402`
 - `haven_pay_x402_quote`
+- `haven_pay_x402` — fetch an x402 paid HTTP resource in one call (probe → pay → retry)
+- `haven_pay_mcp_tool` — call a named tool on an MCP merchant that requires an x402 payment, handling the initialize → pay → retry round trip
 - `haven_resume_x402_payment`
 - `haven_get_payment_status`
 - `haven_get_resume_state`
@@ -165,6 +168,7 @@ refuses, with a settled basis, because the payment already completed.
 - `haven_open_task_budget` (#3329 — **refuses on this runtime since #4825**: opening a task budget needs a signature from the Haven signer, and a `--local` install has no signer tool, so the call answers `TASK_BUDGET_SIGNING_UNAVAILABLE` and nothing is reserved)
 - `haven_close_task_budget` (#3329 — a pending or expired budget still closes with `status: "closed"`; one that is open or closing needs a signature and refuses with `TASK_BUDGET_SIGNING_UNAVAILABLE` since #4825, leaving the budget unchanged)
 - `haven_submit` (#3329 — relays a signature you already hold, by `task_budget_id`, or (#3506) by `sub_budget_id` for a sub-budget this agent delegates (listed in `haven_get_agent`'s `pendingSubBudgetSignatures[]`); a `payment_id` is refused on this runtime, which signs and submits payments inline. Since #4825 this runtime has no signer tool, so it cannot produce a task-budget or sub-budget signature: a pending row names no next tool and says the owner signs it from a hosted-plus-signer install)
+- `haven_sweep_delegate` — sweep stranded USDC and/or ETH from the delegate wallet back to the originating account
 
 ### `idempotencyKey` is removed — send `idempotency_key`
 

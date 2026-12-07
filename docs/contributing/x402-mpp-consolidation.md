@@ -11,7 +11,7 @@ covers:
   - packages/backend/src/routes/__tests__/x402.test.ts
   - packages/backend/src/routes/__tests__/machine-payments.test.ts
   - docs/contributing/ai-agent-workflow.md
-last-verified: "2026-10-24"
+last-verified: "2026-12-07"
 ---
 
 # x402 / Machine-Payment Consolidation (PT-1)

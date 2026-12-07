@@ -1913,9 +1913,9 @@ revoke/remove, delete contact):
   (`packages/ui/tailwind.preset.js`) and would work there too. The mixed spelling in one class string is the tell — where the
   two forms sit side by side, the one with a modifier is the one that has to be semantic.
 
-**Distribution, with the command that produced it.** Ghost dominates: 239 ghost, 37 tertiary,
-8 primary, 4 danger — 288 literal occurrences, from `packages/frontend` (measured
-2026-11-23 at `b9657c08c`; 210 / 33 / 8 / 4 = 255 on 2026-11-17 at `83d3faff5`; 205 / 33 / 8 / 4 = 250 on 2026-11-10 at `3d4874a70`; 191 / 31 / 8 / 4 = 234 on 2026-11-03 at `1344f3a83`; 182 / 30 / 8 / 5 = 225
+**Distribution, with the command that produced it.** Ghost dominates: 242 ghost, 37 tertiary,
+8 primary, 4 danger — 291 literal occurrences, from `packages/frontend` (measured
+2026-12-07 at `80af7ce70`; 239 / 37 / 8 / 4 = 288 on 2026-11-23 at `b9657c08c`; 210 / 33 / 8 / 4 = 255 on 2026-11-17 at `83d3faff5`; 205 / 33 / 8 / 4 = 250 on 2026-11-10 at `3d4874a70`; 191 / 31 / 8 / 4 = 234 on 2026-11-03 at `1344f3a83`; 182 / 30 / 8 / 5 = 225
 on 2026-10-25 at `fb2da6b92`; re-measured weekly as row `ds-button-variant-distribution` in
 `docs/quality/scan-baselines.json`):
 

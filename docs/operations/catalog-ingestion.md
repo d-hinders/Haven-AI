@@ -15,7 +15,7 @@ covers:
   - packages/backend/src/modules/catalog/merchant-catalog.ts
   - packages/backend/src/modules/catalog/catalog-discovery.ts
   - packages/backend/src/routes/catalog.ts
-last-verified: "2026-10-25"
+last-verified: "2026-12-07"
 ---
 
 # Operations Runbook — Verified Payable Directory ingestion (#1714)

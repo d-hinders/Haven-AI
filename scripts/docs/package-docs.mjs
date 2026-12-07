@@ -133,7 +133,17 @@ export const GOVERNED_PACKAGE_DOCS = [
     // the bridged-leg bullet, the funding_sent paragraph, the MCP/SSE
     // paragraph, and the two resume samples (now `x402RetryHeadersFor`, with
     // its import). Scope: those lines; the rest of the README was NOT re-verified.
-    'last-verified': '2026-11-09',
+    // #5178 (weekly staleness audit, 2026-12-07, at dev `80af7ce70`):
+    // re-verified, NOT edited. The tool table still matches `havenTools` in
+    // src/tools.ts — six entries, `haven_sweep_delegate` included since #4808,
+    // which supersedes the #2966 note above that called it deliberately absent.
+    // The v2 header rule (#4754), the resume section, the phase/nextAction
+    // tables and the error classes were re-read against src/client.ts,
+    // src/tools.ts and src/payment-state.ts; the week's SDK landings (#5086
+    // hosted-delivery binding, #5089 stateless-MCP Accept, #5030/#5031
+    // stored-challenge and checkout-details refusals) add no claim this page
+    // makes. Nothing else re-verified.
+    'last-verified': '2026-12-07',
   },
   {
     doc: 'packages/signer/README.md',
@@ -288,7 +298,15 @@ export const GOVERNED_PACKAGE_DOCS = [
     // SDK's own LLM tool schemas and REST /x402/authorize still spell it
     // `idempotencyKey`). Written against `packages/mcp/src/tools.ts` on this
     // branch. Rest of the README NOT re-verified.
-    'last-verified': '2026-10-15',
+    // #5178 (weekly staleness audit, 2026-12-07, at dev `80af7ce70`): EDITED,
+    // scope = the § Tools list, which named 16 of the 20 tools the local
+    // server registers (`packages/mcp/src/local-tool-contract.golden.json`).
+    // Added `haven_send`, `haven_pay_x402`, `haven_pay_mcp_tool` and
+    // `haven_sweep_delegate`; the audit-log allowlist paragraph was re-read
+    // against `MCP_TOOL_NAMES` in the backend's agentToolAudit.ts and still
+    // matches its eight names. The credential-file, consent, RPC-endpoint and
+    // idempotency sections were re-read and unchanged. Nothing else re-verified.
+    'last-verified': '2026-12-07',
   },
   {
     doc: 'packages/connect/README.md',

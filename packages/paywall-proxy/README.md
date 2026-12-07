@@ -1838,6 +1838,28 @@ authorization, against a stand-in for Coinbase's facilitator, and with x402's
 own v2 EVM client against a stand-in chain. A buyer outside Haven is expected to
 work the same way, but no live payment from one has been exercised yet.
 
+**A contract wallet cannot pay the kit.** A buyer whose paying address is a
+contract wallet (a smart account, a Safe, an ERC-4337 account) signs through its
+contract with ERC-1271, or with ERC-6492 before it is deployed. The kit's own
+check recovers a signer from the signature and compares addresses, and it makes
+no chain call, so it cannot verify a contract wallet's signature. The payment is
+refused with `payment_invalid` and this message, before Coinbase's facilitator
+is asked:
+
+> Invalid EIP-3009 signature: it does not recover to the payer address. This
+> merchant cannot verify a contract wallet (ERC-1271) signature; pay from an
+> ordinary key.
+
+The refusal is the kit's, not the chain's. USDC v2.2 on Base Sepolia validates
+an EIP-3009 signature through `SignatureChecker`, which falls back to ERC-1271
+for a signer that has code, and `@x402/evm` 2.29.0's `exact` facilitator
+verifies a payer with code through `isValidSignature` before it simulates the
+transfer. Both would accept a deployed contract wallet's payment. Supporting it
+in the kit would add a chain read to the check on an unpaid caller's request, so
+it is the owner's decision and is not built here (#5162). A Haven agent pays by
+EIP-3009 from its delegate address, which is an ordinary key, so this does not
+affect Haven buyers.
+
 **A Haven agent needs an open budget.** An agent whose budget is pinned to one
 recipient cannot pay an arbitrary merchant, because the pin restricts the
 transfer to that recipient.

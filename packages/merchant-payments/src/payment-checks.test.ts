@@ -4,15 +4,20 @@
  * so the demo merchant's answers do not change.
  */
 import { describe, expect, it } from 'vitest'
+import { getAddress, recoverTypedDataAddress, type Address, type Hex, type TypedData } from 'viem'
+import { privateKeyToAccount } from 'viem/accounts'
 import type { PaymentRequired, PaymentRequirements } from '@x402/core/types'
 import {
   PaymentError,
   MAX_TIMEOUT_SECONDS,
   MAX_WINDOW_SLACK_SECONDS,
+  TRANSFER_WITH_AUTH_TYPES,
   assertCdpWindowSearchable,
   assertPaymentOptionMatches,
   parseExactEvmPayload,
   selectQuotedPaymentOption,
+  verifyAuthorization,
+  type Eip3009Authorization,
   type PaymentAsset,
 } from './payment-checks.js'
 import { CDP_ACCEPTANCE_BOUND_SECONDS, CDP_MAX_AUTHORIZATION_WINDOW_SECONDS } from './cdp.js'
@@ -320,5 +325,104 @@ describe('#5132: the window check measures the range the search will cover', () 
     const long = { validAfter: String(now - CDP_MAX_AUTHORIZATION_WINDOW_SECONDS - 1), validBefore: String(now) }
     expect(() => assertCdpWindowSearchable(long, { acceptanceBoundSeconds: CDP_ACCEPTANCE_BOUND_SECONDS })).not.toThrow()
     expect(() => assertCdpWindowSearchable(long)).toThrow(PaymentError)
+  })
+})
+
+/**
+ * #5162: a buyer whose paying address is a contract wallet.
+ *
+ * The kit verifies the EIP-3009 signature with viem's top-level
+ * `verifyTypedData`, which recovers a signer from the signature and compares
+ * addresses. It makes no chain call, and viem's own docstring for it says it
+ * "Only supports Externally Owned Accounts. Does not support Contract
+ * Accounts." A contract wallet signs through its contract (ERC-1271), so the
+ * recovery lands on the wallet's owner and never on the wallet.
+ *
+ * This test presents such a payment and pins what the kit answers. The
+ * ERC-1271 check is modelled here, because the shared package has no chain to
+ * call: the wallet's owner signs, and the wallet's `isValidSignature` recovers
+ * the owner and compares. The finding, and the sources it read, are in the PR
+ * and in `docs/architecture/12-merchant-kit.md` § 8.
+ */
+describe('#5162: a contract wallet cannot pay the kit', () => {
+  /** The wallet's owner. The wallet itself has no key. */
+  const OWNER_KEY = '0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d'
+  const owner = privateKeyToAccount(OWNER_KEY)
+  /** A contract wallet: an address with code, whose owner signs for it. */
+  const CONTRACT_WALLET = '0x1111111111111111111111111111111111111111' as Address
+
+  /** The refusal a contract wallet gets, pinned: it names the reason and the way out. */
+  const CONTRACT_WALLET_REFUSAL =
+    'Invalid EIP-3009 signature: it does not recover to the payer address. ' +
+    'This merchant cannot verify a contract wallet (ERC-1271) signature; pay from an ordinary key.'
+
+  function authorization(over: Partial<Eip3009Authorization> = {}): Eip3009Authorization {
+    const now = Math.floor(Date.now() / 1000)
+    return {
+      from: CONTRACT_WALLET,
+      to: PAY_TO,
+      value: '10000',
+      validAfter: String(now - 5),
+      validBefore: String(now + 300),
+      nonce: `0x${'11'.repeat(32)}`,
+      ...over,
+    }
+  }
+
+  function typedData(auth: Eip3009Authorization) {
+    return {
+      domain: {
+        name: ASSET.usdcDomainName,
+        version: ASSET.usdcDomainVersion,
+        chainId: ASSET.chainId,
+        verifyingContract: ASSET.usdcAddress,
+      },
+      types: TRANSFER_WITH_AUTH_TYPES as TypedData,
+      primaryType: 'TransferWithAuthorization' as const,
+      message: {
+        from: getAddress(auth.from),
+        to: getAddress(auth.to),
+        value: BigInt(auth.value),
+        validAfter: BigInt(auth.validAfter),
+        validBefore: BigInt(auth.validBefore),
+        nonce: auth.nonce as Hex,
+      },
+    }
+  }
+
+  /** The wallet's ERC-1271 check: the owner signed, so the wallet accepts. */
+  async function erc1271Accepts(auth: Eip3009Authorization, signature: Hex): Promise<boolean> {
+    const recovered = await recoverTypedDataAddress({ ...typedData(auth), signature })
+    return recovered === owner.address
+  }
+
+  it('the contract wallet accepts the signature, and the kit refuses the payment naming the reason', async () => {
+    const auth = authorization()
+    const signature = await owner.signTypedData(typedData(auth))
+
+    // The wallet's own ERC-1271 check accepts it: this is a payment a contract
+    // wallet can produce, and the token and Coinbase's facilitator accept it
+    // (the PR states the sources). The kit's check is the one that refuses.
+    expect(await erc1271Accepts(auth, signature)).toBe(true)
+
+    let thrown: unknown
+    try {
+      await verifyAuthorization(auth, signature, PAY_TO, 10000n, ASSET)
+    } catch (err) {
+      thrown = err
+    }
+    expect(thrown).toBeInstanceOf(PaymentError)
+    const err = thrown as PaymentError
+    expect(err.message).toBe(CONTRACT_WALLET_REFUSAL)
+    expect(err.field).toBe('payload.authorization.from')
+    expect(err.next).toContain('ordinary key')
+    // No code: the proxy's answer stays `payment_invalid`, as before.
+    expect(err.code).toBeUndefined()
+  })
+
+  it('a payment from an ordinary key still verifies, exactly as before', async () => {
+    const auth = authorization({ from: owner.address })
+    const signature = await owner.signTypedData(typedData(auth))
+    await expect(verifyAuthorization(auth, signature, PAY_TO, 10000n, ASSET)).resolves.toEqual({ expired: false })
   })
 })

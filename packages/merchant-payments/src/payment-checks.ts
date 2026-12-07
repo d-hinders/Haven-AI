@@ -634,6 +634,22 @@ export async function verifyAuthorization(
   } catch {
     valid = false
   }
-  if (!valid) throw new PaymentError('Invalid EIP-3009 signature')
+  if (!valid) {
+    // #5162: viem's top-level `verifyTypedData` recovers a signer from the
+    // signature and compares addresses; it makes no chain call, and its own
+    // docstring says it does not support contract accounts. A contract wallet
+    // signs through its contract (ERC-1271), so the recovery lands on the
+    // wallet's owner and never on the wallet. The refusal names that limit in
+    // words a buyer's agent can act on, instead of a bare "invalid signature".
+    throw new PaymentError(
+      'Invalid EIP-3009 signature: it does not recover to the payer address. ' +
+        'This merchant cannot verify a contract wallet (ERC-1271) signature; pay from an ordinary key.',
+      undefined,
+      {
+        field: 'payload.authorization.from',
+        next: 'Sign the authorization with the key that owns the paying address. A contract wallet (ERC-1271) cannot pay this merchant; pay from an ordinary key.',
+      },
+    )
+  }
   return { expired }
 }

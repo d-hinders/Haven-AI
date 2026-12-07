@@ -7,6 +7,7 @@ covers:
   - packages/demo-merchant-mcp/src/products.ts
   - packages/demo-merchant-mcp/src/cdp.ts
   - packages/merchant-payments/src/cdp.ts
+  - packages/merchant-payments/src/payment-checks.ts
   - packages/merchant-payments/src/cdp-settlement.ts
   - packages/merchant-payments/src/consumed-payment-store.ts
   - packages/merchant-payments/src/settle-once.ts
@@ -1962,6 +1963,51 @@ The unpaid 402 body is one shape with every other 402: `error` is a code
 is still encoded from the challenge itself, whose `error` stays the sentence
 "Payment required", so the header is byte-identical to before.
 
+### A contract wallet cannot pay (#5162)
+
+A buyer whose paying address is a contract wallet signs through its contract
+(ERC-1271), or through ERC-6492 before it is deployed. The shared check
+(`verifyAuthorization` in `packages/merchant-payments/src/payment-checks.ts`)
+verifies the EIP-3009 signature with viem's top-level `verifyTypedData`, which
+recovers a signer from the signature and compares addresses. It makes no chain
+call, and viem's own docstring for that function says it "Only supports
+Externally Owned Accounts. Does not support Contract Accounts." The recovery
+lands on the wallet's owner, never on the wallet, so the payment is refused
+before Coinbase's facilitator is asked.
+
+The refusal names the reason and the way out: `payment_invalid`, with
+`field: "payload.authorization.from"` and a `next` that says to pay from an
+ordinary key. The message is "Invalid EIP-3009 signature: it does not recover to
+the payer address. This merchant cannot verify a contract wallet (ERC-1271)
+signature; pay from an ordinary key." The check is shared, so the demo merchant
+answers the same way.
+
+**The token and the facilitator would accept it.** The kit's own check is the
+only thing that refuses. Two sources, read on 2026-12-07:
+
+- **USDC on Base Sepolia.** The implementation behind
+  `0x036CbD53842c5426634e7929541eC2318f3dCF7e` is
+  `0xd74cc5d436923b8ba2c179b4bCA2841D8A52C5B5`, verified on Sourcify with
+  `FiatTokenV2_2` source. Its `EIP3009._requireValidSignature` calls
+  `SignatureChecker.isValidSignatureNow`, which uses `ECRecover.recover` for an
+  address with no code and `isValidSignature` (ERC-1271) for one with code. A
+  deployed contract wallet's signature is accepted; an undeployed one has no
+  code, so it is not.
+- **Coinbase's facilitator.** `@x402/evm` 2.29.0, the version this repository
+  pins, reads `getCode(payer)` in `classifyErc6492Payer` and verifies through
+  `verifyHashSignatureWithCode`: ERC-1271 `isValidSignature` when the payer has
+  code, ECDSA recovery when it does not. An ERC-6492 counterfactual payer is
+  accepted only when its factory is in the facilitator's allowed list. It then
+  simulates `transferWithAuthorization` on the token, so the token's answer is
+  the one that decides.
+
+**Not supported, and why.** Supporting contract wallets would add a chain read
+to the check on an unpaid caller's request, which has to sit behind the same
+limits as the kit's other work for unpaid callers (section 7). That is the
+owner's decision, not this issue's: #5162 builds the pinning test, this finding
+and the refusal. A Haven agent pays by EIP-3009 from its delegate address, which
+is an ordinary key, so Haven buyers are unaffected.
+
 ### Before settlement (unknown key)
 
 | Condition | Status | Body `error` | Challenge? | Haven classification | Buyer recourse |
@@ -1969,6 +2015,7 @@ is still encoded from the challenge itself, whose `error` stays the sentence
 | No payment header, route is a product | 402 | `payment_required`, with `message`; the challenge is in `PAYMENT-REQUIRED` | Yes, in `PAYMENT-REQUIRED` | No payment yet | Pay the challenge |
 | Payment header does not match the challenge (network, asset, `pay_to`, amount, product) | 402 | `payment_mismatch`, with `field` and `expected` when exactly one quoted option shares the payment's method, scheme and network | Yes | Rejected after funding if the agent had funded | Fix the field named; verify, then sweep the delegate |
 | The payment header cannot be read, or decodes without the payload fields | 402 | `payment_invalid`; when it decodes, `field` names the missing field (`payload`, `payload.authorization`, `payload.signature`, `payload.authorization.<field>`) and `next` says what to send | Yes | Rejected after funding if funded | Fix the field named; verify, then sweep the delegate |
+| The payer's signature does not recover to `payload.authorization.from`, which is what a contract wallet (ERC-1271) produces (#5162) | 402 | `payment_invalid`, with `field: "payload.authorization.from"` and `next` | Yes | Rejected after funding if funded | Pay from an ordinary key; a contract wallet cannot pay the kit |
 | The facilitator rejects the payment at verify | 402 | `payment_invalid` | Yes | Rejected after funding if funded | Verify, then sweep the delegate |
 | Settle failed and the authorization is unused (the facilitator answered a definite failure, and no transfer is found on the chain) | 402 | `settle_failed` | Yes | Rejected after funding if funded | Verify, then sweep the delegate |
 | Route is neither a product nor a listed free route, including `GET /` | 404 | `unknown_route`, with `discovery_url` | No | Rejected after funding if paid | Read the products at `discovery_url`; verify, then sweep the delegate |

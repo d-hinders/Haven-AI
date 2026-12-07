@@ -492,6 +492,69 @@ describe('haven_quote_x402', () => {
     expect(payload.next_tool_omitted_reason).toMatch(/idempotency_key/)
   })
 
+  // #5174: the merchant kit's own 503 refusal shape, byte for byte as
+  // `packages/paywall-proxy` sends it while its upstream refuses the merchant's
+  // key (`{ error, message, reason_code, retry_after_s }` — the same shape the
+  // MCP-merchant path already maps in `support/mcp-context.ts`). MEASURED
+  // BEFORE the mapping, through this handler and the SDK's real quote path
+  // (the mapping disabled, this fixture run): the answer was
+  //   { success: false, code: 'API_ERROR', statusCode: 503,
+  //     message: 'Expected an x402 quote response with HTTP 402, got HTTP 503.',
+  //     next_action: 'retry_with_explicit_context',
+  //     next_tool_omitted_reason: 'the upstream call failed transiently; re-call
+  //       the same tool with the same arguments (and the same idempotency_key
+  //       where the tool has one) once before telling the user' }
+  // — the merchant's `reason_code` and `retry_after_s` were dropped, so the
+  // agent was told to re-call the same tool once, which the merchant refuses
+  // again until its upstream recovers. The control below pins that answer for a
+  // 503 that is NOT this shape, so the mapping stays narrow.
+  const KIT_MERCHANT_NOT_READY_BODY = {
+    error: 'merchant_not_ready',
+    message: 'the upstream refused the merchant key',
+    reason_code: 'upstream_auth_refused',
+    retry_after_s: 60,
+  }
+
+  it('a 503 carrying the kit merchant_not_ready body is MERCHANT_NOT_READY, with the reason code and the retry hint (#5174)', async () => {
+    stubFetch({
+      'GET /paid': { status: 503, body: KIT_MERCHANT_NOT_READY_BODY },
+      'GET /machine-payments/agent': { status: 200, body: AGENT_RESPONSE },
+    })
+    const payload = await handlers().haven_quote_x402({ url: 'http://merchant.test/paid' })
+    expect(payload.success).toBe(false)
+    if (payload.success) throw new Error('expected failure')
+    expect(payload.code).toBe('MERCHANT_NOT_READY')
+    expect(payload.statusCode).toBe(503)
+    // The reason code and the retry hint ride in the message, as on the
+    // MCP-merchant path — the same sentence, so the two surfaces cannot drift.
+    expect(payload.message).toContain('reason_code: upstream_auth_refused')
+    expect(payload.message).toContain('Retry after approximately 60s')
+    expect(payload.message).toContain('No payment was created')
+    // A capacity refusal is not a rejection: nothing about THIS call was wrong,
+    // so the wire field stays true and the step stops the agent rather than
+    // sending it into a re-quote loop.
+    expect(payload.retry_with_new_quote).toBe(true)
+    expect(payload.next_action).toBe(AgentPaymentNextAction.StopAndTellUser)
+    expect(payload.next_tool).toBeUndefined()
+    expect(payload.next_tool_omitted_reason).toMatch(/re-quote after retry_after_s/)
+    // No payment was created: the quote path never reaches POST /x402.
+    expect(recordedCalls().some((c) => c.method === 'POST' && c.url.includes('/x402'))).toBe(false)
+  })
+
+  it('control: a bare 503 without the kit body keeps today\'s answer — API_ERROR with a retry step (#5174)', async () => {
+    stubFetch({
+      'GET /paid': { status: 503, body: { error: 'upstream unavailable' } },
+      'GET /machine-payments/agent': { status: 200, body: AGENT_RESPONSE },
+    })
+    const payload = await handlers().haven_quote_x402({ url: 'http://merchant.test/paid' })
+    expect(payload.success).toBe(false)
+    if (payload.success) throw new Error('expected failure')
+    expect(payload.code).toBe('API_ERROR')
+    expect(payload.statusCode).toBe(503)
+    expect(payload.next_action).toBe(AgentPaymentNextAction.RetryWithExplicitContext)
+    expect(payload.retry_with_new_quote).toBeUndefined()
+  })
+
   it('a pay immediately after the quote selects exactly what the quote predicted', async () => {
     const quote = ok<Record<string, any>>(
       await quoteWithHeader(BOTH_ENTRIES_PAYMENT_REQUIRED, SCHEME_DELEGATION_AGENT),

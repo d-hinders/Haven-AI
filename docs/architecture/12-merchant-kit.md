@@ -1658,11 +1658,12 @@ only the products on it.
   retry_after_s }`, the shape Haven's MCP-merchant path reads
   (`packages/mcp-server/src/tools/support/mcp-context.ts`). The kit's other 503s
   send `retry_after_seconds`; this one carries `retry_after_s` because that is
-  the name Haven reads. A Haven agent paying the kit over plain HTTP does not get
-  `MERCHANT_NOT_READY` from this: the plain-HTTP quote path
-  (`packages/mcp-server/src/tools/plain-http-x402.ts`) has no such mapping, and
-  that is its own issue, filed after this one lands (owner decision 4,
-  2026-12-05).
+  the name Haven reads. A Haven agent paying the kit over plain HTTP gets
+  `MERCHANT_NOT_READY` from this: `haven_quote_x402`
+  (`packages/mcp-server/src/tools/plain-http-x402.ts`) maps the shape with the
+  same classifier the MCP-merchant path uses, carries the reason code and the
+  retry hint, and creates no payment (#5174). A 503 that is not this shape keeps
+  the generic answer.
 
 ### Body size limits
 

@@ -212,9 +212,12 @@ const HELPER_OWNERSHIP: Record<string, { module: string; slices: Slice[] }> = {
   isMerchantEndpointMiss: { module: 'mcp-context', slices: ['s2810'] },
   withDiscoveryGuidance: { module: 'mcp-context', slices: ['s2810'] },
   // #2979: the merchant_not_ready classifier, checked before the discovery
-  // wrapper below inside quoteMcpToolCall — same transitive-call shape as
-  // isMerchantEndpointMiss/withDiscoveryGuidance (see SINGLE_SLICE_RETAINED).
-  merchantNotReadyErrorFor: { module: 'mcp-context', slices: ['s2810'] },
+  // wrapper below inside quoteMcpToolCall.
+  // #5174: s2811 joined it — the plain-HTTP quote path calls the SAME
+  // classifier on the error `quoteX402` throws for a non-402 answer, so the
+  // kit's 503 refusal is reported identically on both surfaces. Two slices,
+  // so it stays in shared support and needs no retained reason.
+  merchantNotReadyErrorFor: { module: 'mcp-context', slices: ['s2810', 's2811'] },
   // #3834: the out-of-gas reason code, read by the quote-path mapper (s2810,
   // via merchantNotReadyErrorFor) and the paid retry (s2812).
   MERCHANT_OUT_OF_GAS_REASON: { module: 'mcp-context', slices: ['s2810', 's2812'] },
@@ -367,12 +370,6 @@ const SINGLE_SLICE_RETAINED: Record<string, string /* reason */> = {
     'also the mcp-server half of the #1271/#1301 bounded same-origin discovery pattern whose ' +
     'other half is shared verbatim with the local runtime through @haven_ai/sdk; forking the ' +
     'mcp-server half into one capability is what the CASP record for #1301 argues against.',
-  merchantNotReadyErrorFor:
-    'DELIBERATE, same shape as isMerchantEndpointMiss/withDiscoveryGuidance: zero references ' +
-    'from tools/catalog-purchase.ts, called only from inside quoteMcpToolCall (checked BEFORE ' +
-    'the discovery wrapper, so an honest merchant_not_ready 503 is reported as itself rather ' +
-    'than run through the #1271 wrong-endpoint heuristic). Belongs beside the wrapper it guards, ' +
-    'not the capability that cannot see it.',
   quoteMcpToolCall:
     'DELIBERATE. This one IS called by #2810 (tools/catalog-purchase.ts), so the earlier ' +
     'reason was accurate — but moving it alone forks the pattern, because it is the wrapper ' +

@@ -50,7 +50,7 @@ import {
 } from '@haven_ai/merchant-payments'
 import { buildVersion } from './build.js'
 import { buildChallenge, refusalWithChallenge } from './challenge.js'
-import { secretValues, upstreamFor, type ProxyConfig } from './config.js'
+import { isLoopbackHost, secretValues, upstreamFor, type ProxyConfig } from './config.js'
 import { DISCOVERY_PATH, buildDiscoveryDocument } from './discovery.js'
 import { applyOutputTokenCap, callUpstream, type UpstreamFailureReason } from './forward.js'
 import { DEFAULT_LIMITS, Gate, IpLimiter, RouteRateLimiter, type LimitSettings, type Permit } from './limits.js'
@@ -91,7 +91,13 @@ export interface ProxyDeps {
   /** The products file's last change, for the discovery document's `updated` (§4). */
   updated?: string
   store: SqliteConsumedPaymentStore
-  cdp: CdpSettlementConfig
+  /**
+   * The facilitator and chain reader. Absent only in preview (#5160), where no
+   * payment is ever verified or settled; `settlementConfig` refuses to hand out
+   * a missing one, so a preview that reached a payment path would fail loudly
+   * rather than settle.
+   */
+  cdp?: CdpSettlementConfig
   log: LogFn
   /** §5: the sales reporter, present only when reporting is on. */
   sales?: SalesReporter
@@ -195,6 +201,15 @@ function firstHeader(value: string | string[] | undefined): string | undefined {
 
 export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
   const { config, store, cdp, log } = deps
+  /**
+   * #5160: the facilitator and chain reader, or a loud failure. Preview has
+   * none, and refuses every payment before this is reached; a preview that got
+   * here would be a bug, and it must not settle.
+   */
+  function settlementConfig(): CdpSettlementConfig {
+    if (cdp === undefined) throw new Error('no facilitator is configured: preview mode takes no payment')
+    return cdp
+  }
   const sales = deps.sales
   const trace = deps.trace ?? createUnpaidTrace({ log })
   const fetchImpl = deps.fetchImpl ?? fetch
@@ -387,6 +402,38 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
         : "The merchant cannot serve this product right now: its upstream refused the merchant's key. Nothing was verified, settled or charged.",
       { reason_code: reason, retry_after_s: retryAfterS },
       { 'Retry-After': String(retryAfterS) },
+    )
+  }
+
+  /**
+   * #5160: preview takes no payment. Answered before the payment's key is
+   * derived, before the store is read, and before any verify or settle call, so
+   * nothing can settle and no sale record can be written. No challenge rides
+   * along: the proxy is not asking for a payment it cannot take.
+   */
+  function refusePreviewPayment(res: ServerResponse): void {
+    refuse(
+      res,
+      402,
+      'preview_no_payment',
+      'This proxy is in preview mode: it shows the payment request and takes no payment. Nothing was verified, settled or charged.',
+    )
+  }
+
+  /**
+   * #5160: preview is local only. A request whose `Host` is not a loopback name
+   * is answered without a payment request, so a preview a Haven agent could
+   * reach never asks it to pay: on the kit's EIP-3009 path the agent funds its
+   * delegate address before it presents a payment, so every attempt would cost
+   * it a funding leg. A tunnel that rewrites `Host` defeats this, and the README
+   * says so.
+   */
+  function refusePreviewHost(res: ServerResponse): void {
+    refuse(
+      res,
+      403,
+      'preview_local_only',
+      'This proxy is in preview mode and answers only on localhost. Nothing was verified, settled or charged.',
     )
   }
 
@@ -610,15 +657,16 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
   /** Read what the chain says about one authorization. Bounded by the core's read timeouts. */
   async function learnChainOutcome(authorization: Eip3009Authorization): Promise<ChainOutcome> {
     const payer = getAddress(authorization.from)
+    const settlement = settlementConfig()
     let used: boolean
     try {
-      used = await cdp.chain.authorizationUsed(payer, authorization.nonce as Hex)
+      used = await settlement.chain.authorizationUsed(payer, authorization.nonce as Hex)
     } catch {
       return { kind: 'unknown' }
     }
     if (!used) return { kind: 'unused' }
     try {
-      await recoverUsedAuthorization({ cdp, authorization })
+      await recoverUsedAuthorization({ cdp: settlement, authorization })
     } catch (err) {
       if (err instanceof AuthorizationAlreadyUsedError) {
         return err.txHash ? { kind: 'settled', txHash: err.txHash } : { kind: 'unknown' }
@@ -822,6 +870,7 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
    * settled for a call that will not be served.
    */
   function watchSettlement(verifyPermit: Permit) {
+    const settlement = settlementConfig()
     const seen = { verifyRefused: false, settleSent: false, settleRefused: false, chainSaidUsed: false, noSlot: false }
     const held: { slot: Permit | null; done: boolean } = { slot: null, done: false }
     // Review of #4893: the slot wait is its own step in the 110 s budget (§6),
@@ -829,13 +878,13 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
     // `timeoutMs`, so that outer bound is widened by the wait (and a margin, so
     // it never fires first), and each facilitator call is bounded here at the
     // core's own per-call value.
-    const callMs = cdp.timeoutMs ?? CDP_CALL_TIMEOUT_MS
+    const callMs = settlement.timeoutMs ?? CDP_CALL_TIMEOUT_MS
     const config: CdpSettlementConfig = {
       timeoutMs: callMs + limits.upstreamSlotWaitMs + 1_000,
       facilitator: {
         async verify(payload, requirements) {
           try {
-            const result = await within(callMs, 'verify', cdp.facilitator.verify(payload, requirements))
+            const result = await within(callMs, 'verify', settlement.facilitator.verify(payload, requirements))
             if (!result.isValid) seen.verifyRefused = true
             return result
           } catch (err) {
@@ -862,7 +911,7 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
           }
           seen.settleSent = true
           try {
-            const result = await within(callMs, 'settle', cdp.facilitator.settle(payload, requirements))
+            const result = await within(callMs, 'settle', settlement.facilitator.settle(payload, requirements))
             if (!result.success) seen.settleRefused = true
             return result
           } catch (err) {
@@ -873,11 +922,11 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
       } satisfies CdpFacilitator,
       chain: {
         async authorizationUsed(authorizer, nonce) {
-          const used = await cdp.chain.authorizationUsed(authorizer, nonce)
+          const used = await settlement.chain.authorizationUsed(authorizer, nonce)
           if (used) seen.chainSaidUsed = true
           return used
         },
-        findAuthorizationOutcome: (params) => cdp.chain.findAuthorizationOutcome(params),
+        findAuthorizationOutcome: (params) => settlement.chain.findAuthorizationOutcome(params),
       },
     }
     return { seen, held, config }
@@ -1013,7 +1062,7 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
         // #5132: the kit bounds the recovery search from its acceptance bound,
         // so the window check measures that range. The reader carries the same
         // value; reading it here keeps the two from drifting apart.
-        acceptanceBoundSeconds: cdp.chain.acceptanceBoundSeconds,
+        acceptanceBoundSeconds: settlementConfig().chain.acceptanceBoundSeconds,
       })
     } catch (err) {
       // A header that has not verified is not yet a payment: it counts against the address (§7).
@@ -1585,6 +1634,13 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
     const method = req.method ?? 'GET'
     const url = new URL(req.url ?? '/', 'http://proxy.invalid')
 
+    // #5160: preview is local only, so every request whose `Host` is not a
+    // loopback name is answered without a payment request — health and the
+    // discovery document included. A request with no `Host` at all fails closed.
+    if (config.preview && !isLoopbackHost(firstHeader(req.headers.host) ?? '')) {
+      return refusePreviewHost(res)
+    }
+
     // Unpriced routes: health, and the public discovery document (§4). The
     // discovery document is served at the x402 well-known path and nowhere
     // else, outside BASE_PATH, and answering it makes no facilitator call.
@@ -1613,12 +1669,15 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
       // private. Omitted when none is, so a healthy body is unchanged.
       const refusing = upstreamHealth.refusingCount()
       const upstreamBlock = refusing > 0 ? { upstreams_refusing: refusing } : {}
+      // #5160: preview is on, so `/healthz` says so — in both the ready and the
+      // not-ready body, because the mode is a fact about the process.
+      const previewBlock = config.preview ? { preview: true } : {}
       return send(
         res,
         ready ? 200 : 503,
         ready
-          ? { status: 'ok', commit, network: config.chain.network, ...salesBlock, ...upstreamBlock }
-          : { status: 'not_ready', commit },
+          ? { status: 'ok', commit, network: config.chain.network, ...salesBlock, ...upstreamBlock, ...previewBlock }
+          : { status: 'not_ready', commit, ...previewBlock },
       )
     }
     if ((method === 'GET' || method === 'HEAD') && url.pathname === DISCOVERY_PATH) {
@@ -1727,6 +1786,11 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
       trace.challenge(body.product!.id)
       return send402(ctx, body.product!, undefined, 'Payment required')
     }
+
+    // #5160: preview takes no payment. Refused here, before the key is derived,
+    // before the store is read, and before any verify or settle call — so no
+    // payment can settle and no sale record can be written.
+    if (config.preview) return refusePreviewPayment(res)
 
     let pay: PaymentContext
     try {

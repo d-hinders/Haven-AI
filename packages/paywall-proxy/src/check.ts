@@ -566,7 +566,14 @@ export async function runChecks(
     for (const name of upstreamNames) {
       lines.push(await checkUpstream(name, config.upstreams[name]!, name === DEFAULT_UPSTREAM ? 'upstream' : `upstream ${name}`, doFetch))
     }
-    lines.push(await checkCoinbaseKey(config, build, preflight))
+    lines.push(
+      // #5160: preview takes no payment, so there is no Coinbase key to check.
+      // The line is `skipped` with the reason, and every other check still runs
+      // and still fails the command.
+      config.preview
+        ? { name: 'coinbase key', status: 'skipped', reason: 'PREVIEW=on: preview takes no payment, so it needs no Coinbase key' }
+        : await checkCoinbaseKey(config, build, preflight),
+    )
     lines.push(
       config.sales === undefined
         ? { name: 'sales key', status: 'skipped', reason: 'HAVEN_MERCHANT_KEY is not set' }

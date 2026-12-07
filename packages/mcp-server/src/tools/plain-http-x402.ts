@@ -108,7 +108,7 @@ import {
   refusalNextStep,
   taskBudgetNextStep,
 } from './support/guidance.js'
-import { buildX402SigningContext, coerceJsonField } from './support/mcp-context.js'
+import { buildX402SigningContext, coerceJsonField, merchantNotReadyErrorFor } from './support/mcp-context.js'
 import { refuseUnshareableCheckoutDetails } from './support/checkout-details.js'
 import {
   isPendingApproval,
@@ -1154,6 +1154,22 @@ export function createPlainHttpX402Handlers(
         // but nothing in Haven produces that header anymore (the mpp_demo
         // route it identified is retired) — fall through to the generic
         // error rather than suggesting the now-deleted haven_quote_mpp.
+        //
+        // #5174: the merchant's OWN machine-readable "cannot settle right now"
+        // refusal — the kit's `503 { error: 'merchant_not_ready', reason_code,
+        // retry_after_s }` — is reported as itself, exactly as the MCP-merchant
+        // path reports it (`merchantNotReadyErrorFor`, checked before the
+        // discovery heuristic there). Before this, the shape fell into
+        // `normalizeError`'s generic 5xx branch: `API_ERROR` with "re-call the
+        // same tool once", which the merchant refuses again until its upstream
+        // recovers, and the reason code and retry hint were dropped. The
+        // classifier is the SAME one, not a copy, so the two surfaces cannot
+        // drift; it returns null for every other 503 (a load balancer, an HTML
+        // outage page, a non-JSON body), which keeps today's answer for those.
+        // Nothing was funded, signed or created: the quote never reaches
+        // `POST /x402`.
+        const merchantNotReady = merchantNotReadyErrorFor(err)
+        if (merchantNotReady) return normalizeError(merchantNotReady)
         return normalizeError(err)
       }
     },

@@ -852,10 +852,11 @@ a restart starts selling again, and the first paid call after it is the evidence
 that decides. `/healthz` carries `upstreams_refusing`, the count of refusing
 upstreams, and never their names.
 
-**A Haven agent paying the kit over plain HTTP does not get `MERCHANT_NOT_READY`
-from this.** Haven's buyer side maps a `503` `merchant_not_ready` to
-`MERCHANT_NOT_READY` on its MCP-merchant path only; the plain-HTTP quote path
-has no such mapping yet, and that is its own issue, filed after this one lands.
+**A Haven agent paying the kit over plain HTTP gets `MERCHANT_NOT_READY` from
+this.** Haven's buyer side maps a `503` `merchant_not_ready` to
+`MERCHANT_NOT_READY` on its MCP-merchant path and on its plain-HTTP quote path
+(`haven_quote_x402`), carrying the `reason_code` and the `retry_after_s` hint and
+creating no payment (#5174).
 
 ## Named upstreams
 
@@ -2216,10 +2217,11 @@ to the section that explains it.
 - **A payment from your own agent or account is not a sale.** It is a move
   between your accounts, so it does not appear as revenue on the Sales page
   ([Who can pay](#who-can-pay)).
-- **A Haven agent paying over plain HTTP does not get `MERCHANT_NOT_READY`.** The
-  kit answers `503` `merchant_not_ready` while its upstream refuses your key, but
-  Haven's buyer side maps that shape on its MCP-merchant path only; the
-  plain-HTTP quote path has no mapping yet
+- **A Haven agent paying over plain HTTP gets `MERCHANT_NOT_READY`.** The kit
+  answers `503` `merchant_not_ready` while its upstream refuses your key, and
+  Haven's buyer side maps that shape on its MCP-merchant path and on its
+  plain-HTTP quote path (`haven_quote_x402`), carrying the reason code and the
+  retry hint and creating no payment (#5174)
   ([When your API refuses your key](#when-your-api-refuses-your-key)).
 
 ### What can be sold

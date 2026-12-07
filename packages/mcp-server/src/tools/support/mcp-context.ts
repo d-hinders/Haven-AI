@@ -135,6 +135,14 @@ export function isMerchantEndpointMiss(err: unknown): boolean {
  * was told "no discovery document was found", discarding the merchant's own,
  * perfectly clear reason entirely. Checked FIRST, before the discovery
  * heuristic, so an honest capacity refusal is reported as itself.
+ *
+ * #5174: the classifier is not MCP-specific — it reads the merchant's own 503
+ * body, whatever transport carried it — so the plain-HTTP quote path
+ * (`tools/plain-http-x402.ts`) calls it too, on the error `quoteX402` throws
+ * for a non-402 answer. The kit (`packages/paywall-proxy`) sends the same
+ * shape while its upstream refuses the merchant's key, with
+ * `reason_code: upstream_auth_refused | upstream_payment_required`. One
+ * classifier, so the two surfaces cannot drift.
  */
 export function merchantNotReadyErrorFor(err: unknown): HostedToolError | null {
   if (!(err instanceof X402UnexpectedStatusError) || err.statusCode !== 503) return null

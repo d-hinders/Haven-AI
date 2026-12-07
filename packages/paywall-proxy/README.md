@@ -12,23 +12,42 @@ You can see what the kit does before you have a Haven account, a Coinbase
 account or a public address. Preview mode serves the discovery document and the
 402 challenge for every product, and takes no payment.
 
-1. **Write a products file.** Copy [`products.example.json`](products.example.json)
+1. **Get the code and build it.** Node 24 or newer. From a fresh clone:
+
+   ```bash
+   git clone https://github.com/d-hinders/Haven-AI.git
+   cd Haven-AI
+   npm ci
+   npm run build -w packages/paywall-proxy
+   export KIT="$PWD"
+   ```
+
+   `npm ci` installs the whole workspace from `package-lock.json`; without it
+   the build stops at `sh: tsup: command not found`. The next two steps write
+   their files into this directory, so the start command below finds them.
+2. **Write a products file.** Copy [`products.example.json`](products.example.json)
    to `products.json` and keep a route you want to see.
-2. **Write the settings.** Copy [`.env.example`](.env.example) to `.env`, then:
+3. **Write the settings.** Copy [`.env.example`](.env.example) to `.env`, then:
    - set `PREVIEW=on`;
+   - set `PAY_TO` to any EVM address you control — your own wallet is fine. In
+     preview it is only echoed in the challenge and receives nothing. The
+     `.env.example` placeholder `0xYOUR_SALES_ACCOUNT_ADDRESS` is not a valid
+     address and refuses startup, so replace it; the comment above it there
+     describes the paid setup, where the address is your Sales account's, and
+     preview needs no Haven account;
    - leave `CDP_API_KEY_ID` and `CDP_API_KEY_SECRET` out — setting either with
      `PREVIEW=on` refuses startup;
    - set `PRODUCTS_FILE=./products.json` and `PAYMENTS_DB=./payments.sqlite`;
    - leave `PUBLIC_BASE_URL` out, or set it to a loopback origin such as
      `http://localhost:8080` — anything else refuses startup.
-3. **Start it** ([Running from source](#running-from-source) has the build):
+4. **Start it:**
 
    ```bash
    node --env-file=.env "$KIT/packages/paywall-proxy/dist/index.js"
    ```
 
    What you should see: a `started` line carrying `"preview":true`.
-4. **Ask for a product.** With the example products file:
+5. **Ask for a product.** With the example products file:
 
    ```bash
    curl -s -i http://localhost:8080/v1/lookup
@@ -39,7 +58,7 @@ account or a public address. Preview mode serves the discovery document and the
 
    `GET http://localhost:8080/.well-known/x402` is the discovery document, and
    `GET http://localhost:8080/healthz` carries `"preview":true`.
-5. **Present a payment.** Any payment is refused with `402 preview_no_payment`
+6. **Present a payment.** Any payment is refused with `402 preview_no_payment`
    before it is verified or settled: nothing is charged and no sale record is
    written.
 

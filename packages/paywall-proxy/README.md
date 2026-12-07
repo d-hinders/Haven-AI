@@ -6,6 +6,82 @@ kit's container image, fills in a products file and a few settings, and accepts
 x402 payments without changing their own code and without a Stripe account. The
 money lands in the merchant's own Sales account.
 
+## Preview: a 402 on localhost, with no account anywhere
+
+You can see what the kit does before you have a Haven account, a Coinbase
+account or a public address. Preview mode serves the discovery document and the
+402 challenge for every product, and takes no payment.
+
+1. **Get the code and build it.** Node 24 or newer. From a fresh clone:
+
+   ```bash
+   git clone https://github.com/d-hinders/Haven-AI.git
+   cd Haven-AI
+   npm ci
+   npm run build -w packages/paywall-proxy
+   export KIT="$PWD"
+   ```
+
+   `npm ci` installs the whole workspace from `package-lock.json`; without it
+   the build stops at `sh: tsup: command not found`. The next two steps write
+   their files into this directory, so the start command below finds them.
+2. **Write a products file.** Copy [`products.example.json`](products.example.json)
+   to `products.json` and keep a route you want to see.
+3. **Write the settings.** Copy [`.env.example`](.env.example) to `.env`, then:
+   - set `PREVIEW=on`;
+   - set `PAY_TO` to any EVM address you control — your own wallet is fine. In
+     preview it is only echoed in the challenge and receives nothing. The
+     `.env.example` placeholder `0xYOUR_SALES_ACCOUNT_ADDRESS` is not a valid
+     address and refuses startup, so replace it; the comment above it there
+     describes the paid setup, where the address is your Sales account's, and
+     preview needs no Haven account;
+   - leave `CDP_API_KEY_ID` and `CDP_API_KEY_SECRET` out — setting either with
+     `PREVIEW=on` refuses startup;
+   - set `PRODUCTS_FILE=./products.json` and `PAYMENTS_DB=./payments.sqlite`;
+   - leave `PUBLIC_BASE_URL` out, or set it to a loopback origin such as
+     `http://localhost:8080` — anything else refuses startup.
+4. **Start it:**
+
+   ```bash
+   node --env-file=.env "$KIT/packages/paywall-proxy/dist/index.js"
+   ```
+
+   What you should see: a `started` line carrying `"preview":true`.
+5. **Ask for a product.** With the example products file:
+
+   ```bash
+   curl -s -i http://localhost:8080/v1/lookup
+   # HTTP/1.1 402 Payment Required
+   # PAYMENT-REQUIRED: <base64 challenge>
+   # {"error":"payment_required","message":"Payment required","x402Version":2,...}
+   ```
+
+   `GET http://localhost:8080/.well-known/x402` is the discovery document, and
+   `GET http://localhost:8080/healthz` carries `"preview":true`.
+6. **Present a payment.** Any payment is refused with `402 preview_no_payment`
+   before it is verified or settled: nothing is charged and no sale record is
+   written.
+
+What preview cannot do:
+
+- **It is local only.** A request whose `Host` is not a loopback name is
+  answered `403 preview_local_only`, without a payment request. A tunnel that
+  rewrites `Host` defeats this: a buyer that reaches the preview through it
+  meets `402 preview_no_payment` and nothing is charged, but the proxy has
+  asked a Haven agent for a payment it cannot take — and on the kit's EIP-3009
+  path the agent funds its delegate address before it presents one, so the
+  attempt costs it a funding leg.
+- **It cannot fill Haven's Products tab.** Haven's product-list read refuses an
+  address that is not public, so a preview cannot fill the Products tab or
+  confirm the first-run step on the Sales page. Do not enter a preview under
+  **Product list address**.
+- **It is not a way to run without a facilitator.** It takes no payment at all;
+  a paid call needs your own Coinbase developer key
+  ([Coinbase developer keys](#coinbase-developer-keys)).
+
+For a paid call, go to
+[Quickstart: a first paid call on Base Sepolia](#quickstart-a-first-paid-call-on-base-sepolia).
+
 ## Quickstart: a first paid call on Base Sepolia
 
 Read [What the kit cannot do yet](#what-the-kit-cannot-do-yet) first: it lists,
@@ -749,8 +825,8 @@ Required:
 | `PAYMENTS_DB` | The consumed-payment store. One proxy process per file. The container image sets it. |
 | `UPSTREAM_BASE_URL` | Where paid calls are forwarded ([How a paid call reaches your API](#how-a-paid-call-reaches-your-api)). Optional when `UPSTREAMS` is set ([Named upstreams](#named-upstreams)). |
 | `UPSTREAM_API_KEY` | The key paid calls are forwarded with. Optional when `UPSTREAMS` is set and there is no default upstream. |
-| `CDP_API_KEY_ID` | Your Coinbase developer key id ([Coinbase developer keys](#coinbase-developer-keys)). |
-| `CDP_API_KEY_SECRET` | Your Coinbase developer key secret ([Coinbase developer keys](#coinbase-developer-keys)). |
+| `CDP_API_KEY_ID` | Your Coinbase developer key id ([Coinbase developer keys](#coinbase-developer-keys)). Required unless `PREVIEW=on` ([Preview](#preview-a-402-on-localhost-with-no-account-anywhere)). |
+| `CDP_API_KEY_SECRET` | Your Coinbase developer key secret ([Coinbase developer keys](#coinbase-developer-keys)). Required unless `PREVIEW=on` ([Preview](#preview-a-402-on-localhost-with-no-account-anywhere)). |
 
 The optional, receipt and sales-reporting settings are in
 [All settings](#all-settings), under *Reference*.
@@ -1843,6 +1919,7 @@ Optional:
 | `UPSTREAM_TIMEOUT_MS` | The whole upstream call's deadline, at most `180000`. |
 | `RESERVATION_DEADLINE_MS` | How long the request that reserved a payment is trusted to finish settling, at least `110000`. |
 | `DIRECTORY_LISTING` | Coinbase's directory listing. Off by default, and `on` is refused in this release. |
+| `PREVIEW` | `on` starts preview mode: the discovery document and the 402 challenge for every product, with no Coinbase settings, and every payment refused before any verify or settle call. Off by default. Local only: a non-loopback `PUBLIC_BASE_URL` refuses startup, and a request whose `Host` is not a loopback name is answered `403 preview_local_only`. Refused together with `CDP_API_KEY_ID` or `CDP_API_KEY_SECRET`. It is not a way to run without a facilitator — it takes no payment at all ([Preview](#preview-a-402-on-localhost-with-no-account-anywhere)). |
 
 Receipt (optional). With no `VAT_RULE` the proxy sends no receipt and needs no
 seller detail:
@@ -1962,6 +2039,8 @@ readable body, so Haven never reads a payment that reached you as rejected.
 | Same payment after its call was delivered | 200 | `payment_already_delivered` |
 | A retry that needs a `SIGN-IN-WITH-X` proof | 200 | `payment_retry_needs_proof` |
 | Settle outcome not known yet | 503 | `settlement_unknown` |
+| Preview mode, and the request presents a payment | 402 | `preview_no_payment`, with `message`; no challenge, and no verify or settle call ([Preview](#preview-a-402-on-localhost-with-no-account-anywhere)) |
+| Preview mode, and the request's `Host` is not a loopback name | 403 | `preview_local_only`, with `message`; no payment request |
 
 Every refusal carries `error` (a code) and `message` (words), and may add
 `field` (the field the request got wrong: a JSON pointer into the body such as

@@ -139,11 +139,15 @@ export async function startProxy(env: Readonly<Record<string, string | undefined
   // #5060: a Coinbase secret that cannot sign refuses startup, before the store
   // is opened or the port is bound. The dry run builds one auth header locally,
   // with no network call, and its problem joins the same refusal message.
-  try {
-    await preflightCdpSecret(config.cdp)
-  } catch (err) {
-    if (err instanceof CdpSecretError) throw new ConfigError([err.message])
-    throw err
+  // #5160: preview takes no payment, so it has no secret to check and builds no
+  // facilitator at all.
+  if (!config.preview) {
+    try {
+      await preflightCdpSecret(config.cdp)
+    } catch (err) {
+      if (err instanceof CdpSecretError) throw new ConfigError([err.message])
+      throw err
+    }
   }
   const productsFile = readProductsFile(config.productsFile)
   const products = productsFile.products
@@ -171,16 +175,21 @@ export async function startProxy(env: Readonly<Record<string, string | undefined
   let outbox: SalesOutbox | undefined
   let traceTimer: ReturnType<typeof setInterval> | undefined
   try {
-    const cdp: CdpSettlementConfig = overrides.cdp ?? {
-      facilitator: await createCdpFacilitator(config.cdp),
-      chain: createCdpChainReader(createViemChainReadClient(config.rpcUrl, config.chain.chainId), {
-        usdcAddress: config.chain.usdcAddress,
-        // #5132: the kit accepts a signed window longer than the demo
-        // merchant's, because it bounds the recovery search from the same
-        // forward-validity bound it enforces at acceptance.
-        acceptanceBoundSeconds: CDP_ACCEPTANCE_BOUND_SECONDS,
-      }),
-    }
+    // #5160: preview builds no facilitator and no chain reader — it takes no
+    // payment, so it has nothing to verify or settle with. Tests may still
+    // inject one, which is how a test proves the handler never calls it.
+    const cdp: CdpSettlementConfig | undefined = config.preview
+      ? overrides.cdp
+      : (overrides.cdp ?? {
+          facilitator: await createCdpFacilitator(config.cdp),
+          chain: createCdpChainReader(createViemChainReadClient(config.rpcUrl, config.chain.chainId), {
+            usdcAddress: config.chain.usdcAddress,
+            // #5132: the kit accepts a signed window longer than the demo
+            // merchant's, because it bounds the recovery search from the same
+            // forward-validity bound it enforces at acceptance.
+            acceptanceBoundSeconds: CDP_ACCEPTANCE_BOUND_SECONDS,
+          }),
+        })
     // §5, §12: the sales reporter and its outbox, only when a merchant key is
     // configured. The outbox's own attempt is the core reporter with no inline
     // resends, so the outbox's cadence is the retry: it replays every 60 s at
@@ -347,6 +356,9 @@ export async function startProxy(env: Readonly<Record<string, string | undefined
       sales_reporting: salesKey !== undefined ? SALES_KEY_STATE_TEXT[salesKey.state()] : config.salesStatus,
       ...(sales !== undefined ? { sales_outbox_depth: sales.outboxDepth() } : {}),
       receipt: config.receiptStatus,
+      // #5160: preview is on, so the line says so. Omitted otherwise, so a real
+      // run's line is unchanged.
+      ...(config.preview ? { preview: true } : {}),
     })
     // #5153: one probe per start, never on a timer, and never blocking startup:
     // the proxy is already listening. It is `check`'s Sales-key call — no sale

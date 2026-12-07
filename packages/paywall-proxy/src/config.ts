@@ -6,6 +6,10 @@
  * default that is safe on Base Sepolia — `RPC_URL`, `ENDPOINT_NAME`,
  * `ENDPOINT_DESCRIPTION` and `SALES_OUTBOX` (#5006) — and the rest stay
  * required. The error names the variables and never a secret's value.
+ *
+ * #5160: `PREVIEW=on` is the one exception. Preview takes no payment, so it
+ * needs no Coinbase key and refuses one; it is local only, so a non-loopback
+ * `PUBLIC_BASE_URL` refuses startup. Unset, every rule above is unchanged.
  */
 import { dirname, join } from 'node:path'
 import { isAddress, getAddress, type Address } from 'viem'
@@ -37,6 +41,33 @@ export interface UpstreamConfig {
 
 /** The name of the upstream the unprefixed `UPSTREAM_*` settings define. */
 export const DEFAULT_UPSTREAM = 'default'
+
+/**
+ * #5160: whether a `Host` header or a URL's hostname names the reader's own
+ * machine. Preview mode answers only these, because a Haven agent pays only a
+ * public `https` URL and, on the kit's EIP-3009 path, funds its delegate
+ * address before it presents a payment — a preview it could reach would cost it
+ * a funding leg on every attempt.
+ *
+ * Accepts a `Host` header (`localhost:8080`, `127.0.0.1:8080`, `[::1]:8080`) and
+ * a URL hostname (`localhost`, `127.0.0.1`, `[::1]`). `localhost` and any
+ * `*.localhost` name, `::1`, and the whole `127.0.0.0/8` block are loopback.
+ */
+export function isLoopbackHost(host: string): boolean {
+  let name = host.trim().toLowerCase()
+  if (name.startsWith('[')) {
+    const end = name.indexOf(']')
+    if (end === -1) return false
+    name = name.slice(1, end)
+  } else if (name !== '::1') {
+    const colon = name.indexOf(':')
+    if (colon !== -1) name = name.slice(0, colon)
+  }
+  if (name === 'localhost' || name.endsWith('.localhost')) return true
+  if (name === '::1') return true
+  const v4 = /^127\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(name)
+  return v4 !== null && v4.slice(1).every((part) => Number(part) <= 255)
+}
 
 export class ConfigError extends Error {
   constructor(readonly problems: readonly string[]) {
@@ -86,6 +117,15 @@ export interface ProxyConfig {
    * peer address, which behind a reverse proxy is the reverse proxy's own.
    */
   clientIpHeader?: string
+  /**
+   * #5160: preview mode. On, the proxy serves `/healthz`, the discovery
+   * document and the 402 challenge for every product with no Coinbase settings,
+   * and refuses every payment before any verify or settle call. Off by default,
+   * local only, and refused together with Coinbase keys so it cannot be on by
+   * accident. It is not a way to run without a facilitator: it takes no payment
+   * at all.
+   */
+  preview: boolean
   cdp: { apiKeyId: string; apiKeySecret: string }
   /** §12: the chain reads that resolve a lost settle answer and a used authorization. */
   rpcUrl: string
@@ -336,6 +376,15 @@ export function loadConfig(env: Env): ProxyConfig {
   }
 
   const networkRaw = required('NETWORK')
+  // #5160: preview mode. One explicit setting, off by default. On, the proxy
+  // serves the discovery document and the 402 challenge with no Coinbase
+  // settings and refuses every payment; it is local only.
+  const previewRaw = text('PREVIEW')
+  let preview = false
+  if (previewRaw !== undefined) {
+    if (previewRaw === 'on') preview = true
+    else if (previewRaw !== 'off') problems.push('PREVIEW must be "on" or "off"')
+  }
   let chain: ProxyChain | undefined
   if (networkRaw) {
     chain = chainForNetwork(networkRaw)
@@ -413,8 +462,19 @@ export function loadConfig(env: Env): ProxyConfig {
   }
   const defaultParsed = defaultConfigured ? parseUpstream(env, 'UPSTREAM_') : undefined
   problems.push(...(defaultParsed?.early ?? []))
-  const apiKeySecret = required('CDP_API_KEY_SECRET')
-  const apiKeyId = required('CDP_API_KEY_ID')
+  // #5160: preview takes no payment, so it needs no Coinbase key — and refuses
+  // one, so the mode cannot be on by accident next to a real key. Without
+  // PREVIEW, both settings are required exactly as before (#5060).
+  const apiKeySecret = preview ? '' : required('CDP_API_KEY_SECRET')
+  const apiKeyId = preview ? '' : required('CDP_API_KEY_ID')
+  if (preview) {
+    if (text('CDP_API_KEY_ID') !== undefined) {
+      problems.push('CDP_API_KEY_ID must not be set with PREVIEW=on: preview takes no payment, so it needs no Coinbase key')
+    }
+    if (text('CDP_API_KEY_SECRET') !== undefined) {
+      problems.push('CDP_API_KEY_SECRET must not be set with PREVIEW=on: preview takes no payment, so it needs no Coinbase key')
+    }
+  }
   // §12: `RPC_URL` is used only for the chain reads that resolve a lost settle
   // answer and a used authorization. On Base Sepolia the public node is a safe
   // default; on Base mainnet it stays required, because real money would rest
@@ -457,6 +517,15 @@ export function loadConfig(env: Env): ProxyConfig {
       const url = new URL(publicRaw)
       if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new Error('scheme')
       publicBaseUrl = url.origin
+      // #5160: preview is local only. A public origin would let a Haven agent
+      // reach it, and on the kit's EIP-3009 path the agent funds its delegate
+      // address before it presents a payment, so every attempt would cost it a
+      // funding leg. The value is not printed: only what it must be.
+      if (preview && !isLoopbackHost(url.hostname)) {
+        problems.push(
+          'PUBLIC_BASE_URL must be a loopback origin with PREVIEW=on (localhost, 127.0.0.1 or [::1]): preview answers only on the reader\'s own machine',
+        )
+      }
     } catch {
       problems.push('PUBLIC_BASE_URL must be an http(s) URL')
     }
@@ -610,6 +679,7 @@ export function loadConfig(env: Env): ProxyConfig {
     basePath,
     ...(publicBaseUrl ? { publicBaseUrl } : {}),
     ...(clientIpHeader ? { clientIpHeader } : {}),
+    preview,
     cdp: { apiKeyId, apiKeySecret },
     rpcUrl,
     rpcUrlDefault,

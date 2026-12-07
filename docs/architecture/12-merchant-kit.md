@@ -2374,6 +2374,47 @@ What the merchant runs:
 - a Haven account that receives the money, with Sales turned on (#4885) when
   the sales should appear on Haven's Sales page.
 
+### Preview mode (#5160)
+
+A developer who wants to see what the kit does can start it with no Coinbase
+account at all. `PREVIEW=on` is one explicit setting, off by default, and it
+changes three things:
+
+- **Startup.** `CDP_API_KEY_ID` and `CDP_API_KEY_SECRET` are not required, and
+  setting either with `PREVIEW=on` refuses startup, so the mode cannot be on by
+  accident next to a real key. No facilitator client and no chain reader are
+  built. Without `PREVIEW`, startup is exactly as before: a missing or unusable
+  secret refuses with #5060's message.
+- **What it serves.** `/healthz` (with `"preview":true`), the discovery document
+  (with `preview: { takes_payment: false, statement }`), and the 402 challenge
+  for every product — built from the same products file and the same settings as
+  a real run, because issuing a 402 needs nothing from Coinbase. The `started`
+  line carries `"preview":true`.
+- **What it refuses.** Every request that presents a payment is answered `402
+  preview_no_payment` before the payment's key is derived, before the store is
+  read, and before any verify or settle call: nothing can settle and no sale
+  record is written. `check` prints the `coinbase key` line as `skipped` with
+  the reason, and still exits non-zero when another check fails.
+
+It is local only. A `PUBLIC_BASE_URL` that is not a loopback origin refuses
+startup, and a request whose `Host` is not a loopback name is answered `403
+preview_local_only` without a payment request. The reason is the buyer's cost,
+not the merchant's: a Haven agent pays only a public `https` URL, and on the
+kit's EIP-3009 path it funds its delegate address before it presents a payment,
+so a preview it could reach would cost it a funding leg on every attempt. A
+tunnel that rewrites `Host` defeats the check; a buyer that reaches the preview
+through one meets `preview_no_payment` and nothing is charged, but the proxy has
+asked for a payment it cannot take. Haven's product-list read refuses an address
+that is not public, so a preview cannot fill the Products tab or confirm the
+first-run step on the Sales page.
+
+**It is not a way to run without a facilitator.** Preview takes no payment at
+all; it is a way to see the payment request. A paid call still needs the
+merchant's own Coinbase developer key, and the 2026-11-20 decision on #5005
+stands in its second sentence: there is no Haven-run facilitator. What that
+decision's first sentence becomes is "requires the key to take a payment"
+(owner decision, 2026-12-05, on #5160).
+
 What the merchant monitors:
 
 - **Settlement.** Verify and settle failures and facilitator timeouts; a

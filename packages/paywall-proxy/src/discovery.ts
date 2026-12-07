@@ -110,6 +110,18 @@ export interface DiscoveryPayment {
   spec: string
 }
 
+/**
+ * #5160: preview mode, present only when the proxy is in it. The document and
+ * the 402 challenge are the ones a real run issues — the same products file and
+ * the same settings — and this field says the endpoint cannot take the payment
+ * it asks for. It is not a way to run without a facilitator: a preview settles
+ * nothing.
+ */
+export interface DiscoveryPreview {
+  takes_payment: false
+  statement: string
+}
+
 export interface DiscoveryDocument {
   version: number
   /** Who operates the endpoint (§4). */
@@ -129,6 +141,11 @@ export interface DiscoveryDocument {
   /** The receiving address: one setting of the deployment, every product is paid to it. */
   pay_to: Address
   settlement: { scheme: 'exact'; facilitator: 'coinbase-cdp'; methods: ['eip3009'] }
+  /**
+   * #5160: present only in preview mode, and says the endpoint takes no payment.
+   * Omitted otherwise, so a real run's document is unchanged.
+   */
+  preview?: DiscoveryPreview
   /** The rules of the sale, stated by the kit and true for every product. */
   terms: DiscoveryTerms
   /** How to pay: the accepted headers, the x402 version and the specification. */
@@ -287,6 +304,15 @@ export function buildDiscoveryDocument(params: {
     asset_decimals: ASSET_DECIMALS,
     pay_to: config.payTo,
     settlement: { scheme: 'exact', facilitator: 'coinbase-cdp', methods: ['eip3009'] },
+    // #5160: preview says, in the document, that the endpoint takes no payment.
+    ...(config.preview
+      ? {
+          preview: {
+            takes_payment: false as const,
+            statement: 'This endpoint is in preview: it shows the payment request and takes no payment.',
+          },
+        }
+      : {}),
     terms: buildTerms(config),
     payment: {
       headers: [...PAYMENT_HEADERS],

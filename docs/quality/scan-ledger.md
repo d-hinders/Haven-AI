@@ -3814,3 +3814,110 @@ refreshed (#4631).
 **Disposition: no finding.** The one flagged row is the prose match already
 recorded on 2026-11-30, unchanged since; the two `grows` rows grew as expected
 and no `invariant` row moved.
+
+## 2026-12-08 — the flagged row of the weekly re-measurement (scoped, partial: blocks 1, 8 and 9 not examined; #5180)
+
+Scoped to the row the weekly job flagged at the pickup tip (#4625's table in
+#5180): block 3's `any / as any in non-test backend and package source`
+(44 → 45, "flagged — moved (exact)"). Measured at `origin/dev` @
+`7a47bde80d7ddc53e2d86d0c26c5d3396b35767d` (the tip at pickup, and the SHA the
+issue's table was taken at), in a linked worktree, by the manifest's own runner
+(`node scripts/docs/scan-remeasure.mjs --sha 7a47bde80…`), which re-ran every
+row at that SHA rather than only the flagged one. A scoped scan:
+`docs/quality/scan-baselines.json` is not updated for the row (skill § Method),
+so the manifest keeps `44` @ `682c5fc3e`; the next whole-repo scan re-pins it.
+No doc figure moved, so no doc sentence and no `docFigures` row is touched.
+GitHub read-only; no live Haven, MCP, dev or production call.
+
+**Excluded this run:** every prior finding and candidate, whatever its
+disposition. The row does not re-surface one.
+
+**Structural findings:** none. The scope is one instrument, not a sweep.
+
+**Improvement candidate (confirmed, still not filed):** the false-positive
+class recorded on 2026-11-23 (#4922) and again on 2026-11-30 (#5083) — the
+`any` and money-verb instruments count English prose — is the only reason the
+row reads 45 rather than 44, and this week it did not move at all. The remedy
+(narrow both regexes to code, excluding comments and string literals, and
+re-pin the rows at the newest whole-repo SHA) changes the recorded baseline, so
+it stays an owner decision, not a re-measurement. Recorded here so the next
+scan does not re-derive it.
+
+**Probed clean** (coverage record; the runner re-ran every manifest row at
+`7a47bde80`, so each block below is the row's own command → number):
+
+- sizing → examined → `sizing-source-test-lines` (pinned `git ls-tree`/`git
+  show`, 15 packages, `.test.`/`__tests__`/`.spec.` split) → at `7a47bde80`:
+  backend 138,199 / 186,964; frontend 92,767 / 102,772; sdk 21,870 / 25,097;
+  core 28,702 / 1,020; qa-agent 21,964 / 19,228; mcp-server 15,739 / 29,000;
+  signer 5,641 / 9,872; connect 12,440 / 15,676; cli 3,199 / 3,617; ops 3,199 /
+  2,266; ui 2,860 / 2,412; mcp 3,249 / 6,251; demo-merchant-mcp 6,771 / 10,371;
+  merchant-payments 3,689 / 2,030; paywall-proxy 9,435 / 10,055. Against the
+  recorded baseline every one of the 30 figures is equal or larger (+882 /
+  +942 / +597 / +973 / +192 / +278 / +143 / 0 / +1,665 / +718 / +434 / +1,130 /
+  0 / 0 / 0 / 0 / 0 / +6 / 0 / 0 / +11 / +10 / +43 / +121 / +184 / +330 / +172 /
+  +279 / +3,746 / +4,999), so the `grows` row did not shrink and is not
+  flagged. Against the 2026-12-02 entry at `afadae8d0` twelve figures moved —
+  backend 0 / +51, frontend +282 / +365, sdk +4 / 0, qa-agent +1,665 / +718,
+  mcp-server +24 / +60, merchant-payments +117 / +229 and paywall-proxy
+  +3,335 / +4,219 — which is the 27 first-parent landings between the two tips
+  (the paywall-proxy hardening, the Sales work, the qa-agent eval pass (#5145)
+  and #5178's audit).
+- block 2 → examined → `block2-covers-miss-loop` **15 / 5 / 7**,
+  `block2-covers-gaps` **123 / 33**, both unchanged; `block2-selector-fixtures`
+  control passed.
+- block 3 → examined → `block3-any` **45** (flagged, below);
+  `block3-db-mock-gauge` **54 / 270 / 57** and `block3-zod` **0** unchanged;
+  `block3-zod-control` **1,133** (+4) and `block3-specimen-control` passed;
+  `block3-figure-lines-25-newest` **10 / 2** (11 / 2 at `afadae8d0`, 20 / 0 at
+  `682c5fc3e`) — the sample is the 25 newest CASP shards, so it is redefined by
+  every head and never compared.
+- block 4 → examined → `block4-retired-vocabulary` **200 / 48 / 152**
+  unchanged; `block4-shard-control` **36** passed.
+- block 5 → examined → `block5-merge-commits` **282** unchanged;
+  `block5-squash-total` **1,716 / 2,001** (1,689 / 1,974 at `afadae8d0`;
+  1,684 / 1,969 at `842ac5a3e`; 1,642 / 1,927 at `682c5fc3e`). Both figures grew
+  by 27, and `git rev-list --first-parent --merges --count afadae8d0..7a47bde80`
+  is 0 against 27 first-parent landings, so every landing in the window was a
+  squash and the `invariant` row did not move. `grows`, not flagged.
+- block 6 → examined → `block6-copy-lint` **130 / 15**,
+  `block6-money-perimeter` **34 / 21**, `block6-visual-gate` **16 / 28** and
+  `block6-docs-boundary` **45**, all unchanged; `block6-ls-tree-control`
+  **51 / 1** passed.
+- comment archaeology → examined → `comment-archaeology-markers` **0**
+  unchanged; `comment-archaeology-import-control` **2,600** (+37) passed.
+- blocks 1, 8, 9, 10, incident clustering, workflow archaeology, cross-package
+  duplication, data-layer coverage, live exercise → not examined → out of this
+  scope (the flagged row). Blocks 1, 8 and 9 are why the heading says
+  `partial` (#4757).
+
+**The flagged row.** `block3-any`'s command (`"$RG" -c ': any\b|as any'
+packages/*/src --type ts -g '!*test*'`, summed) → **45** at `7a47bde80` (44 at
+`682c5fc3e`). The row did not move this week: it already read 45 at
+`842ac5a3e` and at `afadae8d0`, and a content-only diff of the instrument's
+output (file plus line text, line numbers dropped) between `afadae8d0` and
+`7a47bde80` is empty — 0 added, 0 removed across the 27 landings. The one
+addition behind the 44 → 45 is the same doc-comment line the 2026-11-30 and
+2026-12-02 entries identified, `frontend/src/lib/sales.ts:236` —
+" * - unconverted ($ at the USDC peg, or USDC mode): any remainder shows 4" —
+inside the JSDoc block that records #5088's owner decision 3, added by
+`351ec4350` (#5088 → PR #5104). The instrument reproduces both recorded
+readings exactly (44 at `682c5fc3e`, 45 at `842ac5a3e` and `afadae8d0`), and
+the only `as any` cast in the set is the pre-existing
+`mcp/src/server.ts:152`. Verdict: prose, not a type-safety regression.
+No code change.
+
+**Controls.** All six controls passed at `7a47bde80`: the front-matter selector
+fixtures, the figure regex's three founding specimens, block 4's CASP-shard
+control (36), block 6's ls-tree listing (51 / 1), block 3's import control
+(1,133, +4) and comment archaeology's import control (2,600, +37).
+
+**Doc figures.** All three measured again at `7a47bde80` and unchanged:
+`ds-button-variant-distribution` 242 / 37 / 8 / 4 (the row was refreshed to 242
+@ `80af7ce70` by #5178's PR #5179 when the sentence moved; it read 239 at
+`afadae8d0`), `ds-icon-rung-12px` 16, `frontend-settings-tabs-dark-baseline` 1.
+No doc sentence moves, so no row is refreshed (#4631).
+
+**Disposition: no finding.** The one flagged row is the prose match already
+recorded on 2026-11-30 and 2026-12-02, unchanged since; the `grows` rows did
+not shrink and no `invariant` row moved.

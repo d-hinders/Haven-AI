@@ -3849,7 +3849,7 @@ scan does not re-derive it.
 - sizing → examined → `sizing-source-test-lines` (pinned `git ls-tree`/`git
   show`, 15 packages, `.test.`/`__tests__`/`.spec.` split) → at `7a47bde80`:
   backend 138,199 / 186,964; frontend 92,767 / 102,772; sdk 21,870 / 25,097;
-  core 28,702 / 1,020; qa-agent 20,299 / 19,228; mcp-server 15,739 / 29,000;
+  core 28,702 / 1,020; qa-agent 21,964 / 19,228; mcp-server 15,739 / 29,000;
   signer 5,641 / 9,872; connect 12,440 / 15,676; cli 3,199 / 3,617; ops 3,199 /
   2,266; ui 2,860 / 2,412; mcp 3,249 / 6,251; demo-merchant-mcp 6,771 / 10,371;
   merchant-payments 3,689 / 2,030; paywall-proxy 9,435 / 10,055. Against the
@@ -3857,11 +3857,12 @@ scan does not re-derive it.
   +942 / +597 / +973 / +192 / +278 / +143 / 0 / +1,665 / +718 / +434 / +1,130 /
   0 / 0 / 0 / 0 / 0 / +6 / 0 / 0 / +11 / +10 / +43 / +121 / +184 / +330 / +172 /
   +279 / +3,746 / +4,999), so the `grows` row did not shrink and is not
-  flagged. Against the 2026-12-02 entry at `afadae8d0` seven figures moved —
-  backend 0 / +51, frontend +282 / +365, sdk +4 / 0, qa-agent 0 / +718,
+  flagged. Against the 2026-12-02 entry at `afadae8d0` twelve figures moved —
+  backend 0 / +51, frontend +282 / +365, sdk +4 / 0, qa-agent +1,665 / +718,
   mcp-server +24 / +60, merchant-payments +117 / +229 and paywall-proxy
   +3,335 / +4,219 — which is the 27 first-parent landings between the two tips
-  (the paywall-proxy hardening, the Sales work and #5178's audit).
+  (the paywall-proxy hardening, the Sales work, the qa-agent eval pass (#5145)
+  and #5178's audit).
 - block 2 → examined → `block2-covers-miss-loop` **15 / 5 / 7**,
   `block2-covers-gaps` **123 / 33**, both unchanged; `block2-selector-fixtures`
   control passed.

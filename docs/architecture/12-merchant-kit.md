@@ -32,6 +32,8 @@ covers:
   - packages/merchant-payments/src/tax-declaration.ts
   - packages/merchant-payments/src/authorization-digest.ts
   - packages/paywall-proxy/src/**
+  - packages/paywall-proxy/demo/credits-products.json
+  - packages/paywall-proxy/demo/credits-api.mjs
   - packages/backend/src/modules/accounting/receipt-statement.ts
   - packages/backend/src/modules/accounting/receipt-underlag.ts
   - packages/backend/src/modules/mpp/merchant-receipt.ts

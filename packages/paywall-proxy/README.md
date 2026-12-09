@@ -881,7 +881,7 @@ product on a named upstream follows the same rules with that upstream's own
 
   | Header | What it is |
   |---|---|
-  | `Payment-Reference` | The reference the proxy reserved for this payment. The same value on every forward of one payment, including after a restart. |
+  | `Payment-Reference` | The reference the proxy reserved for this payment. The same value on every forward of one payment authorization, including after a restart. It is generated once, when the payment is reserved. |
   | `Payment-Transaction` | The settlement transaction hash. |
   | `Payment-Product` | The `id` of the product the payment was reserved for. |
   | `Payment-Network` | The chain the payment settled on, as `eip155:84532`. |
@@ -912,7 +912,8 @@ once, key it on `Payment-Reference`:
 
 - **Apply once per `Payment-Reference`, keyed on the reference alone, and answer
   a repeat with the first result.** The reference is the same on every forward
-  of one payment, so a repeat is recognisable.
+  of one payment authorization, so a repeat is recognisable. A buyer who retries
+  with a new authorization carries a new reference, and that is not a repeat.
 - **Refuse a repeat whose target differs from the first.** A settled payment is
   not bound to the path it was first presented on: after a failed forward it can
   be presented again, with a proof, on another path of the same product, and the
@@ -934,7 +935,7 @@ delegate pays you in another. Haven's activity list shows the funding hash, and
 buyer who says "I paid, here is the transaction" from Haven's list may give you a
 hash your API never saw, from an address (the account) that is not the payer you
 saw (the delegate). Ask for the settlement hash or the Haven payment id, or look
-the payment up by the paying address and amount.
+the sale up by amount and time.
 
 The payer's address is withheld for a related reason: for a Haven buyer the payer
 is the delegate address, which rotates with the agent's credentials, so it would

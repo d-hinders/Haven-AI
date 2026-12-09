@@ -1553,7 +1553,7 @@ and tie it to the payment:
 
 | Header | Value |
 |---|---|
-| `Payment-Reference` | The `merchantReference` the store reserved for the payment. The same on every forward of one payment — after a restart, and on a forward served on a `SIGN-IN-WITH-X` proof. |
+| `Payment-Reference` | The `merchantReference` the store reserved for the payment. The same on every forward of one payment authorization — after a restart, and on a forward served on a `SIGN-IN-WITH-X` proof. It is generated once, when the payment is reserved. |
 | `Payment-Transaction` | The settlement transaction hash (`record.txHash`). |
 | `Payment-Product` | The product `id` the payment was reserved for (`record.productId`). |
 | `Payment-Network` | The chain the payment settled on (`record.chain`, e.g. `eip155:84532`). |

@@ -3,6 +3,7 @@
  * merchant's API (docs/architecture/12-merchant-kit.md §7). Each test is named
  * for the acceptance criterion it proves.
  */
+import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { UpstreamConfig } from './config.js'
 import { PAYMENT_HEADERS, STRIPPED_REQUEST_HEADERS, buildUpstreamHeaders, type PaymentHeaders } from './forward.js'
@@ -163,6 +164,46 @@ describe('a forwarded paid call', () => {
     } finally {
       store.close()
     }
+  })
+
+  it("carries the chain on the payment's own record, not the proxy's configuration", async () => {
+    // The configured chain and the recorded chain are the same on every other
+    // test, so only a record rewritten to a different chain can tell the two
+    // apart. The store holds the file exclusively, so the proxy stops first.
+    const RECORDED = 'eip155:8453'
+    h = await startHarness({ products: [PLAIN_PRODUCT], upstream: { status: 503 } })
+    h.facilitator.settleResult = { success: true, transaction: TX, network: 'eip155:84532' }
+    const buyer = newBuyer()
+    const paid = await buyer.pay(h, '/v1/lookup', { method: 'GET' })
+    const failed = await fetch(`${h.base}/v1/lookup`, { headers: { 'payment-signature': paid.header } })
+    expect(failed.status).toBe(200)
+    const body = (await failed.json()) as { error: string; sign_in_with_x: SiwxChallenge }
+    expect(body.error).toBe('upstream_failed_after_settlement')
+    expect(h.upstream.seen[0]!.headers['payment-network']).toBe('eip155:84532')
+
+    await h.proxy.close()
+    const db = new DatabaseSync(h.env.PAYMENTS_DB!)
+    try {
+      db.prepare('UPDATE payments SET chain = ? WHERE lower(tx_hash) = lower(?)').run(RECORDED, TX)
+    } finally {
+      db.close()
+    }
+
+    await h.restart()
+    h.upstream.behaviour.status = 200
+    const resource = `${h.base}/v1/lookup`
+    const origin = new URL(resource)
+    const challenge: SiwxChallenge = {
+      ...body.sign_in_with_x,
+      info: { ...body.sign_in_with_x.info, domain: origin.host, uri: `${origin.origin}${origin.pathname}` },
+    }
+    const proof = await buyer.signIn(challenge, resource)
+    const again = await fetch(resource, { headers: { 'payment-signature': paid.header, 'sign-in-with-x': proof } })
+    expect(again.status).toBe(200)
+
+    const seen = h.upstream.seen[1]!
+    expect(seen.headers['payment-network']).toBe(RECORDED)
+    expect(seen.headers['payment-network']).not.toBe('eip155:84532')
   })
 
   it('is never disclosed to the buyer, paid or unpaid', async () => {

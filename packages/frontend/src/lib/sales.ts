@@ -385,7 +385,7 @@ export function revenueInAccountRaw(summary: SalesSummary): string | null {
  * "{in Haven} in Haven · {in Stripe} in Stripe" in the display currency, or
  * null when the (filtered) summary has no Stripe-held sale: there is then
  * nothing to split. One helper for the Revenue tile's foot and the list's
- * summary line, so the two cannot word it apart.
+ * summary line (shown under a filter, #5187), so the two cannot word it apart.
  */
 export function revenueSplitText(summary: SalesSummary, money: SalesMoney): string | null {
   if (stripeSalesCount(summary) === 0) return null

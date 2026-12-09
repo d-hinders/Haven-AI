@@ -9,8 +9,8 @@
  *
  * ── The capture matrix ───────────────────────────────────────────────────────
  *
- * Ten scenarios × two viewports, light only (the spec is not in the dark
- * project's `testMatch`) = twenty baselines, `sales-<scenario>-<viewport>.png`
+ * Eleven scenarios × two viewports, light only (the spec is not in the dark
+ * project's `testMatch`) = twenty-two baselines, `sales-<scenario>-<viewport>.png`
  * under
  * `e2e/__screenshots__/sales.visual.spec.ts/`:
  *
@@ -22,9 +22,13 @@
  *     today's rate, "≈" on the two totals.
  *   - `overview-stripe` — the same period plus two sales received at a
  *     registered Stripe deposit address (#4954, #4981): four tiles counting
- *     them, the Revenue foot and the list line splitting "in Haven" from "in
- *     Stripe", the two-series chart and the mark on the two Stripe rows
- *     (`salesSummaryWithStripe`).
+ *     them, the Revenue foot splitting "in Haven" from "in Stripe", the
+ *     two-series chart and the mark on the two Stripe rows
+ *     (`salesSummaryWithStripe`). Unfiltered, so the list states its count
+ *     alone (#5187).
+ *   - `overview-stripe-filtered` (#5187) — the same fixture under
+ *     `?recorded=sale`: the list's summary line states Revenue with the
+ *     Haven/Stripe split.
  *   - `overview-subcent` (#5105) — a period whose revenue sums are not whole
  *     USDC cents, for a SEK user with no rate served, so the page is in USDC
  *     mode: the Revenue tile reads `12,345.6789 USDC`, the widest realistic
@@ -106,6 +110,7 @@ interface Scenario {
     | 'overview'
     | 'overview-sek'
     | 'overview-stripe'
+    | 'overview-stripe-filtered'
     | 'overview-subcent'
     | 'payment-stripe'
     | 'first-run'
@@ -158,8 +163,9 @@ const SCENARIOS: Scenario[] = [
   },
   {
     // #4981: a Stripe-held sale is a sale. Four tiles in one row, no tile of
-    // its own, Revenue the total with the split in its foot, and the list
-    // line saying the same; the Stripe rows keep their mark.
+    // its own, Revenue the total with the split in its foot; the Stripe rows
+    // keep their mark. Unfiltered, the list states no Revenue of its own
+    // (#5187): the tile above already says it.
     name: 'overview-stripe',
     serve: 'overview-stripe',
     path: '/sales',
@@ -169,6 +175,20 @@ const SCENARIOS: Scenario[] = [
       await expect(page.getByTestId('stat-tile-revenue')).toContainText('$2.17')
       await expect(page.getByTestId('stat-tile-revenue')).toContainText('$2.14 in Haven \u00b7 $0.03 in Stripe')
       await expect(page.getByTestId('stat-tile-sales')).toContainText('6')
+      await expect(page.getByTestId('sales-payments-summary')).toHaveCount(0)
+      await expect(page.getByTestId('list-toolbar-count')).toHaveCount(1)
+      await expect(page.getByTestId('sales-ledger').getByText('Received in Stripe')).toHaveCount(2)
+    },
+  },
+  {
+    // #5187: under a filter the list states the Revenue of what it shows, with
+    // the same Haven/Stripe split as the tile (#4981). The fixture answers a
+    // filtered read with the same figures.
+    name: 'overview-stripe-filtered',
+    serve: 'overview-stripe',
+    path: '/sales?recorded=sale',
+    async assert(page) {
+      await expect(page.getByTestId('sales-payments-summary')).toHaveCount(1)
       await expect(page.getByTestId('sales-payments-summary')).toContainText('Revenue $2.17 ($2.14 in Haven \u00b7 $0.03 in Stripe)')
       await expect(page.getByTestId('sales-ledger').getByText('Received in Stripe')).toHaveCount(2)
     },

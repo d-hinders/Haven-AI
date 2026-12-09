@@ -189,6 +189,8 @@ const NO_KIT = {
 interface Scenario {
   catalogue?: unknown
   everPaid?: boolean
+  /** #5187: the whole-history probe itself fails, or never answers. */
+  ever?: 'fails' | 'pending'
   summary?: unknown
   previous?: unknown
   pages?: Array<{ payments: unknown[]; next_cursor: string | null; total?: number }>
@@ -209,7 +211,7 @@ const FILTER_KEYS = ['kind', 'product_id', 'payer', 'q']
 const isFiltered = (url: URL) => FILTER_KEYS.some((k) => url.searchParams.has(k))
 
 /** Serve the reads: the whole-history probe, the two summaries and the pages. */
-function serve({ everPaid = true, summary = SUMMARY, previous = PREVIOUS_SUMMARY, pages, catalogue = NO_KIT, filtered }: Scenario = {}) {
+function serve({ everPaid = true, ever, summary = SUMMARY, previous = PREVIOUS_SUMMARY, pages, catalogue = NO_KIT, filtered }: Scenario = {}) {
   const today = salesDayRange({ preset: '30d' })
   const prior = previousSalesRange(today)
   const queue = pages ?? [{ payments: PAYMENTS, next_cursor: null }]
@@ -229,6 +231,8 @@ function serve({ everPaid = true, summary = SUMMARY, previous = PREVIOUS_SUMMARY
     }
     if (url.pathname === '/merchant-sales/payments') {
       if (!url.searchParams.has('from')) {
+        if (ever === 'fails') throw new Error('probe failed')
+        if (ever === 'pending') return new Promise(() => {})
         return { payments: everPaid ? [PAYMENTS[0]] : [], next_cursor: null, total: everPaid ? 1 : 0 }
       }
       if (filtered && isFiltered(url)) {
@@ -382,6 +386,10 @@ describe('the Overview, from one fixture', () => {
 
   it('shows tiles that agree with the breakdowns and the list', async () => {
     serve()
+    // #5187: the list states its Revenue only under a filter (unfiltered, the
+    // Revenue tile already says it), so this pin reads it with one facet on.
+    // `serve` answers a filtered read with the same fixture.
+    window.history.replaceState(null, '', '/sales?recorded=sale')
     await renderPage()
     const tiles = await screen.findByTestId('sales-tiles')
     expect(within(tiles).getByTestId('stat-tile-revenue').textContent).toContain('$2.14')
@@ -396,7 +404,7 @@ describe('the Overview, from one fixture', () => {
     // The list: its summary line is the SAME count and revenue as the tiles
     // (3 sales + 1 no product + 1 own move listed; revenue never includes the move).
     const summaryLine = await screen.findByTestId('sales-payments-summary')
-    expect((await screen.findByTestId('list-toolbar-count')).textContent).toContain('5 payments')
+    expect((await screen.findByTestId('list-toolbar-count')).textContent).toContain('5 of 5 payments')
     expect(summaryLine.textContent).toContain('Revenue $2.14')
     expect(screen.getAllByTestId('sales-ledger')[0].textContent).toContain('Chat completion')
 
@@ -518,6 +526,10 @@ describe('the display currency (#4963)', () => {
       // A different rate on the payments page: the rows must still use the summary's.
       pages: [{ payments: PAYMENTS, next_cursor: null, usdc_rates: PAGE_RATES } as never],
     })
+    // #5187: the list states its Revenue only under a filter (unfiltered, the
+    // Revenue tile already says it), so this pin reads it with one facet on.
+    // `serve` answers a filtered read with the same fixture.
+    window.history.replaceState(null, '', '/sales?recorded=sale')
     await renderPage()
     const tiles = await screen.findByTestId('sales-tiles')
     const fmt = (v: number) => new Intl.NumberFormat('sv-SE', { style: 'currency', currency: 'SEK' }).format(v)
@@ -648,6 +660,10 @@ describe('payers', () => {
         received_in_stripe: { count: 1, amount_raw: '10000' },
       },
     })
+    // #5187: the list states its Revenue only under a filter (unfiltered, the
+    // Revenue tile already says it), so this pin reads it with one facet on.
+    // `serve` answers a filtered read with the same fixture.
+    window.history.replaceState(null, '', '/sales?recorded=sale')
     await renderPage()
     const tiles = await screen.findByTestId('sales-tiles')
     expect(within(tiles).getByText('$0.0135')).toBeTruthy()
@@ -788,6 +804,45 @@ describe('the Payers tab (#5137)', () => {
       })
       expect(callsTo('/merchant-sales/summary').length).toBe(before)
       expect(screen.queryByTestId('sales-by-product')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('still shows revenue on Products, live, when the ever-paid read fails (#5187)', async () => {
+    // A failed probe is not first run: the account may well have been paid, so
+    // the tab keeps its revenue figures and its live read.
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      serve({ ever: 'fails' })
+      await openTab('products')
+      const tab = await screen.findByTestId('sales-products-tab')
+      // Chat completion's revenue for the period, from the summary.
+      await waitFor(() => expect(tab.textContent).toContain('$0.84'))
+      const before = callsTo('/merchant-sales/summary').length
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_500)
+      })
+      expect(callsTo('/merchant-sales/summary').length).toBeGreaterThan(before)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('holds the Products revenue back while the ever-paid read is loading: no skeleton, no live read (#5187)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      serve({ ever: 'pending' })
+      await openTab('products')
+      expect(await screen.findByTestId('sales-products-none')).toBeTruthy()
+      await act(async () => {})
+      expect(screen.queryByRole('status', { name: 'Loading sales by product' })).toBeNull()
+      const before = callsTo('/merchant-sales/summary').length
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_500)
+      })
+      expect(callsTo('/merchant-sales/summary').length).toBe(before)
+      expect(screen.getByTestId('sales-products-tab').textContent).not.toContain('$0.84')
     } finally {
       vi.useRealTimers()
     }
@@ -1118,12 +1173,36 @@ describe('sales received in Stripe (#4954, #4981)', () => {
     expect(within(table).queryByRole('columnheader', { name: 'In Haven' })).toBeNull()
   })
 
+  it('states Revenue above the payments list only under a filter or a search (#5187)', async () => {
+    // Unfiltered, the line would repeat the Revenue tile word for word.
+    stripeServe()
+    await renderPage()
+    await waitFor(() => expect(screen.getByTestId('list-toolbar-count').textContent).toContain('7 payments'))
+    expect(within(await screen.findByTestId('stat-tile-revenue')).getByText('$2.17')).toBeTruthy()
+    expect(screen.queryByTestId('sales-payments-summary')).toBeNull()
+    // The sentence about Stripe-held sales under the list does not depend on it.
+    expect(screen.getByTestId('sales-payments').textContent).toContain('not in Transactions')
+
+    for (const query of ['recorded=sale', 'q=chat']) {
+      cleanup()
+      window.history.replaceState(null, '', `/sales?${query}`)
+      stripeServe()
+      await renderPage()
+      const line = await screen.findByTestId('sales-payments-summary')
+      expect(line.textContent, query).toContain('Revenue $2.17 ($2.14 in Haven · $0.03 in Stripe)')
+    }
+  })
+
   it('counts both kinds in the list line, with the split beside the total', async () => {
     stripeServe()
+    // #5187: the list states its Revenue only under a filter (unfiltered, the
+    // Revenue tile already says it), so this pin reads it with one facet on.
+    // `serve` answers a filtered read with the same fixture.
+    window.history.replaceState(null, '', '/sales?recorded=sale')
     await renderPage()
     const line = await screen.findByTestId('sales-payments-summary')
     // 5 account payments + 2 Stripe sales.
-    expect((await screen.findByTestId('list-toolbar-count')).textContent).toContain('7 payments')
+    expect((await screen.findByTestId('list-toolbar-count')).textContent).toContain('7 of 7 payments')
     expect(line.textContent).toContain('Revenue $2.17 ($2.14 in Haven · $0.03 in Stripe)')
     expect(screen.getByTestId('sales-payments').textContent).toContain('not in Transactions')
   })
@@ -1131,6 +1210,10 @@ describe('sales received in Stripe (#4954, #4981)', () => {
   it('splits in SEK at the summary rate, with "≈" on the total and its parts', async () => {
     mockCurrency.mockReturnValue('SEK')
     stripeServe({ ...STRIPE_SUMMARY, usdc_rates: SUMMARY_RATES })
+    // #5187: the list states its Revenue only under a filter (unfiltered, the
+    // Revenue tile already says it), so this pin reads it with one facet on.
+    // `serve` answers a filtered read with the same fixture.
+    window.history.replaceState(null, '', '/sales?recorded=sale')
     await renderPage()
     const fmt = (v: number) => new Intl.NumberFormat('sv-SE', { style: 'currency', currency: 'SEK' }).format(v)
     const revenue = await screen.findByTestId('stat-tile-revenue')

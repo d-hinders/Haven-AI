@@ -158,7 +158,7 @@ describe('the Products tab', () => {
     const notice = screen.getByTestId('sales-products-mismatch')
     expect(notice.textContent).toContain('Your seller isn’t set up for this Sales account.')
     expect(notice.textContent).toContain('0x12D9…e4Ab on Base Sepolia, not to Sales on Base')
-    expect(notice.textContent).toContain('Haven isn’t using these product names until they match.')
+    expect(notice.textContent).toContain('Haven isn’t using the product list from that address until the two match.')
   })
 
   it('warns when the seller cannot be read: the last good list stays, and Haven retries every 15 minutes', async () => {
@@ -287,6 +287,14 @@ describe('the By product card (#5137)', () => {
     // The card under the notice is By product, so the notice says which list it means.
     expect(notice.textContent).toContain('The product list is from the last good read, and sales keep counting.')
     expect(notice.textContent).not.toContain('This list')
+  })
+
+  it('shows no product-list warning when the list read failed, even with an earlier answer in hand (#5187)', async () => {
+    // A failed read keeps the last data; that data's warning is not this read's.
+    await renderTab(catalogue({ data: { ...OK, last_read_status: 'unreachable' }, failed: true }))
+    expect(screen.getByText('Products could not load')).toBeTruthy()
+    expect(screen.queryByTestId('sales-products-unreachable')).toBeNull()
+    expect(screen.queryByText(/The product list is from the last good read/)).toBeNull()
   })
 
   it('keeps the folded Other line and No product, which are not in the product list', async () => {

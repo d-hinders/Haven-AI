@@ -364,7 +364,10 @@ describe('forwarding', () => {
     ['X-Forwarded-Proto', 'https'],
     ['Forwarded', 'for=203.0.113.9'],
     ['X-Real-IP', '203.0.113.9'],
-    ['x402-wallet', '0x1111111111111111111111111111111111111111'],
+    // #5183: a value that is not the settlement hash the fake facilitator
+    // reports, so the "not forwarded" assertion below cannot pass or fail on a
+    // collision with `Payment-Transaction`.
+    ['x402-wallet', '0x2222222222222222222222222222222222222222'],
     ['mcp-session-id', 'abc'],
   ]
 

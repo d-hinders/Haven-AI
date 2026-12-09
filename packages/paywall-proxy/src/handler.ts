@@ -52,7 +52,7 @@ import { buildVersion } from './build.js'
 import { buildChallenge, refusalWithChallenge } from './challenge.js'
 import { isLoopbackHost, secretValues, upstreamFor, type ProxyConfig } from './config.js'
 import { DISCOVERY_PATH, buildDiscoveryDocument } from './discovery.js'
-import { applyOutputTokenCap, callUpstream, type UpstreamFailureReason } from './forward.js'
+import { applyOutputTokenCap, callUpstream, type PaymentHeaders, type UpstreamFailureReason } from './forward.js'
 import { DEFAULT_LIMITS, Gate, IpLimiter, RouteRateLimiter, type LimitSettings, type Permit } from './limits.js'
 import { redactor, type LogFn } from './log.js'
 import { inputValidatorFor, isJsonContentType, type InputSchemaError } from './input-schema.js'
@@ -1239,6 +1239,26 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
     sales.report(record, sold ?? { id: record.productId }, sold ? receiptFor(ctx, record, sold) : undefined)
   }
 
+  /**
+   * #5183: the payment's own reference, as the headers a forwarded paid call
+   * carries (§7). Every value comes from the record, so it is the same on every
+   * forward of one payment. A record that forwards always carries a settlement
+   * hash — every state that forwards is reached through `markSettled`, which
+   * sets it — so the guard is defensive, not a path a paid call takes.
+   */
+  function paymentHeadersFor(record: ConsumedPaymentRecord): PaymentHeaders | undefined {
+    if (!record.txHash) {
+      log('payment_reference_missing', { key: record.key })
+      return undefined
+    }
+    return {
+      reference: record.merchantReference,
+      transaction: record.txHash,
+      product: record.productId,
+      network: record.chain,
+    }
+  }
+
   async function forwardAndAnswer(ctx: RequestContext, record: ConsumedPaymentRecord, product: Product, trial?: TrialPermit): Promise<void> {
     const { req, res } = ctx
     // #5154: the upstream this product is on, and its health state. A refusal
@@ -1273,6 +1293,8 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
         signal: controller.signal,
         abortReason: () => abortReason,
         fetchImpl,
+        // #5183: the payment's own reference, on the paid forward only.
+        payment: paymentHeadersFor(record),
       })
     } catch (err) {
       log('upstream_error', { key: record.key, error: describeError(err) })

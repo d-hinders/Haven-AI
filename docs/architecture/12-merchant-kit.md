@@ -1576,6 +1576,44 @@ once; an API that keys on reference plus target grants twice. The README tells a
 merchant's API to key on the reference alone and refuse a repeat whose target
 differs.
 
+### A worked example: a credit top-up (#5185)
+
+The reference headers are only useful if a merchant's API uses them, so the kit
+carries one worked example: a stand-in credit service that grants a fixed pack
+of credits to an account named in the path, once per payment.
+
+- **`packages/paywall-proxy/demo/credits-products.json`** — three products, one
+  per pack size, on `POST /v1/accounts/{account}/credits/{small,medium,large}`,
+  with the account declared as a path parameter (`[a-z0-9][a-z0-9-]{2,31}`); and
+  the balance route, `GET /v1/accounts/{account}/balance`, as a free route.
+- **`packages/paywall-proxy/demo/credits-api.mjs`** — the stand-in, plain
+  JavaScript with no dependencies, outside `src/` and outside the image. It
+  refuses a grant that does not carry the merchant's key, applies each
+  `Payment-Reference` once, answers a repeat with the first answer it stored,
+  and refuses a repeat whose account differs from the first. A harness switch
+  makes it grant, store the answer, then fail to deliver it.
+- **Two upstreams, one service.** The grant route names `credits`, which carries
+  the merchant's key; the balance route names `credits_public`, whose auth is
+  `none`, because a free route with a path parameter may not name a keyed
+  upstream (§3, *Free routes*). The balance route is free so a buyer can read it
+  before paying.
+- **`packages/paywall-proxy/src/credits-example.test.ts`** — starts the stand-in
+  as a process and the proxy in front of it with the example's own products
+  file, then: refuses a grant without the key and grants nothing; pays for a
+  pack and reads the balance up by the pack once; fails the answer after
+  granting, presents the payment again with a `SIGN-IN-WITH-X` proof, and reads
+  the balance unchanged and the answer the first result; presents the same
+  payment on another account's path and reads exactly one grant; and runs
+  `check --products` over the file.
+
+The cross-account case is the one #5184 changes. Its check (a product naming a
+check against the merchant's API before the buyer pays) has not shipped, so the
+stand-in is what refuses the second target, and the test asserts the stand-in's
+409. When #5184 ships, the example uses its check and the test asserts the
+proxy's refusal instead. The second-forward case is a harness step: Haven's
+signer can sign the proof, but Haven's SDK has no retry that presents the kept
+payment again (#5199).
+
 ### The upstream key
 
 The key is read from `UPSTREAM_API_KEY`. It is sent in the header named by

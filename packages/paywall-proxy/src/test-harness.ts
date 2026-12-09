@@ -5,11 +5,13 @@
  * access: nothing here reaches Coinbase or a chain.
  */
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { spawn } from 'node:child_process'
 import { generateKeyPairSync } from 'node:crypto'
 import { createServer, request as httpRequest, type IncomingMessage, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { encodePaymentSignatureHeader } from '@x402/core/http'
 import { createSIWxPayload, encodeSIWxHeader, type CompleteSIWxInfo } from '@x402/extensions/sign-in-with-x'
 import { buildSignedTaxDeclaration, encodeTaxDeclarationHeader } from '@haven_ai/sdk/edge'
@@ -573,5 +575,97 @@ export async function until(check: () => boolean, ms = 2000): Promise<void> {
   while (!check()) {
     if (Date.now() - start > ms) throw new Error('timed out waiting for a condition')
     await new Promise((r) => setTimeout(r, 5))
+  }
+}
+
+// ---- the worked example's stand-in (#5185) -------------------------------
+
+/** One grant the stand-in applied, as `GET /__control/grants` reports it. */
+export interface CreditsGrant {
+  reference: string
+  account: string
+  pack: string
+  credits: number
+  balance: number
+  status: number
+  /** The `Payment-Transaction` the stand-in received, or null when it got none. */
+  transaction: string | null
+  product: string | null
+  network: string | null
+}
+
+export interface CreditsStandIn {
+  /** The stand-in's base URL, which the proxy's upstreams are pointed at. */
+  url: string
+  /** The merchant's key the stand-in requires on its grant route. */
+  key: string
+  /** Turn the stand-in's fail-after-granting switch on or off. */
+  setFailAfterGrant(on: boolean): Promise<void>
+  /** The grants the stand-in has applied, one per `Payment-Reference`. */
+  grants(): Promise<CreditsGrant[]>
+  close(): Promise<void>
+}
+
+/**
+ * #5185: start `demo/credits-api.mjs` as a process, the way a merchant runs its
+ * own API beside the proxy. The stand-in is plain JavaScript outside `src/`, so
+ * the package's build never compiles it; the test starts it with the same Node
+ * that runs the test, on port 0, and reads the port it got from its first line.
+ */
+export async function startCreditsStandIn(options: { key?: string } = {}): Promise<CreditsStandIn> {
+  const key = options.key ?? 'credits-stand-in-key'
+  const script = fileURLToPath(new URL('../demo/credits-api.mjs', import.meta.url))
+  const child = spawn(process.execPath, [script], {
+    env: { ...process.env, PORT: '0', CREDITS_API_KEY: key },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  let stderr = ''
+  child.stderr.on('data', (chunk: Buffer) => {
+    stderr += chunk.toString('utf8')
+  })
+  const port = await new Promise<number>((resolve, reject) => {
+    let out = ''
+    const timer = setTimeout(() => reject(new Error(`the stand-in did not start: ${stderr || 'no output'}`)), 10_000)
+    child.stdout.on('data', (chunk: Buffer) => {
+      out += chunk.toString('utf8')
+      const line = out.split('\n')[0]
+      if (!line) return
+      try {
+        const parsed = JSON.parse(line) as { port?: unknown }
+        if (typeof parsed.port === 'number') {
+          clearTimeout(timer)
+          resolve(parsed.port)
+        }
+      } catch {
+        // not the line yet
+      }
+    })
+    child.on('exit', (code) => {
+      clearTimeout(timer)
+      reject(new Error(`the stand-in exited (${code}): ${stderr}`))
+    })
+  })
+  const url = `http://127.0.0.1:${port}`
+  const control = async (path: string, init?: RequestInit): Promise<unknown> => {
+    const res = await fetch(`${url}${path}`, {
+      ...init,
+      headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json', ...(init?.headers as Record<string, string> | undefined) },
+    })
+    if (!res.ok) throw new Error(`the stand-in answered ${res.status} to ${path}`)
+    return res.json()
+  }
+  return {
+    url,
+    key,
+    setFailAfterGrant: async (on) => {
+      await control('/__control/fail-after-grant', { method: 'POST', body: JSON.stringify({ on }) })
+    },
+    grants: async () => ((await control('/__control/grants')) as { grants: CreditsGrant[] }).grants,
+    close: () =>
+      new Promise<void>((resolve) => {
+        if (child.exitCode !== null) return resolve()
+        child.once('exit', () => resolve())
+        child.kill('SIGTERM')
+      }),
   }
 }

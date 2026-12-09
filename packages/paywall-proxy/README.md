@@ -986,6 +986,127 @@ this.** Haven's buyer side maps a `503` `merchant_not_ready` to
 (`haven_quote_x402`), carrying the `reason_code` and the `retry_after_s` hint and
 creating no payment (#5174).
 
+## Selling a call with a side effect
+
+A paid call can be forwarded more than once: the design accepts an at-least-once
+window, and a payment whose call failed can be presented again with a proof
+([An API with a side effect](#an-api-with-a-side-effect)). This section is the
+worked example: a credit top-up that grants once per payment, in
+[`demo/credits-products.json`](demo/credits-products.json) and
+[`demo/credits-api.mjs`](demo/credits-api.mjs), with the test that proves it in
+`src/credits-example.test.ts`.
+
+**The products file.** Three packs, one product each, on a route whose account
+is a path parameter with a declared pattern; and the balance route as a free
+route:
+
+```json
+{
+  "version": 1,
+  "products": [
+    {
+      "id": "credits-small",
+      "route": "POST /v1/accounts/{account}/credits/small",
+      "price": "10000",
+      "description": "One top-up of 100 credits on the account named in the path, applied once per payment.",
+      "upstream": "credits",
+      "path_parameters": { "account": { "pattern": "[a-z0-9][a-z0-9-]{2,31}" } }
+    }
+  ],
+  "free_routes": [
+    {
+      "route": "GET /v1/accounts/{account}/balance",
+      "upstream": "credits_public",
+      "rate_per_minute": 60,
+      "path_parameters": { "account": { "pattern": "[a-z0-9][a-z0-9-]{2,31}" } }
+    }
+  ]
+}
+```
+
+The file lists `credits-medium` and `credits-large` the same way. Two upstreams,
+both the same service: `credits` carries your key, and `credits_public` carries
+none, because a free route with a path parameter may not name a keyed upstream
+([Free routes](#free-routes)). The balance route is free so a buyer can read it
+before paying, and so the live step can record the balance before and after.
+
+**What the API does.** The stand-in is the smallest service with the shape the
+section above asks for:
+
+- **It grants only on a call that carries your key.** The settlement hash is
+  public, so anyone who knows it can send it; the key is the only proof the call
+  came from your proxy. A call without it is refused and nothing is granted.
+- **It applies each `Payment-Reference` once and answers a repeat with the
+  first answer it gave.** The reference is the same on every forward of one
+  payment authorization, so a repeat is recognisable.
+- **It refuses a repeat whose account differs from the first.** A settled
+  payment is not bound to the path it was first presented on, so the same
+  reference can arrive for another account; keying on the reference alone
+  grants once, keying on reference plus account grants twice.
+- **It stores the answer before it answers.** A service that dies after
+  committing still has the answer for the repeat.
+
+**What the buyer is answered when the grant fails after settlement.** The proxy
+answers `200` `upstream_failed_after_settlement` with a `SIGN-IN-WITH-X`
+challenge. The buyer presents the same payment header again with a proof signed
+by the payer, and the proxy forwards it once more; the API answers the repeat
+with the answer it stored, so the buyer gets the grant's result and the balance
+does not move. The test does this with the harness's signer: Haven's signer can
+sign the proof, but Haven's SDK has no retry that presents the kept payment
+again (#5199).
+
+**What you do then.** Nothing to re-grant: the API's stored answer is the
+answer. If the API cannot answer at all, the payment is used and the buyer has
+paid for a call that did not deliver; reconcile by `Payment-Reference` and
+`Payment-Transaction` against your own records, and answer the buyer from them.
+Never grant a second time on a repeat.
+
+**A mistyped account is a paid call.** #5184's check (a product naming a check
+against your API before the buyer pays) has not shipped, so the example cannot
+refuse an account that does not exist before settlement. The declared pattern
+is the only guard: a value that cannot be an account is refused before the
+buyer is asked to pay, and a value that fits the pattern but names no account
+is a paid call your API answers 404 to. When #5184 ships, the example uses its
+check and this section shows the refusal.
+
+**Running it.** The stand-in is plain JavaScript outside `src/`, so the image
+does not carry it and the package's build never compiles it. Run it beside the
+proxy, on the same network:
+
+```bash
+CREDITS_API_KEY=<your key> PORT=9000 node demo/credits-api.mjs
+```
+
+It listens on `127.0.0.1` by default; set `HOST=::` when it runs as a second
+service that the proxy reaches over IPv6 (Railway's private network, as
+[How a paid call reaches your API](#how-a-paid-call-reaches-your-api) says).
+
+```bash
+PRODUCTS_FILE=demo/credits-products.json
+UPSTREAMS=credits,credits_public
+UPSTREAM_CREDITS_BASE_URL=http://credits-api:9000
+UPSTREAM_CREDITS_API_KEY=<your key>
+UPSTREAM_CREDITS_PUBLIC_BASE_URL=http://credits-api:9000
+UPSTREAM_CREDITS_PUBLIC_AUTH=none
+```
+
+`check --products` accepts the file with those settings, and the test starts the
+stand-in as a process and the proxy in front of it.
+
+**The live step.** One paid top-up on Base Sepolia, from a Haven agent with an
+open budget. It needs the proxy on a public `https` address, the stand-in as a
+second service (it is outside the image), your own Coinbase developer key and a
+receiving account. The smallest pack is $0.01 (`"10000"`), so the agent's budget
+for the period must be at least that; if it is lower, raising the budget is a
+prerequisite. Record on the issue: Haven's payment id, the settlement
+transaction hash, and the balance before and after, read from the stand-in's
+free balance route; which client the buyer ran in (one with Haven's local signer
+beside it, one Haven server pair installed, or both pairs named in the prompt);
+that the stand-in's received `Payment-Transaction` equals the settlement hash
+Haven shows for the payment (the stand-in's `GET /__control/grants` reports it);
+where the account id came from; and that the agent read the free balance route
+before paying.
+
 ## Named upstreams
 
 By default every product is forwarded to the one upstream the `UPSTREAM_*`
@@ -2389,6 +2510,10 @@ to the section that explains it.
   and the payment is used; only a declared path parameter can refuse a value
   that cannot be right before the buyer pays
   ([Path parameters](#path-parameters)).
+- **A mistyped account is a paid call.** A value that fits a product's declared
+  path pattern but names no account is a paid call your API answers 404 to;
+  #5184's pre-payment check has not shipped
+  ([Selling a call with a side effect](#selling-a-call-with-a-side-effect)).
 - **A streamed answer is not inspected for an empty result.** The `empty_answer`
   log line covers a non-streamed chat completion only
   ([Running it for real](#running-it-for-real)).

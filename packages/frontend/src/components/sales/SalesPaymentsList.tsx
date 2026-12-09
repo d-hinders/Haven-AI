@@ -132,9 +132,11 @@ export interface SalesListControls {
  * exactly the next cursor, and the sentence that points to Transactions.
  *
  * The count is the read's own `total` for the filter set, beside the period's
- * unfiltered total while a filter is on ("12 of 60 payments"); the summary
- * line's Revenue reads the filtered summary, so line, rows and figures above
- * describe one set. With a filter on and nothing matching, the standard
+ * unfiltered total while a filter is on ("12 of 60 payments"). Under a filter
+ * or a search the summary line also states Revenue, read from the filtered
+ * summary, so line, rows and figures above describe one set; unfiltered it
+ * states the count alone, because the Revenue tile already says the rest
+ * (#5187). With a filter on and nothing matching, the standard
  * no-match state stands in for the rows, under the toolbar that set it.
  */
 export function SalesPaymentsList({
@@ -154,7 +156,7 @@ export function SalesPaymentsList({
   list: UseSalesPaymentsResult
   /** The period's payments with no filter; null while unread. Only asked for while `filtered`. */
   periodTotal: number | null
-  /** The filtered summary's Revenue, as text; null while it loads. */
+  /** The filtered summary's Revenue, as text; null while it loads. Shown only while `filtered`. */
   revenueText: string | null
   /** "{in Haven} in Haven · {in Stripe} in Stripe" when the period has Stripe-held sales (#4981); null when it has none. */
   splitText?: string | null
@@ -199,7 +201,7 @@ export function SalesPaymentsList({
         searchEpoch={controls.searchEpoch}
         count={count}
         summary={
-          revenueText !== null ? (
+          filtered && revenueText !== null ? (
             <span className="v2-tabular" data-testid="sales-payments-summary">
               Revenue {revenueText}
               {splitText ? <> ({splitText})</> : null}

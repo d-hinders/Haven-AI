@@ -1445,7 +1445,8 @@ before the sign: `≈ -9,09 kr`.
 
 **Exception — revenue sums on Sales and Analytics (owner decision 3 on #5088,
 2026-11-25, "Yes, make the exception"):** a revenue figure that is a SUM — the
-Revenue tile and its Haven/Stripe split, the Payments summary, each By payer
+Revenue tile and its Haven/Stripe split, the Payments summary (stated only
+under a filter or a search, #5187; unfiltered the tile already says it), each By payer
 and By product row, the charts' spoken totals ("Revenue over N days: …"), and
 Analytics' Revenue tile — must not round its sub-cent
 part away ("$0.01" for 0.0135 USDC hid a quarter of the revenue while its

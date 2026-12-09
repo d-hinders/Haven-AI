@@ -55,7 +55,7 @@ export function mismatchText(
     catalogue.document_pay_to && theirs && ours && account
       ? `Its product list says payments go to ${truncate(catalogue.document_pay_to)} on ${theirs}, not to ${account.name} on ${ours}.`
       : 'Its product list names a different receiving address or network.'
-  return `${where} Haven isn’t using these product names until they match. Update the payment address and network in your seller.`
+  return `${where} Haven isn’t using the product list from that address until the two match. Update the payment address and network in your seller.`
 }
 
 /** Sales per product in the period, from the summary's by-product lines; "—" when the summary has no answer for it. */

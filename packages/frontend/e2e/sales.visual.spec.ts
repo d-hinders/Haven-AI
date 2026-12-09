@@ -106,6 +106,7 @@ interface Scenario {
     | 'overview'
     | 'overview-sek'
     | 'overview-stripe'
+    | 'overview-stripe-filtered'
     | 'overview-subcent'
     | 'payment-stripe'
     | 'first-run'
@@ -158,8 +159,9 @@ const SCENARIOS: Scenario[] = [
   },
   {
     // #4981: a Stripe-held sale is a sale. Four tiles in one row, no tile of
-    // its own, Revenue the total with the split in its foot, and the list
-    // line saying the same; the Stripe rows keep their mark.
+    // its own, Revenue the total with the split in its foot; the Stripe rows
+    // keep their mark. Unfiltered, the list states no Revenue of its own
+    // (#5187): the tile above already says it.
     name: 'overview-stripe',
     serve: 'overview-stripe',
     path: '/sales',
@@ -169,6 +171,20 @@ const SCENARIOS: Scenario[] = [
       await expect(page.getByTestId('stat-tile-revenue')).toContainText('$2.17')
       await expect(page.getByTestId('stat-tile-revenue')).toContainText('$2.14 in Haven \u00b7 $0.03 in Stripe')
       await expect(page.getByTestId('stat-tile-sales')).toContainText('6')
+      await expect(page.getByTestId('sales-payments-summary')).toHaveCount(0)
+      await expect(page.getByTestId('list-toolbar-count')).toHaveCount(1)
+      await expect(page.getByTestId('sales-ledger').getByText('Received in Stripe')).toHaveCount(2)
+    },
+  },
+  {
+    // #5187: under a filter the list states the Revenue of what it shows, with
+    // the same Haven/Stripe split as the tile (#4981). The fixture answers a
+    // filtered read with the same figures.
+    name: 'overview-stripe-filtered',
+    serve: 'overview-stripe',
+    path: '/sales?recorded=sale',
+    async assert(page) {
+      await expect(page.getByTestId('sales-payments-summary')).toHaveCount(1)
       await expect(page.getByTestId('sales-payments-summary')).toContainText('Revenue $2.17 ($2.14 in Haven \u00b7 $0.03 in Stripe)')
       await expect(page.getByTestId('sales-ledger').getByText('Received in Stripe')).toHaveCount(2)
     },

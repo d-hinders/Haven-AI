@@ -113,8 +113,10 @@ const WITHOUT_PRODUCT_HINT =
  *
  * A sale received in Stripe (#4954) is a sale like any other (#4981): every
  * figure counts it, wherever the money landed, and the page says where. The
- * Revenue tile's foot and the list's summary line split the total into "in
- * Haven" and "in Stripe", and the by-day chart draws the two as series.
+ * Revenue tile's foot splits the total into "in Haven" and "in Stripe", as
+ * does the list's summary line under a filter (#5187: unfiltered, the list
+ * states no Revenue, the tile already does), and the by-day chart draws the
+ * two as series.
  * Balances stay Haven-only: this page never says a Stripe sale is in one.
  */
 export function SalesOverviewTab({

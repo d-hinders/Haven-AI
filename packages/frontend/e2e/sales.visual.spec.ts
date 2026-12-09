@@ -309,6 +309,11 @@ const SCENARIOS: Scenario[] = [
       // It renders twice (table from `lg`, rows below); one is visible.
       await expect(byPayer.getByText('Lumen Research').filter({ visible: true })).toHaveCount(1)
       await expect(byPayer.getByText('Wallet', { exact: true }).filter({ visible: true })).toHaveCount(1)
+      // #5190: the unnamed payer row carries "Add to contacts"; the named one
+      // does not. One visible button, because the card renders twice.
+      await expect(
+        byPayer.getByRole('button', { name: /^Add to contacts/ }).filter({ visible: true }),
+      ).toHaveCount(1)
       if (desktop(vp)) {
         await expect(byPayer.getByRole('columnheader', { name: 'Last paid' })).toBeVisible()
       }

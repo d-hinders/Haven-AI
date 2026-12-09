@@ -39,6 +39,13 @@ export interface UseSalesSummaryResult {
   loading: boolean
   failed: boolean
   refetch: () => void
+  /**
+   * The silent re-read (#5012), exposed for a caller that has just changed
+   * something the summary shows (#5190: a payer saved as a contact). It never
+   * sets `loading` and never clears `data`, so the rows stay on screen and the
+   * changed one updates in place — `refetch` would flash the skeleton.
+   */
+  reread: () => Promise<void>
 }
 
 export function useSalesSummary(
@@ -89,8 +96,8 @@ export function useSalesSummary(
   // The silent re-read does not take a request id of its own: it answers for
   // the read in force when it started, and is dropped if the range, the
   // filters or a full load moved on meanwhile.
-  const reread = useCallback(async () => {
-    if (!live || from === null || to === null) return
+  const silentRead = useCallback(async () => {
+    if (from === null || to === null) return
     const requestId = requestIdRef.current
     try {
       const response = await api.get<SalesSummary>(
@@ -102,8 +109,15 @@ export function useSalesSummary(
     } catch {
       // Keep the figures on screen; the next tick tries again.
     }
-  }, [live, from, to, filterQuery])
-  useVisiblePolling(reread)
+  }, [from, to, filterQuery])
 
-  return { data, loading, failed, refetch: () => void load() }
+  // The poll only runs for a live read; the exposed `reread` is the same read
+  // without that gate, because a caller asking for it has a reason of its own.
+  const poll = useCallback(async () => {
+    if (!live) return
+    await silentRead()
+  }, [live, silentRead])
+  useVisiblePolling(poll)
+
+  return { data, loading, failed, refetch: () => void load(), reread: silentRead }
 }

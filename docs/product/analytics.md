@@ -116,7 +116,10 @@ adds up to the Revenue tile instead of quietly leaving a class of money out. The
 chart passes `hideRefusals`: a refused payment is not a sale, and a Refusals
 column would read "Refusals 0" on every day. **By product** is the shared
 breakdown card the Sales page's Products tab uses, fed by the same summary, so
-the two pages cannot disagree about what a product line says.
+the two pages cannot disagree about what a product line says. The card can carry
+a per-line action — the Sales Payers tab's *Add to contacts* is its only
+consumer — and this side passes none, so the Analytics card renders no action
+column (#5190).
 
 The revenue side hides the Agent facet: the Sales reads are the merchant
 account's, not an agent's, so an agent filter there would name a control that

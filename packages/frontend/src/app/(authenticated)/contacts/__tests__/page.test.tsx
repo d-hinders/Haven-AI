@@ -169,6 +169,25 @@ describe('ContactsPage', () => {
     expect(screen.getByLabelText('Recipient address')).toBeInTheDocument()
   })
 
+  it('keeps the Contacts page copy in the extracted dialog (#5190)', () => {
+    setupContacts()
+
+    render(<ContactsPage />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add your first contact' }))
+    const dialog = screen.getByRole('dialog', { name: 'Add contact' })
+
+    // The Contacts page's own wording, unchanged by the extraction.
+    expect(
+      within(dialog).getByText(
+        /Save a name for a recipient address so payment reviews can show who you are paying\./,
+      ),
+    ).toBeInTheDocument()
+    expect(within(dialog).getByLabelText('Recipient address')).toBeInTheDocument()
+    // The payer variant is the Payers tab's, not this page's.
+    expect(within(dialog).queryByText(/Save a name for this address\./)).toBeNull()
+  })
+
   it('submits a new contact with trimmed values', async () => {
     const { addContact } = setupContacts()
 

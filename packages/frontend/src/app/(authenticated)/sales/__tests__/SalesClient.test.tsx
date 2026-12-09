@@ -404,7 +404,7 @@ describe('the Overview, from one fixture', () => {
     // The list: its summary line is the SAME count and revenue as the tiles
     // (3 sales + 1 no product + 1 own move listed; revenue never includes the move).
     const summaryLine = await screen.findByTestId('sales-payments-summary')
-    expect((await screen.findByTestId('list-toolbar-count')).textContent).toContain('5 payments')
+    expect((await screen.findByTestId('list-toolbar-count')).textContent).toContain('5 of 5 payments')
     expect(summaryLine.textContent).toContain('Revenue $2.14')
     expect(screen.getAllByTestId('sales-ledger')[0].textContent).toContain('Chat completion')
 
@@ -1202,7 +1202,7 @@ describe('sales received in Stripe (#4954, #4981)', () => {
     await renderPage()
     const line = await screen.findByTestId('sales-payments-summary')
     // 5 account payments + 2 Stripe sales.
-    expect((await screen.findByTestId('list-toolbar-count')).textContent).toContain('7 payments')
+    expect((await screen.findByTestId('list-toolbar-count')).textContent).toContain('7 of 7 payments')
     expect(line.textContent).toContain('Revenue $2.17 ($2.14 in Haven · $0.03 in Stripe)')
     expect(screen.getByTestId('sales-payments').textContent).toContain('not in Transactions')
   })

@@ -9,8 +9,8 @@
  *
  * ── The capture matrix ───────────────────────────────────────────────────────
  *
- * Ten scenarios × two viewports, light only (the spec is not in the dark
- * project's `testMatch`) = twenty baselines, `sales-<scenario>-<viewport>.png`
+ * Eleven scenarios × two viewports, light only (the spec is not in the dark
+ * project's `testMatch`) = twenty-two baselines, `sales-<scenario>-<viewport>.png`
  * under
  * `e2e/__screenshots__/sales.visual.spec.ts/`:
  *
@@ -22,9 +22,13 @@
  *     today's rate, "≈" on the two totals.
  *   - `overview-stripe` — the same period plus two sales received at a
  *     registered Stripe deposit address (#4954, #4981): four tiles counting
- *     them, the Revenue foot and the list line splitting "in Haven" from "in
- *     Stripe", the two-series chart and the mark on the two Stripe rows
- *     (`salesSummaryWithStripe`).
+ *     them, the Revenue foot splitting "in Haven" from "in Stripe", the
+ *     two-series chart and the mark on the two Stripe rows
+ *     (`salesSummaryWithStripe`). Unfiltered, so the list states its count
+ *     alone (#5187).
+ *   - `overview-stripe-filtered` (#5187) — the same fixture under
+ *     `?recorded=sale`: the list's summary line states Revenue with the
+ *     Haven/Stripe split.
  *   - `overview-subcent` (#5105) — a period whose revenue sums are not whole
  *     USDC cents, for a SEK user with no rate served, so the page is in USDC
  *     mode: the Revenue tile reads `12,345.6789 USDC`, the widest realistic

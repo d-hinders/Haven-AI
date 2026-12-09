@@ -216,8 +216,8 @@ The Stripe sandbox dashboard is optional, for the joke.
 3. **Show Haven:** reload the Sales page.
    - the joke's row carries the **Received in Stripe** mark, and it **counts in
      Revenue**, Sales and the By day chart like any sale, split as "in Stripe":
-     the Revenue tile's foot reads "… in Haven · … in Stripe", the payments
-     line says the same, and the chart draws an **In Stripe** series beside
+     the Revenue tile's foot reads "… in Haven · … in Stripe" (the payments
+     line says the same under a filter or a search), and the chart draws an **In Stripe** series beside
      **In Haven**. There is no separate tile: the page keeps its four;
    - opening the row: the payment into the Stripe deposit address, with its
      transaction hash, and no Sales account.

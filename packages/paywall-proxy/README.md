@@ -875,6 +875,20 @@ product on a named upstream follows the same rules with that upstream's own
   (the header and scheme are settings, see [All settings](#all-settings)), or no
   key with `UPSTREAM_AUTH=none`. Your API sees the proxy's address, not the
   buyer's.
+- **The payment's own reference.** A paid call also carries four headers the
+  proxy sets from the payment's record. A caller cannot set them: a value under
+  any of these names, or under `Payment-Payer`, is removed before forwarding.
+
+  | Header | What it is |
+  |---|---|
+  | `Payment-Reference` | The reference the proxy reserved for this payment. The same value on every forward of one payment, including after a restart. |
+  | `Payment-Transaction` | The settlement transaction hash. |
+  | `Payment-Product` | The `id` of the product the payment was reserved for. |
+  | `Payment-Network` | The chain the payment settled on, as `eip155:84532`. |
+
+  The payer's address is not sent. The headers are always sent on a paid call —
+  there is no setting to turn them off — and only to the product's own upstream,
+  a named upstream included. A free route carries none of them.
 
 **An API next to the proxy.** `UPSTREAM_BASE_URL` must be an address the proxy
 can reach from where it runs:
@@ -888,6 +902,43 @@ can reach from where it runs:
   must listen on IPv6 as well (`::`), not only IPv4 (`0.0.0.0`). Haven's own test had
   to make that change. Railway's private networking documentation has the
   details.
+
+### An API with a side effect
+
+A paid call can be forwarded more than once: the design accepts an at-least-once
+window, and a payment whose call failed can be presented again with a proof. If
+your call grants credits, places an order or does anything else that must happen
+once, key it on `Payment-Reference`:
+
+- **Apply once per `Payment-Reference`, keyed on the reference alone, and answer
+  a repeat with the first result.** The reference is the same on every forward
+  of one payment, so a repeat is recognisable.
+- **Refuse a repeat whose target differs from the first.** A settled payment is
+  not bound to the path it was first presented on: after a failed forward it can
+  be presented again, with a proof, on another path of the same product, and the
+  same reference then arrives for a different target. An API that keys on the
+  reference alone grants once; an API that keys on reference plus target grants
+  twice.
+- **Grant only on a call that carries your own key.** The transaction hash is
+  public, so anyone who knows it can send it. With `UPSTREAM_AUTH=none` your API
+  cannot tell the proxy from anyone else, so the reference is only as
+  trustworthy as the key on the call.
+- **Join to the sale record on the transaction hash**, not on the reference:
+  `report-sale --new-reference` sends a sale under a fresh reference, so the
+  reference in the header and the one in the sale record can differ.
+
+**A Haven buyer's first hash may be a funding transaction.** On the EIP-3009
+bridge the Haven account funds the agent's delegate in one transaction, and the
+delegate pays you in another. Haven's activity list shows the funding hash, and
+`Payment-Transaction` carries the settlement hash — the one your API saw. So a
+buyer who says "I paid, here is the transaction" from Haven's list may give you a
+hash your API never saw, from an address (the account) that is not the payer you
+saw (the delegate). Ask for the settlement hash or the Haven payment id, or look
+the payment up by the paying address and amount.
+
+The payer's address is withheld for a related reason: for a Haven buyer the payer
+is the delegate address, which rotates with the agent's credentials, so it would
+have been a poor key for "the same customer" anyway.
 
 ### When your API refuses your key
 

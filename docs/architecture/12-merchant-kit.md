@@ -1523,11 +1523,12 @@ The proxy removes these request headers and never forwards them:
 `Authorization`, `Cookie`, `Proxy-Authorization`, `Host`, `Content-Length`,
 `Transfer-Encoding`, `Connection`, `Keep-Alive`, `TE`, `Trailer`, `Upgrade`,
 `Expect`, `X-Forwarded-For`, `X-Forwarded-Host`, `X-Forwarded-Proto`,
-`Forwarded`, `X-Real-IP`, `x402-wallet`, `mcp-session-id`, and any header the
-buyer names in `Connection` (`STRIPPED_REQUEST_HEADERS` and `buildUpstreamHeaders` in
-`packages/paywall-proxy/src/forward.ts`). `Expect` is removed because Node's
-`fetch` refuses it, so a buyer's `Expect: 100-continue` would fail the call
-after settlement.
+`Forwarded`, `X-Real-IP`, `x402-wallet`, `mcp-session-id`, `Payment-Reference`,
+`Payment-Transaction`, `Payment-Product`, `Payment-Network`, `Payment-Payer`,
+and any header the buyer names in `Connection` (`STRIPPED_REQUEST_HEADERS` and
+`buildUpstreamHeaders` in `packages/paywall-proxy/src/forward.ts`). `Expect` is
+removed because Node's `fetch` refuses it, so a buyer's `Expect: 100-continue`
+would fail the call after settlement.
 
 `PAYMENT-SIGNATURE` and `X-PAYMENT` are the buyer's payment; the upstream has no
 use for them and must not see them. `X-Tax-Declaration` and `SIGN-IN-WITH-X` are
@@ -1543,6 +1544,37 @@ On the response side the proxy removes any upstream `PAYMENT-REQUIRED`,
 `PAYMENT-RESPONSE`, `x-receipt-json` and `x-receipt-url` header and sets its own `PAYMENT-RESPONSE` with the
 settlement. It forwards the upstream's other headers, including
 `Content-Type` and `X-Opper-Cost`.
+
+### The payment's reference (#5183)
+
+A forwarded paid call carries four request headers the proxy sets from the
+payment's own record, so an API whose call has a side effect can apply it once
+and tie it to the payment:
+
+| Header | Value |
+|---|---|
+| `Payment-Reference` | The `merchantReference` the store reserved for the payment. The same on every forward of one payment — after a restart, and on a forward served on a `SIGN-IN-WITH-X` proof. |
+| `Payment-Transaction` | The settlement transaction hash (`record.txHash`). |
+| `Payment-Product` | The product `id` the payment was reserved for (`record.productId`). |
+| `Payment-Network` | The chain the payment settled on (`record.chain`, e.g. `eip155:84532`). |
+
+The payer's address is not sent (owner decision 3, 2026-12-09): the design
+withholds it from the upstream today, and an upstream can be a third party's
+API. `Payment-Payer` is in the strip list anyway, so a caller cannot make the
+upstream believe the proxy named a payer.
+
+The headers are always sent on a paid call — there is no opt-in setting — and
+only to the product's own upstream, a named upstream included. A free call
+passes no payment and carries none of them. The reference is never disclosed to
+the buyer: it appears in no answer, paid or unpaid.
+
+**A limit this does not remove.** A settled payment is not bound to the first
+path it was presented on (§6): after a failed forward it can be presented again,
+with a proof, on another path of the same product, so the same reference can
+arrive for a different target. An API that keys on the reference alone grants
+once; an API that keys on reference plus target grants twice. The README tells a
+merchant's API to key on the reference alone and refuse a repeat whose target
+differs.
 
 ### The upstream key
 

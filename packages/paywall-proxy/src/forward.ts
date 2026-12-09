@@ -12,6 +12,35 @@
  */
 import type { UpstreamConfig } from './config.js'
 
+/**
+ * #5183: the payment's own reference, as request headers on a forwarded paid
+ * call (§7). The names are the owner's (2026-12-09); the payer's address is
+ * deliberately not among them (owner decision 3).
+ */
+export const PAYMENT_HEADERS = {
+  reference: 'Payment-Reference',
+  transaction: 'Payment-Transaction',
+  product: 'Payment-Product',
+  network: 'Payment-Network',
+} as const
+
+/**
+ * What a forwarded paid call says about the payment that bought it (#5183).
+ * Every value comes from the payment's own record, so it is the same on every
+ * forward of one payment — after a restart, and on a forward served on a
+ * SIGN-IN-WITH-X proof.
+ */
+export interface PaymentHeaders {
+  /** The `merchantReference` the store reserved for the payment. */
+  reference: string
+  /** The settlement transaction hash — never the funding transaction a Haven buyer may see first. */
+  transaction: string
+  /** The product `id` the payment was reserved for. */
+  product: string
+  /** The chain the payment settled on, as the record carries it (`eip155:84532`). */
+  network: string
+}
+
 /** Request headers removed before forwarding (§7). Compared lower-case. */
 export const STRIPPED_REQUEST_HEADERS: ReadonlySet<string> = new Set(
   [
@@ -30,6 +59,15 @@ export const STRIPPED_REQUEST_HEADERS: ReadonlySet<string> = new Set(
     'TE',
     'Trailer',
     'Upgrade',
+    // #5183: the payment's own reference is the proxy's to set, never the
+    // caller's. `Payment-Payer` is stripped too, though the proxy never sets
+    // it (owner decision 3), so a caller cannot make the upstream believe the
+    // proxy named a payer.
+    'Payment-Reference',
+    'Payment-Transaction',
+    'Payment-Product',
+    'Payment-Network',
+    'Payment-Payer',
     // Review of #4893: Node's fetch refuses an `Expect` header ("expect header
     // not supported"), so forwarding a buyer's `Expect: 100-continue` failed
     // every settled call before it reached the upstream.
@@ -81,10 +119,16 @@ export type UpstreamResult =
    */
   | { kind: 'auth_refused'; upstreamStatus: number; reason: 'upstream_auth_refused' | 'upstream_payment_required' }
 
-/** The headers the upstream call carries: the buyer's, minus the stripped ones, plus the merchant's key. */
+/**
+ * The headers the upstream call carries: the buyer's, minus the stripped ones,
+ * plus the merchant's key, plus — on a paid call — the payment's own reference
+ * (#5183). A free call passes no `payment` and carries none of the payment
+ * headers.
+ */
 export function buildUpstreamHeaders(
   incoming: Readonly<Record<string, string | string[] | undefined>>,
   upstream: UpstreamConfig,
+  payment?: PaymentHeaders,
 ): Headers {
   const headers = new Headers()
   // Hop-by-hop headers the buyer named in `Connection` are not forwarded either.
@@ -105,6 +149,16 @@ export function buildUpstreamHeaders(
   // the buyer's own `Authorization` was already stripped above.
   if (upstream.auth !== 'none') {
     headers.set(upstream.authHeader, upstream.authScheme ? `${upstream.authScheme} ${upstream.apiKey}` : upstream.apiKey)
+  }
+  // #5183: the payment's own reference, set after the caller's headers so a
+  // caller's value under any of these names is replaced, never forwarded. The
+  // four names are in the strip list above, so this is the only way they reach
+  // the upstream.
+  if (payment) {
+    headers.set(PAYMENT_HEADERS.reference, payment.reference)
+    headers.set(PAYMENT_HEADERS.transaction, payment.transaction)
+    headers.set(PAYMENT_HEADERS.product, payment.product)
+    headers.set(PAYMENT_HEADERS.network, payment.network)
   }
   return headers
 }
@@ -146,6 +200,11 @@ export async function callUpstream(params: {
    * 5xx, 408 and 429 are failures and their bodies are dropped.
    */
   free?: boolean
+  /**
+   * #5183: the payment's own reference, sent as request headers on a paid
+   * call. A free call passes none.
+   */
+  payment?: PaymentHeaders
 }): Promise<UpstreamResult> {
   const failedByAbort = (): UpstreamResult => ({
     kind: 'failed',
@@ -155,7 +214,7 @@ export async function callUpstream(params: {
   try {
     response = await params.fetchImpl(upstreamUrl(params.upstream, params.subPath, params.search), {
       method: params.method,
-      headers: buildUpstreamHeaders(params.incomingHeaders, params.upstream),
+      headers: buildUpstreamHeaders(params.incomingHeaders, params.upstream, params.payment),
       ...(params.body && params.method !== 'GET' && params.method !== 'HEAD' ? { body: new Uint8Array(params.body) } : {}),
       // A 3xx is not followed (§6).
       redirect: 'manual',

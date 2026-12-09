@@ -1077,6 +1077,10 @@ describe('Analytics — the Spending / Revenue switch (#4901)', () => {
     expect(screen.getByTestId('analytics-revenue-by-day')).toBeTruthy()
     expect(screen.getByTestId('analytics-revenue-by-product')).toBeTruthy()
     expect(screen.getAllByText('Chat completion').length).toBeGreaterThan(0)
+    // #5190: the By product card passes no per-line action, so it renders no
+    // action column — "Add to contacts" is the Sales Payers tab's alone.
+    expect(screen.queryAllByTestId('breakdown-action-cell')).toHaveLength(0)
+    expect(screen.queryByText('Actions')).toBeNull()
     // The spend side's sections are gone with its request.
     expect(screen.queryByTestId('analytics-tiles')).toBeNull()
     expect(screen.queryByTestId('analytics-spend-section')).toBeNull()

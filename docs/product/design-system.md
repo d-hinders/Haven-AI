@@ -116,6 +116,7 @@ covers:
   - packages/frontend/src/__tests__/z-index-scale.test.ts
   - packages/frontend/src/app/(authenticated)/accounts/AccountsOverviewClient.tsx
   - packages/frontend/src/app/(authenticated)/contacts/page.tsx
+  - packages/frontend/src/components/contacts/ContactDialog.tsx
   - packages/frontend/src/components/AgentPanel.tsx
   - packages/frontend/src/components/ConfirmDialog.tsx
   - packages/frontend/src/components/InfoModal.tsx
@@ -2905,8 +2906,9 @@ so a default ✕ would otherwise be the one unguarded way out of a request in
 flight. Every busy-guarded caller passes `closeButtonDisabled` — the pattern
 `NewAccountDialog` already used. Fifteen call sites across fourteen files:
 `ApiKeyConnectModal` (`busy`), `BackfillDialog` (`busy`), the contact add/edit
-dialog (`saving`) and the contact delete dialog (`deleting`) — both in
-`contacts/page.tsx` — the company-details delete (`deleting`),
+dialog (`saving`) — `components/contacts/ContactDialog.tsx` since #5190 — and
+the contact delete dialog (`deleting`) in `contacts/page.tsx` — the
+company-details delete (`deleting`),
 `ConnectAgentModal` (`flow.busy`), `EditAgentModal` (`busy`),
 `EditBudgetModal` (`busy`), `FundMerchantModal` (`busy`),
 `IssueSubBudgetModal` (`busy`), `ListManagerModal` (`saving || deleting`),
@@ -3025,7 +3027,8 @@ changes height never moves. The wrapper exposes the choice as
 `data-modal-placement`.
 
 **Actions belong in the `footer` prop.** `ConfirmDialog`, `AccountSignersCard`,
-`ReplaceSigningKeyModal` and `contacts/page.tsx` do this. Do not add new dialogs
+`ReplaceSigningKeyModal` and the contact dialog
+(`components/contacts/ContactDialog.tsx`) do this. Do not add new dialogs
 that render an action row as the last children *inside* the scroll body.
 
 [#1946](https://github.com/d-hinders/Haven-AI/issues/1946) named three dialogs
@@ -3049,7 +3052,9 @@ is ENABLED and pressing it again is the user's next action, so being off-screen
 cost them the action itself. That is the case this dialog most needed fixing
 for, and it also overflows by more. Both states are asserted at both viewports.
 
-Only `contacts/page.tsx` was moved. The other two need a viewport under ~340px
+Only the contact dialog was moved — out of `contacts/page.tsx` into
+`components/contacts/ContactDialog.tsx` (#5190), where the Sales Payers tab is
+its second consumer. The other two need a viewport under ~340px
 tall before their action row goes below the fold, which this app does not
 support, so they were left as they are rather than restructured for symmetry —
 `DelegationSendModal` especially, being a money-movement dialog whose §6 claims
@@ -3057,6 +3062,22 @@ live in a contract doc. **A consistency argument is not a defect**, and the two
 short viewports that made the contacts case real are not hypothetical ones:
 844x390 is a phone in landscape, and 640x400 is this app at 200% browser zoom,
 which WCAG 1.4.4 requires to work.
+
+**The contact dialog is one component with two copy variants (#5190).** It lives
+in `components/contacts/ContactDialog.tsx`; the Contacts page is its first
+consumer and the Sales Payers tab its second, so there is no second dialog. The
+extraction adds exactly two things, both reachable only from the payer side:
+`prefilledAddress` — the address field holds the FULL address and is read-only,
+because the row it came from is a fact about a payment that already happened,
+and focus starts in the name field, the only field left to fill — and
+`copy="payer"`, which says "Save a name for this address. Haven shows the name
+wherever the address appears." under the label "Address". The Contacts page
+keeps its own copy ("a recipient address … who you are paying", label "Recipient
+address"), which is written for someone you are about to pay and is wrong for
+someone who paid you. The dialog's title and its buttons are the same in both
+variants: a second set of labels for the same dialog would be a second dialog in
+everything but markup, and `e2e/modal-action-row-reachability.spec.ts` keys on
+them.
 
 **Moving an action row out of a `<form>` needs the `form` attribute, not an
 `onClick` rewrite.** The footer is a flex sibling of the body, so a submit

@@ -36,6 +36,20 @@ export interface BreakdownLine {
   countNoun?: string
   /** When this payer last paid, already formatted (#4960); absent on a folded or unattributed line. */
   lastPaid?: string
+  /**
+   * A trailing action for this line (#5190) — the Payers tab's "Add to
+   * contacts". The card renders an action COLUMN only when at least one line
+   * carries one, so a card that passes none (Analytics' By product) is
+   * unchanged in markup and in pixels.
+   */
+  action?: ReactNode
+  /**
+   * A stable key for this line's NAME element (#5190), so a caller can move
+   * focus back to it after the line changes — the Payers tab does this once a
+   * saved contact replaces the row's "Wallet". The name is then programmatically
+   * focusable (`tabIndex={-1}`), never a tab stop.
+   */
+  focusKey?: string
 }
 
 const CELL = 'px-4 py-3'
@@ -66,6 +80,9 @@ export function SalesBreakdownCard({
   /** The "Last paid" column's header; omitted, the card has no such column. */
   lastPaidHeader?: string
 }) {
+  // #5190: the action column exists only when a line carries an action. A card
+  // that passes none renders exactly the markup it rendered before.
+  const hasActions = lines.some((line) => line.action !== undefined)
   return (
     <div data-testid={testId}>
     <Card hover={false} className="overflow-hidden">
@@ -83,6 +100,7 @@ export function SalesBreakdownCard({
                   {lastPaidHeader}
                 </Table.HeaderCell>
               ) : null}
+              {hasActions ? <Table.HeaderCell align="right" srLabel="Actions" /> : null}
             </tr>
           </Table.Head>
           <Table.Body>
@@ -90,7 +108,11 @@ export function SalesBreakdownCard({
               <tr key={line.key} className="transition-colors duration-150 hover:bg-[var(--v2-surface-hover)]">
                 <td className={CELL}>
                   <span className="inline-flex flex-col">
-                    <span className={`text-sm font-medium ${line.muted ? 'text-[var(--v2-ink-3)]' : 'text-[var(--v2-ink)]'}`}>
+                    <span
+                      className={`text-sm font-medium ${line.muted ? 'text-[var(--v2-ink-3)]' : 'text-[var(--v2-ink)]'}`}
+                      data-line-name={line.focusKey}
+                      tabIndex={line.focusKey ? -1 : undefined}
+                    >
                       {line.name}
                     </span>
                     {line.detail ? <span className="v2-tabular text-xs text-[var(--v2-ink-3)]">{line.detail}</span> : null}
@@ -115,6 +137,11 @@ export function SalesBreakdownCard({
                     <span className="v2-tabular text-sm text-[var(--v2-ink-2)]">{line.lastPaid ?? ''}</span>
                   </td>
                 ) : null}
+                {hasActions ? (
+                  <td className={`${CELL} text-right`} data-testid="breakdown-action-cell">
+                    {line.action ?? null}
+                  </td>
+                ) : null}
               </tr>
             ))}
           </Table.Body>
@@ -125,7 +152,15 @@ export function SalesBreakdownCard({
         {lines.map((line) => (
           <div key={line.key} className="px-4 py-3">
             <Row
-              title={<span className={`truncate ${line.muted ? 'text-[var(--v2-ink-3)]' : ''}`}>{line.name}</span>}
+              title={
+                <span
+                  className={`truncate ${line.muted ? 'text-[var(--v2-ink-3)]' : ''}`}
+                  data-line-name={line.focusKey}
+                  tabIndex={line.focusKey ? -1 : undefined}
+                >
+                  {line.name}
+                </span>
+              }
               subtitle={
                 <span className="v2-tabular">
                   {line.count} {line.countNoun ?? countNoun}
@@ -134,7 +169,16 @@ export function SalesBreakdownCard({
                   {lastPaidHeader && line.lastPaid ? <> · {lastPaidPhrase(lastPaidHeader, line.lastPaid)}</> : null}
                 </span>
               }
-              trailing={<span className="v2-tabular text-sm font-medium text-[var(--v2-ink)]">{line.revenue}</span>}
+              trailing={
+                line.action ? (
+                  <span className="flex flex-col items-end gap-1.5">
+                    <span className="v2-tabular text-sm font-medium text-[var(--v2-ink)]">{line.revenue}</span>
+                    {line.action}
+                  </span>
+                ) : (
+                  <span className="v2-tabular text-sm font-medium text-[var(--v2-ink)]">{line.revenue}</span>
+                )
+              }
               density="flush"
             />
           </div>

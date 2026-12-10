@@ -26,6 +26,7 @@ import { FilterPill } from '@/components/ui/FilterPill'
 import { LinkChip } from '@/components/ui/LinkChip'
 import { FacetMenu, type ListFacet } from '@/components/ui/FacetMenu'
 import { ListNoMatch, ListShowMore, ListToolbar } from '@/components/ui/ListToolbar'
+import { ListDisclosureRow } from '@/components/ui/ListDisclosureRow'
 import { ListExportAction, ListExportNotice } from '@/components/ui/ListExportAction'
 import { PeriodPicker } from '@/components/ui/PeriodPicker'
 import { clearedListState, type ListState, type PeriodValue } from '@/components/ui/list-url-codec'
@@ -1261,6 +1262,48 @@ function PagedListExample() {
           </button>
         ) : null}
       </p>
+    </div>
+  )
+}
+
+/**
+ * The list disclosure row (#5203): a named group of a list's rows behind one
+ * button, closed by default, naming the group and its size in both states —
+ * "Show 2 revoked" / "Hide 2 revoked". Drawn closed and open over a
+ * `DetailList`: the group's rows are a SECOND `DetailList`, because a
+ * `DetailList` is a `<dl>` and the button cannot sit inside one. The open
+ * instance is `defaultOpen` — interactive, so the page still renders at rest
+ * for the pixel gate and the reader can close it.
+ */
+function ListDisclosureRowExample() {
+  const visible = [
+    { label: 'Agent name', value: 'Borealis' },
+    { label: 'Status', value: 'Active' },
+  ]
+  const revoked = [
+    { label: 'Agent name', value: 'Atlas' },
+    { label: 'Revoked', value: '2 Sept 2026' },
+  ]
+  return (
+    <div className="grid gap-5 lg:grid-cols-2" data-testid="ds-list-disclosure-row">
+      <div>
+        <p className="mb-2 text-xs text-[var(--v2-ink-3)]">Closed — the group is hidden</p>
+        <Card hover={false} className="p-5">
+          <DetailList items={visible} />
+          <ListDisclosureRow count={2} label="revoked" divided>
+            <DetailList className="pt-3" items={revoked} />
+          </ListDisclosureRow>
+        </Card>
+      </div>
+      <div>
+        <p className="mb-2 text-xs text-[var(--v2-ink-3)]">Open — the same row, its rows below it</p>
+        <Card hover={false} className="p-5">
+          <DetailList items={visible} />
+          <ListDisclosureRow count={2} label="revoked" divided defaultOpen>
+            <DetailList className="pt-3" items={revoked} />
+          </ListDisclosureRow>
+        </Card>
+      </div>
     </div>
   )
 }
@@ -4525,6 +4568,9 @@ export default function DesignSystemPage() {
           </ListControlsState>
           <ListControlsState label="Paging — a paged list's card ends with its footer row while pages remain: a hairline, then a centred “Show N more” (N = what the next page adds, at most the page size) in ink-2, “Loading…” while it fetches. Once every page is loaded the footer is gone and the card ends with its last row.">
             <PagedListExample />
+          </ListControlsState>
+          <ListControlsState label="A list disclosure row (#5203) — a secondary, named group of a list's rows behind one button, closed by default, naming the group and its size in both states: “Show 2 revoked” collapsed, “Hide 2 revoked” open. It is a plain button reached by Tab, with the filter group row's chevron and focus ring, and it carries its own top hairline in a page list. The group's rows render below it, in a region the component owns — a second DetailList, because a DetailList is a dl and the button cannot sit inside one. The row stays mounted and does not move when it opens; only its text and chevron change. It is not paging (that is ListShowMore) and not the desktop menus' option-group row (a menuitem). The open instance here is interactive.">
+            <ListDisclosureRowExample />
           </ListControlsState>
           <ListControlsState label="FacetMenu and PeriodPicker on their own — a pill facet (toggle buttons, aria-pressed) for a short category list, a single-select menu whose page default is not All (untinted at its default; tinted once changed), and the Analytics period: presets only, no All time, untinted at its 30-day default. Menu rows draw RadioMark (menuitemradio) or CheckboxMark (menuitemcheckbox).">
             <FacetPrimitivesExample />

@@ -844,6 +844,37 @@ test.describe('design-system visual regression', () => {
       await expectShowcaseClip(sample, vp.height, 'the detail list sample', `design-system-detail-list-${vp.name}${schemeSuffix}.png`, SAMPLE_MAX_DIFF_PIXELS)
     })
 
+    // #5203: the list disclosure row — a named group of a list's rows behind
+    // one button, closed by default, naming the group and its size in both
+    // states. The specimen draws it closed and open over a `DetailList`; the
+    // open instance is `defaultOpen` (interactive), so the page renders at rest
+    // and the clip needs no click. The whole `/design-system` page has no
+    // baseline (#2635), so this scoped clip is the pattern's only pixel guard.
+    test(`/design-system list disclosure row sample renders pixel-stable (${vp.name})`, async ({ page }, testInfo) => {
+      const scheme = schemeOf(testInfo)
+      const schemeSuffix = scheme === 'dark' ? '-dark' : ''
+      await page.setViewportSize({ width: vp.width, height: vp.height })
+      await page.goto('/design-system')
+      await page.evaluate(() => document.fonts.ready)
+      await page.waitForLoadState('networkidle')
+
+      const sample = page.getByTestId('ds-list-disclosure-row')
+      await expect(sample).toHaveCount(1)
+      // Two instances, one per state: the closed one names the action, the open
+      // one names the reverse and holds its rows.
+      await expect(sample.getByRole('button', { name: 'Show 2 revoked' })).toHaveCount(1)
+      const open = sample.getByRole('button', { name: 'Hide 2 revoked' })
+      await expect(open).toHaveCount(1)
+      await expect(open).toHaveAttribute('aria-expanded', 'true')
+      await expectShowcaseClip(
+        sample,
+        vp.height,
+        'the list disclosure row sample',
+        `design-system-list-disclosure-row-${vp.name}${schemeSuffix}.png`,
+        SAMPLE_MAX_DIFF_PIXELS,
+      )
+    })
+
     // #4208: these are the two standing examples for the agent identity mark.
     // The first protects the compact row-sized Monogram, including the emoji
     // grapheme case; the second protects its title alignment in PageHeader.
@@ -1143,6 +1174,7 @@ test.describe('design-system visual regression', () => {
     ['PageHeader leading sample', (p) => p.getByTestId('ds-pageheader-leading')],
     ['SegmentedControl sample', (p) => p.getByTestId('ds-segmented-control')],
     ['list-controls paging sample', (p) => p.getByTestId('ds-list-controls-paging')],
+    ['list disclosure row sample', (p) => p.getByTestId('ds-list-disclosure-row')],
     ['phone ledger row sample', (p) => p.getByTestId('ds-activity-ledger-phone')],
   ]
 

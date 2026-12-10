@@ -154,6 +154,10 @@ const boundary: ClientBoundary = {
       'throwIfNonSignableAuthorizationState',
     ],
     'local-signing': ['signForData'],
+    // #5207: the chain decision the pay methods make before selecting — the
+    // gate that keeps a single-network challenge free of an agent read, and
+    // the read itself (which swallows a failure into the unknown case).
+    'x402-chain-decision': ['chainDecisionNeeded', 'readAgentForChain'],
   },
   // These are ratchets, not targets. When an extraction removes ownership
   // from HavenClient, lower the matching ceiling in the same change. Never
@@ -161,8 +165,9 @@ const boundary: ClientBoundary = {
   privateCeilings: {
     'haven-http-status': 3,
     'local-signing': 1,
+    'x402-chain-decision': 2,
   },
-  privateTotalCeiling: 4,
+  privateTotalCeiling: 6,
   localImports: [
     './account-reads.js',
     './client-checkout-details.js', // #4872: the checkout-details answer decided before authorisation and attached to the paid retry
@@ -184,6 +189,7 @@ const boundary: ClientBoundary = {
     './tool-adapter.js',
     './types.js',
     './userop-binding.js',
+    './x402-chain.js', // #5207: the chain decision the pay methods make before selecting
     './x402-erc7710.js',
     './x402-funding-leg.js',
     './x402-protocol.js',
@@ -439,6 +445,10 @@ describe('HavenClient structural boundary', () => {
       // the runbook: same rules, different reader, one source.
       'AGENT_APPROVAL_RELAY_JSON_SENTENCE',
       'AGENT_APPROVAL_RELAY_PROSE_SENTENCE',
+      // #5207: the two chain-refusal codes, now published from the SDK so the
+      // hosted tools, the local @haven_ai/mcp tools and the SDK client answer
+      // with the same strings.
+      'AGENT_CHAIN_REFUSAL_CODES',
       'AGENT_COMMAND_MODIFICATION_SENTENCE',
       'AGENT_JSON_MODE_SENTENCE',
       'AGENT_LOCAL_KEY_SENTENCE',
@@ -534,7 +544,10 @@ describe('HavenClient structural boundary', () => {
       // task-budget handoffs report in signer_compatibility.
       'TASK_SIGN_CONTEXT_VERSION',
       'TRANSFER_WITH_AUTHORIZATION_TYPES',
-      'TYPED_DATA_NOT_ALLOWED', // #3283
+      'TYPED_DATA_NOT_ALLOWED',
+      // #5207: the typed chain refusal (extends HavenApiError, `code` carries
+      // X402_NO_OPTION_ON_AGENT_CHAIN / X402_AGENT_CHAIN_UNKNOWN).
+      'X402AgentChainError',
       'X402AlreadySettledError',
       'X402Erc7710AlreadySettledError', // #3417
       'X402PaymentHeaderValidationError',
@@ -563,6 +576,10 @@ describe('HavenClient structural boundary', () => {
       'buildX402ExpectedMessage',
       'canonicalizePassportReceipt', // #4723: the ONE canonicalizer (SDK + backend)
       'catalogFundingLegExpected', // #3839
+      // #5207: the chain decision itself, published so all three surfaces make
+      // it once.
+      'challengeOnAgentChain',
+      'challengeOnFundedChain',
       'checkPassport', // #4723: fetch-and-verify wrapper
       'checkoutDetailsChallengeUnreadableError', // #5030
       'checkoutDetailsRefusalError', // #4872
@@ -597,6 +614,8 @@ describe('HavenClient structural boundary', () => {
       'isSweepableChain',
       'isTaskChildTypedData', // #3329
       'isZeroSettlementTxHash', // #2970
+      // #5207: the agent's chain, read the one way every surface reads it.
+      'knownAgentChainId',
       'narrowX402PaymentRequiredToChain', // #5205
       'normalizePaymentRequired',
       'packedUserOperationHash', // #3271
@@ -608,6 +627,8 @@ describe('HavenClient structural boundary', () => {
       'parsePaymentRequired',
       'parsePaymentRequiredResponse',
       'publicHttpsMerchantUrlRefusal', // #3747
+      // #5207: the quote form of the chain decision.
+      'quoteOnAgentChain',
       'readBodyCapped', // #3747
       'readCheckoutDetailsAvailability', // #4872
       'readClientUpdate', // #3303

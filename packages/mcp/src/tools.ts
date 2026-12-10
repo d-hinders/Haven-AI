@@ -11,6 +11,7 @@
 import {
   AgentPaymentFailureCode,
   AgentPaymentNextAction,
+  AGENT_CHAIN_REFUSAL_CODES,
   CheckoutDetailsUnavailableError,
   HavenApiError,
   HavenClient,
@@ -18,9 +19,11 @@ import {
   HavenPaymentStateError,
   HavenSigningError,
   MerchantEgressRefusedError,
+  X402AgentChainError,
   catalogFundingLegExpected,
   composeDescription,
   discoverMerchantMcpUrl,
+  quoteOnAgentChain,
   replaceSettlementEvidenceMessage,
   sameUrl,
   selectErc7710PaymentOption,
@@ -28,6 +31,7 @@ import {
   toolDescriptions as sharedDescriptions,
   verifyPaymentReceipt,
   x402AuthorizationAmount,
+  x402PayableChainIds,
   type HavenAgent,
   type HavenClientUpdate,
   type PaymentReceipt,
@@ -954,7 +958,25 @@ export function createToolHandlers(haven: HavenClient): Record<HavenMcpToolName,
             )
           : null
       try {
-        const data = await haven.quoteX402(args.url, requestInit(args), { idempotencyKey: args.resolvedIdempotencyKey })
+        const quoted = await haven.quoteX402(args.url, requestInit(args), { idempotencyKey: args.resolvedIdempotencyKey })
+        // #5207: the quote is narrowed to the AGENT'S chain when the answer can
+        // differ — a challenge spanning more than one payable chain. A
+        // single-network challenge makes no agent read and is quoted exactly as
+        // before, including the backend's own refusal for a challenge on the
+        // other chain. The read is the SAME one the expected-amount comparison
+        // uses, so a stated price and the chain decision can never disagree.
+        const multiChain = x402PayableChainIds(quoted.paymentRequired.accepts).length > 1
+        let read = agentRead ? await agentRead : null
+        if (multiChain && !read) {
+          read = await haven.getAgent().then(
+            (a) => ({ agent: a, error: undefined as unknown }),
+            (error: unknown) => ({ agent: undefined as HavenAgent | undefined, error }),
+          )
+        }
+        // Throws the typed X402AgentChainError (no payable option on the
+        // agent's chain, or a multi-chain challenge with the agent unread),
+        // which `normalizeError` answers with the code and the next step.
+        const data = multiChain ? quoteOnAgentChain(quoted, read?.agent) : quoted
         // #3967: expected_price check — mirrors the hosted haven_quote_x402
         // (plain-http-x402.ts) field for field: compare the stated human
         // decimal against the SELECTED option's atomic amount through the
@@ -970,13 +992,12 @@ export function createToolHandlers(haven: HavenClient): Record<HavenMcpToolName,
         // genuinely cannot be made the result SAYS SO and stops — never a
         // plain quote that reads as "no expectation was stated".
         if (args.expected_amount !== undefined) {
-          const read = agentRead ? await agentRead : { agent: undefined, error: undefined }
           const comparison = compareExpectedAmountLocal({
             accepts: data.paymentRequired.accepts,
             decimals: data.decimals,
             expectedAmount: args.expected_amount as string,
-            agent: read.agent,
-            agentError: read.error,
+            agent: read?.agent,
+            agentError: read?.error,
           })
           if (comparison.kind === 'compared') {
             const priceDiffers = comparison.differs
@@ -2043,6 +2064,33 @@ function normalizeError(err: unknown): ToolFailure {
       nextAction: AgentPaymentNextAction.StopAndTellUser,
       next_action: AgentPaymentNextAction.StopAndTellUser,
       next_tool_omitted_reason: LOCAL_CHECKOUT_DETAILS_STAGE_REASON[err.stage],
+    }
+  }
+
+  // #5207: the chain decision refused — no payable option on the agent's
+  // network, or a multi-network challenge with the agent unread. The code is
+  // the SDK's own (the same one the hosted tools answer with); the next step
+  // is this surface's, and it is the same decision the hosted tools make: a
+  // failed read is worth ONE re-call, a merchant with nothing payable on the
+  // agent's chain is a stop with no tool to follow.
+  if (err instanceof X402AgentChainError) {
+    const unknownChain = err.code === AGENT_CHAIN_REFUSAL_CODES.agentChainUnknown
+    const nextAction = unknownChain
+      ? AgentPaymentNextAction.RetryWithExplicitContext
+      : AgentPaymentNextAction.StopAndTellUser
+    return {
+      success: false,
+      code: err.code,
+      message: err.message,
+      statusCode: err.statusCode,
+      nextAction,
+      next_action: nextAction,
+      next_tool_omitted_reason: unknownChain
+        ? 'no Haven tool follows yet: the agent read failed, so the option on the agent\'s ' +
+          'network could not be chosen — re-call this same tool once with the same arguments ' +
+          'before telling the user'
+        : "no Haven tool follows: the merchant offers no payment option on the agent's network, " +
+          'so no call can pay it — tell the user',
     }
   }
 

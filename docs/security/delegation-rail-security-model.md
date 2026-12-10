@@ -88,7 +88,7 @@ covers:
   - packages/backend/src/middleware/ops-auth.ts
   - packages/ops/**
   - packages/frontend/scripts/check-kit-analytics-define.mjs
-last-verified: "2026-12-07"
+last-verified: "2026-12-10"
 ---
 
 # Delegation rail — security model & exit story (epic #821, gate G4)
@@ -1240,6 +1240,28 @@ The rail settles x402 two ways, selected per payment (`routes/x402.ts`):
   agent signs — the same prepare/submit split as any redemption), then the EOA
   signs a standard EIP-3009 header client-side and the facilitator settles
   EOA→merchant.
+
+**Which of the merchant's options is settled is scoped to the agent's chain
+(#5205, #5207).** A 402 can offer more than one network in `accepts`, and the
+SDK's option selectors are positional and take no chain. Every surface — the
+hosted tools, the published local `@haven_ai/mcp` tools and the SDK client's
+own pay methods — therefore narrows `accepts` to the agent's chain before
+anything is selected, capped, stored or signed (`challengeOnAgentChain` /
+`quoteOnAgentChain`, the SDK's one copy of the decision). This removes
+candidates only: the amount, asset, recipient and network of the entry settled
+are the merchant's own values for that entry, unchanged, and the backend's
+network check, the signer's binding check and the caveat stack are untouched
+and still decisive. Two consequences matter here. First, an erc7710 entry on
+another chain is never preferred over a standard entry on the agent's own
+chain, so the rail preference cannot move a payment off the agent's chain.
+Second, the challenge stored with a payment carries agent-chain entries only,
+which is what a signer that re-selects by position reads — so a signer
+installed before #5205 cannot build a header for the other chain's entry after
+the funding leg has already executed, which is the stranded-delegate-balance
+case §8.1's verify-then-sweep rule exists to recover. A resume narrows by the
+FUNDED payment's chain (`status.chainId`), never by an agent read: the money
+has already moved, so the payment's own chain is the only authority on which
+entry its header may be built from.
 
 What the bridge deliberately gives up, for 3009 payments only — and the
 compensating controls:

@@ -298,11 +298,20 @@ export {
 export type { X402PaymentHeaderContext, X402SchemeSelection } from './x402.js'
 // #5205: narrow a challenge or a quote to the paying agent's chain before
 // anything is selected, stored or passed on.
+// #5207: the DECISION (and its typed refusal) lives here too, so the hosted
+// tools, the published local @haven_ai/mcp tools and the SDK client's own pay
+// methods all make it once.
 export {
   narrowX402PaymentRequiredToChain,
   x402OptionsOnChain,
   x402PayableChainIds,
   x402QuoteForChain,
+  AGENT_CHAIN_REFUSAL_CODES,
+  X402AgentChainError,
+  challengeOnAgentChain,
+  challengeOnFundedChain,
+  knownAgentChainId,
+  quoteOnAgentChain,
 } from './x402-chain.js'
 export type { X402Erc7710Settlement } from './types.js'
 

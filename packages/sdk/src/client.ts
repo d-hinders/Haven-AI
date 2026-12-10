@@ -152,6 +152,13 @@ import {
   x402PayerAddress,
 } from './x402-protocol.js'
 import { X402FundingLeg, sameX402TaskBudget, type FundingLegExpectation } from './x402-funding-leg.js'
+import {
+  challengeOnAgentChain,
+  challengeOnFundedChain,
+  knownAgentChainId,
+  quoteOnAgentChain,
+  x402PayableChainIds,
+} from './x402-chain.js'
 import { X402Erc7710 } from './x402-erc7710.js'
 import { toolError, toolX402PaymentRequired, x402ToolReceipt } from './tool-adapter.js'
 import { MerchantCompletion, isZeroSettlementTxHash, isWellFormedSettlementTxHash } from './merchant-completion.js'
@@ -466,6 +473,42 @@ export class HavenClient {
   }
 
   /**
+   * #5207: the agent record, or `undefined` when the read failed.
+   *
+   * The chain decision treats "not read" and "read, but no numeric chain" (an
+   * older backend) as the same unknown case, so a failed read here is not an
+   * error to propagate — it is the input that makes the decision refuse rather
+   * than guess.
+   */
+  private async readAgentForChain(): Promise<HavenAgent | undefined> {
+    try {
+      return await this.getAgent()
+    } catch {
+      return undefined
+    }
+  }
+
+  /**
+   * #5207: whether the chain decision can change the answer at all.
+   *
+   * A challenge whose payable entries are all on ONE chain is decided by
+   * position exactly as it was before #5207 — no agent read, and the backend's
+   * own 400 for a single-network challenge on the other chain still decides.
+   * Only a challenge spanning more than one payable chain asks Haven which
+   * chain this agent is on.
+   *
+   * Deliberately a synchronous predicate rather than an async "narrow it for
+   * me" helper: the decision itself must never yield. `authorizeX402` does
+   * await the agent read on a multi-chain challenge, but the cache lookup, the
+   * in-flight lookup and the `inFlightX402` registration are one uninterrupted
+   * run once that await returns — so two concurrent calls with one idempotency
+   * key still join instead of both minting a funding leg.
+   */
+  private chainDecisionNeeded(paymentRequired: X402PaymentRequired): boolean {
+    return x402PayableChainIds(paymentRequired.accepts).length > 1
+  }
+
+  /**
    * Keyless x402 construct.
    *
    * The non-custodial half of an x402 payment: posts the funding request to
@@ -485,21 +528,34 @@ export class HavenClient {
     paymentRequired: X402PaymentRequired,
     options: X402AuthorizationOptions = {},
   ): Promise<X402Intent> {
-    const option = selectStandardPaymentOption(paymentRequired.accepts)
+    // #5207: the challenge is narrowed to the agent's chain BEFORE anything is
+    // selected or stored. The narrowed challenge is what `POST /x402` carries,
+    // and Haven stores it for the signer to read back by `payment_id` — so a
+    // signer that re-selects from it by position (including one installed
+    // before #5205) lands on the same entry this method authorized. Narrowing
+    // only the SELECTION would let the funding leg execute and then have that
+    // signer build the header for the other chain's entry and refuse, which is
+    // a stranded delegate balance.
+    const multiChain = x402PayableChainIds(paymentRequired.accepts).length > 1
+    const agent = multiChain ? await this.readAgentForChain() : undefined
+    const challenge = multiChain ? challengeOnAgentChain(paymentRequired, agent) : paymentRequired
+    const option = selectStandardPaymentOption(challenge.accepts)
     if (!option) {
-      throw noCompatiblePaymentOptionError(paymentRequired.accepts)
+      throw noCompatiblePaymentOptionError(challenge.accepts)
     }
 
     // The funding transfer tops up the agent's delegate EOA. With no local key
     // we resolve that address from the authenticated agent record rather than
     // deriving it from a private key. #1348: a caller that already fetched the
     // agent in this flow passes delegateAddress and skips the duplicate fetch.
-    const fundingTo = options.delegateAddress ?? (await this.getAgent()).delegateAddress
+    // #5207: a multi-chain challenge already read the agent above, so that read
+    // is reused rather than repeated.
+    const fundingTo = options.delegateAddress ?? (agent ?? (await this.getAgent())).delegateAddress
     if (!fundingTo) {
       throw HavenApiError.deterministic('Authenticated agent has no delegate address registered.', 502)
     }
 
-    const idempotencyKey = options.idempotencyKey ?? buildX402IdempotencyKey(paymentRequired, option)
+    const idempotencyKey = options.idempotencyKey ?? buildX402IdempotencyKey(challenge, option)
     const raw = await this.post<RawX402AuthorizeResponse>('/x402', {
       url: paymentRequired.resource.url,
       payTo: fundingTo,
@@ -522,8 +578,10 @@ export class HavenClient {
       // the agent passes only payment_id. Bounded: the backend rejects >64KB,
       // so an oversized blob is omitted here (signer falls back to the
       // caller-supplied copy) rather than failing the intent.
-      ...(new TextEncoder().encode(JSON.stringify(paymentRequired)).length <= 65536
-        ? { paymentRequired }
+      // #5207: the NARROWED challenge is what is stored, so the signer's
+      // positional re-selection lands on the agent-chain entry.
+      ...(new TextEncoder().encode(JSON.stringify(challenge)).length <= 65536
+        ? { paymentRequired: challenge }
         : {}),
       // #3329: `/x402` bodies are camelCase (`X402AuthorizeRequest`), unlike
       // `POST /payments`'s snake_case `task_budget_id` above — the two
@@ -1313,12 +1371,17 @@ export class HavenClient {
     }
 
     // 1. Select best payment option
-    const option = selectStandardPaymentOption(paymentRequired.accepts)
+    // #5207: among the options on the AGENT'S chain. A single-network
+    // challenge makes no agent read and is selected exactly as before.
+    const challenge = this.chainDecisionNeeded(paymentRequired)
+      ? challengeOnAgentChain(paymentRequired, await this.readAgentForChain())
+      : paymentRequired
+    const option = selectStandardPaymentOption(challenge.accepts)
     if (!option) {
-      throw noCompatiblePaymentOptionError(paymentRequired.accepts)
+      throw noCompatiblePaymentOptionError(challenge.accepts)
     }
 
-    const idempotencyKey = options.idempotencyKey ?? buildX402IdempotencyKey(paymentRequired, option)
+    const idempotencyKey = options.idempotencyKey ?? buildX402IdempotencyKey(challenge, option)
     // #3392: the cache and the in-flight map record the authorizing budget
     // id(s) each entry was created under — `taskBudgetId` since #3329, and
     // since #3330 `subBudgetId` (agent B's grant); a call naming a different
@@ -1348,7 +1411,7 @@ export class HavenClient {
     }
 
     const promise = this.fundingLeg.authorize(
-      paymentRequired,
+      challenge,
       option,
       idempotencyKey,
       options.taskBudgetId,
@@ -1363,7 +1426,10 @@ export class HavenClient {
     } catch (err) {
       attachResumeState(err, {
         rail: 'x402',
-        paymentRequired,
+        // #5207: the resume state describes the challenge that was actually
+        // authorized — the narrowed one — so a later resume re-selects the
+        // same entry.
+        paymentRequired: challenge,
         accepted: option,
         idempotencyKey,
       })
@@ -1483,9 +1549,18 @@ export class HavenClient {
     options: X402AuthorizationOptions = {},
   ): Promise<Response> {
     const idempotencyKey = options.idempotencyKey ?? quote.idempotencyKey
+    // #5207: the quote is narrowed to the AGENT'S chain before the
+    // checkout-details decision and before authorisation, so the resume state
+    // this method attaches describes the entry that is actually paid. The
+    // resolved idempotency key rides the rebuild, so a caller's key survives.
+    // A single-network quote makes no agent read and is used as it is.
+    const narrowed =
+      this.chainDecisionNeeded(quote.paymentRequired)
+        ? quoteOnAgentChain(quote, await this.readAgentForChain(), idempotencyKey)
+        : quote
     // #4872: decided BEFORE authorisation — a required checkout detail that
     // cannot be shared refuses here, with no payment created.
-    const checkoutDetailsHeader = await checkoutDetailsHeaderFor({ getAgent: () => this.getAgent(), get: (path) => this.get(path) }, quote.paymentRequired, quote.request.url, {
+    const checkoutDetailsHeader = await checkoutDetailsHeaderFor({ getAgent: () => this.getAgent(), get: (path) => this.get(path) }, narrowed.paymentRequired, quote.request.url, {
       requestHeaders: requestInitFromSnapshot(quote.request).headers,
     })
 
@@ -1493,10 +1568,12 @@ export class HavenClient {
       // #3378: forward every authorization option (taskBudgetId included —
       // #3329's task budgets were silently dropped here), with the quote's
       // own idempotency key as the default.
-      const receipt = await this.authorizeX402(quote.paymentRequired, { ...options, idempotencyKey })
+      const receipt = await this.authorizeX402(narrowed.paymentRequired, { ...options, idempotencyKey })
       return this.merchantCompletion.retryRequest(
         quote.request.url,
         requestInitFromSnapshot(quote.request),
+        // The merchant's own challenge, unnarrowed: it is recorded as the
+        // evidence of what the merchant asked for, not what was selected.
         quote.paymentRequired,
         receipt,
         checkoutDetailsHeader,
@@ -1504,8 +1581,8 @@ export class HavenClient {
     } catch (err) {
       attachResumeState(err, {
         rail: 'x402',
-        paymentRequired: quote.paymentRequired,
-        accepted: quote.accepted,
+        paymentRequired: narrowed.paymentRequired,
+        accepted: narrowed.accepted,
         idempotencyKey,
         request: quote.request,
       })
@@ -1606,12 +1683,24 @@ export class HavenClient {
       throw new HavenSigningError('delegateAddress could not be derived from delegateKey.')
     }
 
-    const option = selectStandardPaymentOption(input.paymentRequired.accepts)
+    // #5207: a resume narrows by the FUNDED payment's chain, never by an agent
+    // read — the money has already moved, and `status.chainId` is the only
+    // authority on which entry the header may be built from. On a
+    // multi-network challenge the status read therefore moves AHEAD of the
+    // selection; a single-network challenge keeps the old order, so a cached
+    // receipt still makes no network call at all.
+    const multiChain = x402PayableChainIds(input.paymentRequired.accepts).length > 1
+    let status = multiChain ? await this.getPaymentStatus(input.paymentId) : undefined
+    const challenge = multiChain
+      ? challengeOnFundedChain(input.paymentRequired, status?.chainId ?? undefined)
+      : input.paymentRequired
+
+    const option = selectStandardPaymentOption(challenge.accepts)
     if (!option) {
-      throw noCompatiblePaymentOptionError(input.paymentRequired.accepts)
+      throw noCompatiblePaymentOptionError(challenge.accepts)
     }
 
-    const idempotencyKey = input.idempotencyKey ?? buildX402IdempotencyKey(input.paymentRequired, option)
+    const idempotencyKey = input.idempotencyKey ?? buildX402IdempotencyKey(challenge, option)
     // #3392: the caller-supplied taskBudgetId option (absent when none was
     // given) is the attribution this resume is pinned to — a cache entry
     // created under a different one throws the typed error before any
@@ -1619,8 +1708,8 @@ export class HavenClient {
     const cached = this.fundingLeg.cachedReceipt(idempotencyKey, input.taskBudgetId)
     if (cached) return cached
 
-    const status = await this.getPaymentStatus(input.paymentId)
-    assertCanResumeX402(status, input.paymentRequired, option)
+    status ??= await this.getPaymentStatus(input.paymentId)
+    assertCanResumeX402(status, challenge, option)
 
     // #1521: the same fundability question as the authorize path, with the
     // opposite default. Here the caller NAMED this payment, so an
@@ -1636,7 +1725,7 @@ export class HavenClient {
       throw new X402AlreadySettledError(
         `x402 payment ${status.paymentId} has already settled — the delegate no longer holds the ` +
         'funds to authorize it again, so there is nothing left to resume.',
-        this.fundingLeg.receiptFromStatus(input.paymentRequired, option, undefined, status),
+        this.fundingLeg.receiptFromStatus(challenge, option, undefined, status),
         'settled',
       )
     }
@@ -1650,8 +1739,11 @@ export class HavenClient {
     // #4722: no passport reference here. The funding leg already executed, so
     // a passport read would only widen a funded window; an advertised
     // `haven-passport` extension is still echoed verbatim.
-    const paymentHeader = await this.fundingLeg.createPaymentHeader(input.paymentRequired, option, status.paymentId)
-    const receipt = this.fundingLeg.receiptFromStatus(input.paymentRequired, option, paymentHeader, status)
+    // #5207: the header is built from the challenge narrowed to the funded
+    // chain, so a two-network challenge whose first entry is on the other
+    // chain builds the funded entry's header instead of answering 409.
+    const paymentHeader = await this.fundingLeg.createPaymentHeader(challenge, option, status.paymentId)
+    const receipt = this.fundingLeg.receiptFromStatus(challenge, option, paymentHeader, status)
     this.fundingLeg.cacheReceipt(idempotencyKey, paymentHeader, receipt, input.taskBudgetId)
     return receipt
   }
@@ -1801,21 +1893,30 @@ export class HavenClient {
 
     // 4. Pay through Haven
     const request = snapshotX402Request(url, requestInit)
-    const option = selectStandardPaymentOption(paymentRequired.accepts)
-    const idempotencyKey = options.idempotencyKey ?? (option ? buildX402IdempotencyKey(paymentRequired, option) : undefined)
+    // #5207: narrow to the agent's chain before the checkout-details decision
+    // and before authorisation, so the entry selected, the resume state and
+    // the challenge stored with the payment all describe the same option. A
+    // single-network challenge makes no agent read and behaves exactly as
+    // before, including the backend's own 400 for a challenge on the other
+    // chain.
+    const challenge = this.chainDecisionNeeded(paymentRequired)
+      ? challengeOnAgentChain(paymentRequired, await this.readAgentForChain())
+      : paymentRequired
+    const option = selectStandardPaymentOption(challenge.accepts)
+    const idempotencyKey = options.idempotencyKey ?? (option ? buildX402IdempotencyKey(challenge, option) : undefined)
     // #4872: decided BEFORE authorisation; a required checkout detail that
     // cannot be shared refuses here, with no payment created.
-    const checkoutDetailsHeader = await checkoutDetailsHeaderFor({ getAgent: () => this.getAgent(), get: (path) => this.get(path) }, paymentRequired, url, {
+    const checkoutDetailsHeader = await checkoutDetailsHeaderFor({ getAgent: () => this.getAgent(), get: (path) => this.get(path) }, challenge, url, {
       requestHeaders: requestInit?.headers,
     })
     let receipt: X402Receipt
     try {
-      receipt = await this.authorizeX402(paymentRequired, options)
+      receipt = await this.authorizeX402(challenge, options)
     } catch (err) {
       if (option && idempotencyKey) {
         attachResumeState(err, {
           rail: 'x402',
-          paymentRequired,
+          paymentRequired: challenge,
           accepted: option,
           idempotencyKey,
           request,
@@ -1823,6 +1924,8 @@ export class HavenClient {
       }
       throw err
     }
+    // The merchant's own challenge, unnarrowed: it is recorded as the evidence
+    // of what the merchant asked for, not what was selected.
     const retryResponse = await this.merchantCompletion.retryRequest(url, requestInit, paymentRequired, receipt, checkoutDetailsHeader)
     return mcpSessionId || nativeChallenge ? this.merchantTransport.surfaceResult(retryResponse) : retryResponse
   }

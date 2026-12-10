@@ -17,7 +17,7 @@ required") is refused — reword to "no update needed", or quote it in a code sp
 
 ### Added
 
-- **Narrow an x402 challenge or quote to one chain (#5205).** New exports `narrowX402PaymentRequiredToChain`, `x402OptionsOnChain`, `x402PayableChainIds` and `x402QuoteForChain`. The option selectors are positional and take no chain, so a 402 that offers Base and Base Sepolia had its first payable entry selected whichever chain the paying agent is on; a caller that knows the agent's chain narrows `accepts` to it first. Network names are mapped to a chain id (`base` and `eip155:8453` are the same chain). The selectors themselves, `quoteX402`, `createX402Intent` and the client's own pay methods are unchanged, so a caller that narrows nothing gets exactly what it got before. No update needed.
+- **Narrow an x402 challenge or quote to one chain (#5205).** New exports `narrowX402PaymentRequiredToChain`, `x402OptionsOnChain`, `x402PayableChainIds` and `x402QuoteForChain`. The option selectors are positional and take no chain, so a 402 that offers Base and Base Sepolia had its first payable entry selected whichever chain the paying agent is on; a caller that knows the agent's chain narrows `accepts` to it first. Network names are mapped to a chain id (`base` and `eip155:8453` are the same chain). The selectors themselves, `quoteX402`, `createX402Intent` and the client's own pay methods are unchanged, so a caller that narrows nothing gets exactly what it got before. The haven-pay skill's signing step now says the scheme is chosen among the merchant's options on the account's network. No update needed.
 
 ### Changed
 

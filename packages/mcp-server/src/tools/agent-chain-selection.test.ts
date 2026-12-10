@@ -257,6 +257,36 @@ describe('#5205 haven_pay_x402_quote sends and stores the option on the agent ch
     expect((x402Call()?.body as Record<string, any>).amount).toBe('2000')
   })
 
+  it('the erc7710 preference stays inside the agent chain: the standard entry is SENT, no settlement child is prepared', async () => {
+    stubPay(
+      [entry('eip155:8453', { extra: { assetTransferMethod: 'erc7710' } }), entry('eip155:84532')],
+      agentOn(84532),
+    )
+    ok(await fixtureHandlers().haven_pay_x402_quote({ url: 'https://merchant.test/paid', max_amount_human: '1' }))
+    const body = x402Call()?.body as Record<string, any>
+    expect(body.network).toBe('eip155:84532')
+    expect(body.merchantPayTo).toBe(SEPOLIA_PAY_TO)
+    expect(body.settlementScheme).not.toBe('erc7710')
+    expect(JSON.stringify(body.paymentRequired)).not.toContain('erc7710')
+    expect(recordedCalls().filter((c) => c.method === 'POST' && c.url.includes('/x402'))).toHaveLength(1)
+  })
+
+  it('agent read failed and the challenge spans two chains: one retry, no intent, never the first entry', async () => {
+    stubFetch({
+      'GET /paid': { status: 402, responseHeaders: header(challenge(MAINNET_FIRST, 'https://merchant.test/paid')) },
+      'GET /machine-payments/agent': { status: 500, body: { error: 'down' } },
+      'POST /x402': { status: 201, body: X402_INTENT_RESPONSE },
+    })
+    const payload = fail(
+      await fixtureHandlers().haven_pay_x402_quote({ url: 'https://merchant.test/paid', max_amount_human: '1' }),
+    ) as unknown as Record<string, any>
+    expect(payload.code).toBe('X402_AGENT_CHAIN_UNKNOWN')
+    expect(payload.statusCode).toBe(503)
+    expect(payload.next_action).toBe(AgentPaymentNextAction.RetryWithExplicitContext)
+    expect(payload.next_tool).toBeUndefined()
+    expect(x402Call()).toBeUndefined()
+  })
+
   it('no entry on the agent chain: refuses before any intent', async () => {
     stubPay([entry('eip155:8453')], agentOn(84532))
     const payload = fail(
@@ -363,5 +393,37 @@ describe('#5205 the MCP-merchant and catalog tools select on the agent chain', (
     )
     expect(result.data.network).toBe('base')
     expect(result.data.amount_atomic).toBe('1500000')
+  })
+
+  const mcpArgs = { merchant_url: 'http://merchant.test/mcp', tool_name: 'create_text', arguments: { prompt: 'Hello' } }
+
+  it.each([
+    ['haven_pay_mcp_tool', () => handlers().haven_pay_mcp_tool({ ...mcpArgs, max_amount_human: '1' })],
+    ['haven_quote_mcp_tool', () => handlers().haven_quote_mcp_tool(mcpArgs)],
+    ['haven_quote_catalog_purchase', () => handlers().haven_quote_catalog_purchase({ catalog_id: 'cat_1' })],
+  ] as const)('%s: agent read failed and the challenge spans two chains: one retry, no intent', async (_name, call) => {
+    stubFetch({ ...routes, 'GET /machine-payments/agent': { status: 500, body: { error: 'down' } } })
+    const payload = fail(await call()) as unknown as Record<string, any>
+    expect(payload.code).toBe('X402_AGENT_CHAIN_UNKNOWN')
+    expect(payload.statusCode).toBe(503)
+    expect(payload.next_action).toBe(AgentPaymentNextAction.RetryWithExplicitContext)
+    expect(x402Call()).toBeUndefined()
+  })
+
+  it.each([
+    ['haven_pay_mcp_tool', () => handlers().haven_pay_mcp_tool({ ...mcpArgs, max_amount_human: '1' })],
+    ['haven_quote_mcp_tool', () => handlers().haven_quote_mcp_tool(mcpArgs)],
+    ['haven_quote_catalog_purchase', () => handlers().haven_quote_catalog_purchase({ catalog_id: 'cat_1' })],
+    ['haven_prepare_catalog_purchase', () => handlers().haven_prepare_catalog_purchase({ catalog_id: 'cat_1', max_amount_human: '1' })],
+  ] as const)('%s: no entry on the agent chain is a refusal with no next tool and no intent', async (_name, call) => {
+    stubFetch({
+      ...routes,
+      'POST /mcp': { status: 402, responseHeaders: header(challenge([entry('eip155:8453')], 'http://merchant.test/mcp')) },
+    })
+    const payload = fail(await call()) as unknown as Record<string, any>
+    expect(payload.code).toBe('X402_NO_OPTION_ON_AGENT_CHAIN')
+    expect(payload.next_action).toBe(AgentPaymentNextAction.StopAndTellUser)
+    expect(payload.next_tool).toBeUndefined()
+    expect(x402Call()).toBeUndefined()
   })
 })

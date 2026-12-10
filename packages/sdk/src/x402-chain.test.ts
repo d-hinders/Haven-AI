@@ -109,4 +109,15 @@ describe('#5205 x402 options on the agent chain', () => {
     expect(narrowed.extensions).toBe(pr.extensions)
     expect(pr.accepts).toHaveLength(2)
   })
+
+  it('a narrowed quote keeps a key the caller supplied and re-derives a derived one', () => {
+    const accepts = [option('eip155:8453'), option('eip155:84532')]
+    const request = { url: 'https://merchant.test/paid', method: 'GET', headers: [] as [string, string][] }
+    const supplied = buildX402Quote(challenge(accepts), request, 'caller-key-5205')
+    expect(x402QuoteForChain(supplied, 84532)?.idempotencyKey).toBe('caller-key-5205')
+    const derived = quote(accepts)
+    const narrowed = x402QuoteForChain(derived, 84532)
+    expect(narrowed?.idempotencyKey).not.toBe(derived.idempotencyKey)
+    expect(narrowed?.idempotencyKey).toBe(quote([option('eip155:84532')]).idempotencyKey)
+  })
 })

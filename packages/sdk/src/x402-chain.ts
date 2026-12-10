@@ -80,11 +80,14 @@ export function x402PayableChainIds(accepts: X402PaymentOption[]): number[] {
  *
  * A quote whose entries are all on `chainId` already is returned as it is,
  * idempotency key included. A narrowed one is rebuilt through
- * `buildX402Quote`, so its key is derived from the narrowed challenge.
+ * `buildX402Quote`: a key the caller supplied to the quote is kept, and a
+ * derived key is derived again from the narrowed challenge.
  */
 export function x402QuoteForChain(quote: X402Quote, chainId: number): X402Quote | null {
   const narrowed = narrowX402PaymentRequiredToChain(quote.paymentRequired, chainId)
   if (!narrowed.accepts.some(isPayableOption)) return null
   if (narrowed.accepts.length === quote.paymentRequired.accepts.length) return quote
-  return buildX402Quote(narrowed, quote.request, undefined, quote.mcpTransport)
+  const derived = buildX402Quote(quote.paymentRequired, quote.request, undefined, quote.mcpTransport)
+  const callerKey = quote.idempotencyKey === derived.idempotencyKey ? undefined : quote.idempotencyKey
+  return buildX402Quote(narrowed, quote.request, callerKey, quote.mcpTransport)
 }

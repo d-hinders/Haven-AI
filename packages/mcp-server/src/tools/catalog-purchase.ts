@@ -282,7 +282,9 @@ export function createCatalogPurchaseHandlers(
           // probe purely as a delegateAddress hint for createX402Intent. A
           // prefetch failure is IGNORED here — createX402Intent then runs its
           // own internal fetch and fails exactly as it always did, so error
-          // shape and ordering are unchanged.
+          // shape and ordering are unchanged. One exception since #5205: a
+          // challenge spanning two payable chains with the agent unread is
+          // refused (X402_AGENT_CHAIN_UNKNOWN) instead of guessing an entry.
           // #1456: yields the AGENT, not just its delegate address — the
           // settlement-scheme rule needs the account's rail, and #1348 pins
           // this path to exactly ONE agent round-trip. A second GET for one

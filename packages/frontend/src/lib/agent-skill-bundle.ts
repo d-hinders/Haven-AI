@@ -236,8 +236,10 @@ the budget in the Haven dashboard, or wait for the period reset.
 **Signing:** which signer tool to call depends on the settlement scheme the
 prepare/pay response already named as \`next_tool\` — follow that field, never
 hard-code a choice. **erc7710** (direct settlement — chosen per merchant when
-its 402 advertises \`assetTransferMethod: "erc7710"\` AND your account is on
-the delegation rail; never a blanket default): \`mcp__haven-signer__haven_sign\`
+its 402 advertises \`assetTransferMethod: "erc7710"\` on your account's
+network AND your account is on the delegation rail; never a blanket default.
+Haven chooses among the merchant's options on your account's network only, so
+an option on another network is never the one paid): \`mcp__haven-signer__haven_sign\`
 with \`payment_id\` ONLY; the signer fetches the settlement child itself.
 **EIP-3009** (the bridge — used otherwise, whenever the merchant offers a
 standard entry): \`mcp__haven-signer__haven_sign_x402\` with \`payment_id\` ONLY —

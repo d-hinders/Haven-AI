@@ -6,8 +6,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
  * The Sales Products tab (#4900, epic #4885): the catalogue read, in every
  * state the read can be in. The page owns the one catalogue read, so the tab
  * is rendered with the hook's result as the page hands it over; the summary
- * read (sales per product, and the By product card above the list, #5137) is
- * mocked at `api.get`.
+ * read (what each product sold, the Revenue and Sales cells of the one table,
+ * #5188) is mocked at `api.get`.
  */
 
 const mockGet = vi.fn()
@@ -24,6 +24,7 @@ vi.mock('@/context/MerchantServicesContext', () => ({
 }))
 
 import type { UseMerchantCatalogueResult } from '@/hooks/useMerchantCatalogue'
+import { RevenueSection } from '@/components/analytics/RevenueSection'
 import { mismatchText, SalesProductsTab } from '../SalesProductsTab'
 import type { SalesCatalogue } from '@/lib/sales'
 
@@ -254,37 +255,250 @@ describe('the Products tab', () => {
   })
 })
 
-describe('the By product card (#5137)', () => {
+describe('the one Products table with Revenue (#5188)', () => {
   const NONE = { ...OK, deployment_url: null, last_read_at: null, last_read_status: 'never' as const, products: [] }
-  const STATES: Array<[string, UseMerchantCatalogueResult, () => HTMLElement]> = [
-    ['loaded', catalogue(), () => screen.getByTestId('sales-products-table')],
+  const NO_LIST_STATES: Array<[string, UseMerchantCatalogueResult, () => HTMLElement]> = [
     ['loading', catalogue({ data: null, loading: true }), () => screen.getByRole('status', { name: 'Loading products' })],
     ['could not load', catalogue({ data: null, failed: true }), () => screen.getByText('Products could not load')],
     ['no product list address', catalogue({ data: NONE }), () => screen.getByTestId('sales-products-none')],
     ['no products', catalogue({ data: { ...OK, products: [] } }), () => screen.getByTestId('sales-products-empty')],
   ]
 
-  it.each(STATES)('renders above the product list when the list is: %s', async (_name, value, list) => {
-    await renderTab(value)
-    const card = await screen.findByTestId('sales-by-product')
-    // The period's lines, whatever the product list below says: name, id beneath, revenue and count.
-    for (const text of ['Chat completion', 'chat', 'Legacy model', '$1.00']) {
-      expect(within(card).getAllByText(text).length).toBeGreaterThan(0)
-    }
-    expect(card.textContent).toContain('12 sales')
-    // Above: the card comes before the product list's own content in the document.
-    expect(card.compareDocumentPosition(list()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(within(screen.getByTestId('sales-products-tab')).getByTestId('sales-by-product')).toBe(card)
+  /** The desktop rows' cells, as text, in row order. */
+  const cells = () =>
+    screen
+      .getAllByTestId(/^sales-products-row-/)
+      .map((row) => within(row).getAllByRole('cell').map((cell) => cell.textContent ?? ''))
+  const headers = () => within(screen.getByTestId('sales-products-table')).getAllByRole('columnheader').map((h) => h.textContent)
+
+  it('carries Revenue and Sales beside the list, ranked by revenue, and no By product card', async () => {
+    await renderTab(catalogue())
+    await screen.findByTestId('sales-products-table')
+    expect(headers()).toEqual(['Product', 'Price', 'Network', 'Revenue', 'Sales, 30 days', 'Status'])
+    // Legacy ($1.00) outsells Chat ($0.22), so it leads; Embeddings, with no sales, is last.
+    const rows = cells()
+    expect(rows.map((row) => row[0])).toEqual(['Legacy modellegacy', 'Chat completionchat', 'Embeddingsembed'])
+    expect(rows[0]).toEqual(['Legacy modellegacy', '1.00 USDC', 'Base', '$1.00', '1', 'No longer offered'])
+    expect(rows[1][3]).toBe('$0.2160')
+    expect(rows[1][4]).toBe('12')
+    expect(rows[2].slice(3)).toEqual(['$0.00', '0', 'Offered'])
+    expect(screen.queryByText('By product')).toBeNull()
+    // One summary read feeds the whole table, unfiltered.
+    expect(mockGet.mock.calls.map((c) => String(c[0]))).toEqual(['/merchant-sales/summary?from=2026-10-19&to=2026-11-17'])
   })
 
-  it('keeps the product list warning first on the tab, above By product, and names the product list', async () => {
+  it.each(NO_LIST_STATES)('renders what sold from the summary alone, as Product | Revenue | Sales, when the list is: %s', async (_name, value, list) => {
+    await renderTab(value)
+    const table = await screen.findByTestId('sales-products-table')
+    expect(headers()).toEqual(['Product', 'Revenue', 'Sales, 30 days'])
+    const rows = cells()
+    expect(rows).toEqual([
+      ['Legacy modellegacy', '$1.00', '1'],
+      ['Chat completionchat', '$0.2160', '12'],
+    ])
+    for (const header of ['Price', 'Network', 'Status']) {
+      expect(within(table).queryByRole('columnheader', { name: header })).toBeNull()
+    }
+    // Under the existing empty state or notice, not above it.
+    expect(list().compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('shows no sold-only table when nothing sold and there is no list', async () => {
+    mockGet.mockResolvedValue({ ...SUMMARY, by_product: [] })
+    await renderTab(catalogue({ data: NONE }))
+    expect(screen.getByTestId('sales-products-none')).toBeTruthy()
+    expect(screen.queryByTestId('sales-products-table')).toBeNull()
+  })
+
+  it.each([
+    ['loading', catalogue({ data: null, loading: true })],
+    ['could not load', catalogue({ data: null, failed: true })],
+  ])('shows no empty Sales by product card when nothing sold and the list is: %s', async (_name, value) => {
+    mockGet.mockResolvedValue({ ...SUMMARY, by_product: [] })
+    await renderTab(value)
+    expect(screen.queryByTestId('sales-products-sold-only')).toBeNull()
+    expect(screen.queryByText('Sales by product')).toBeNull()
+  })
+
+  /** The phone rows' text, by row kind, in row order. */
+  const phoneRows = () =>
+    screen.getAllByTestId(/^sales-products-phone-row-/).map((row) => [row.getAttribute('data-testid'), row.textContent ?? ''] as const)
+
+  it('on a phone: revenue trails the row, the count leads the detail line, and the id comes last', async () => {
+    mockGet.mockResolvedValue({
+      ...SUMMARY,
+      by_product: [
+        { product_id: 'ghost', label: 'Ghost product', sales: 5, amount_raw: '500000' },
+        { product_id: 'chat', label: 'Chat completion', sales: 2, amount_raw: '216000' },
+      ],
+      without_product: { count: 1, amount_raw: '1000000' },
+    })
+    await renderTab(catalogue({ data: { ...OK, products: OK.products.slice(0, 1) } }))
+    await screen.findByTestId('sales-products-table')
+    const rows = phoneRows()
+    expect(rows.map(([kind]) => kind)).toEqual([
+      'sales-products-phone-row-unlisted',
+      'sales-products-phone-row-listed',
+      'sales-products-phone-row-none',
+    ])
+    // Listed: count, exact price, network, then the id; the trailing figure is the revenue, not the price.
+    expect(rows[1][1]).toContain('2 sales · 0.018 USDC · Base · chat')
+    expect(rows[1][1]).toContain('$0.2160')
+    // Sold but never listed: the third status, beside a real list.
+    expect(rows[0][1]).toContain('5 sales · ghost')
+    expect(rows[0][1]).toContain('$0.50')
+    expect(rows[0][1]).toContain('Not in your list')
+    // No product counts payments, not sales.
+    expect(rows[2][1]).toContain('1 payment · Paid, but your seller sent no sale record')
+    expect(rows[2][1]).not.toContain('sale ·')
+    expect(rows[2][1]).not.toContain('sales')
+  })
+
+  it('keeps every money figure and numeric header on one line (#4400)', async () => {
+    await renderTab(catalogue())
+    const table = await screen.findByTestId('sales-products-table')
+    for (const name of ['Price', 'Revenue', 'Sales, 30 days']) {
+      expect(within(table).getByRole('columnheader', { name }).querySelector('.whitespace-nowrap')).not.toBeNull()
+    }
+    const first = within(table).getAllByRole('row')[1]
+    // Price, Revenue and Sales: cells 2, 4 and 5 of a listed row.
+    const tds = Array.from(first.querySelectorAll('td'))
+    for (const index of [1, 3, 4]) expect(tds[index].querySelector('.whitespace-nowrap')).not.toBeNull()
+  })
+
+  it('on a phone: the No product revenue is muted, as on the desktop table', async () => {
+    mockGet.mockResolvedValue({ ...SUMMARY, without_product: { count: 1, amount_raw: '1000000' } })
+    await renderTab(catalogue())
+    await screen.findByTestId('sales-products-table')
+    const none = screen.getByTestId('sales-products-phone-row-none')
+    const figure = Array.from(none.querySelectorAll('span.v2-tabular')).find((span) => span.textContent === '$1.00')
+    expect(figure?.className).toContain('text-[var(--v2-ink-3)]')
+    expect(figure?.className).not.toContain('font-medium')
+  })
+
+  it('on a phone with no list: no status badge on a sold row', async () => {
+    await renderTab(catalogue({ data: NONE }))
+    await screen.findByTestId('sales-products-table')
+    const rows = phoneRows()
+    expect(rows.length).toBeGreaterThan(0)
+    for (const [, text] of rows) expect(text).not.toContain('Not in your list')
+  })
+
+  it('orders listed sales, unlisted sales, the product folded into Other, then Other and No product last (a to e)', async () => {
+    mockGet.mockResolvedValue({
+      ...SUMMARY,
+      by_product: [
+        { product_id: 'ghost', label: 'Ghost product', sales: 5, amount_raw: '500000' },
+        { product_id: 'chat', label: 'Chat completion', sales: 2, amount_raw: '216000' },
+      ],
+      by_product_other: { products: 1, sales: 3, amount_raw: '90000' },
+      without_product: { count: 1, amount_raw: '1000000' },
+    })
+    // The list: chat sold (a), embed is folded into Other, the rest of the list has no row to sell.
+    await renderTab(catalogue({ data: { ...OK, products: OK.products.slice(0, 2) } }))
+    await screen.findByTestId('sales-products-table')
+    const rows = cells()
+    expect(rows.map((row) => row[0])).toEqual([
+      'Ghost productghost',
+      'Chat completionchat',
+      'Embeddingsembed',
+      'Other1 product',
+      'No productPaid, but your seller sent no sale record',
+    ])
+    // (c) a product the list never held: Price, Network "—", and the third Sales status.
+    expect(rows[0]).toEqual(['Ghost productghost', '—', '—', '$0.50', '5', 'Not in your list'])
+    // (b) folded into Other: no answer of its own, so "—" in Revenue and Sales.
+    expect(rows[2].slice(3, 5)).toEqual(['—', '—'])
+    // (d) and (e): last, muted, and "—" in Price, Network and Status.
+    const tail = screen.getAllByTestId(/^sales-products-row-(other|none)$/)
+    expect(tail.map((row) => row.getAttribute('data-testid'))).toEqual(['sales-products-row-other', 'sales-products-row-none'])
+    expect(rows[3]).toEqual(['Other1 product', '—', '—', '$0.09', '3', '—'])
+    expect(rows[4].slice(1)).toEqual(['—', '—', '$1.00', '1', '—'])
+    // The tab's count is the seller's list, which the page owns; these rows do not add to it.
+    expect(rows).toHaveLength(5)
+  })
+
+  it('puts listed products with no sales last, in the list order', async () => {
+    mockGet.mockResolvedValue({ ...SUMMARY, by_product: [{ product_id: 'legacy', label: 'Legacy model', sales: 1, amount_raw: '1000000' }] })
+    await renderTab(
+      catalogue({
+        data: { ...OK, products: [product({ product_id: 'zeta', name: 'Zeta' }), product({ product_id: 'legacy', name: 'Legacy model' }), product({ product_id: 'alpha', name: 'Alpha' })] },
+      }),
+    )
+    await screen.findByTestId('sales-products-table')
+    expect(cells().map((row) => row[0])).toEqual(['Legacy modellegacy', 'Zetazeta', 'Alphaalpha'])
+  })
+
+  it('compares revenue as integers, not floats: two sums a float cannot tell apart still rank', async () => {
+    mockGet.mockResolvedValue({
+      ...SUMMARY,
+      by_product: [
+        { product_id: 'chat', label: 'Chat completion', sales: 1, amount_raw: '9007199254740992' },
+        { product_id: 'embed', label: 'Embeddings', sales: 1, amount_raw: '9007199254740993' },
+      ],
+    })
+    await renderTab(catalogue({ data: { ...OK, products: OK.products.slice(0, 2) } }))
+    await screen.findByTestId('sales-products-table')
+    expect(cells().map((row) => row[0])).toEqual(['Embeddingsembed', 'Chat completionchat'])
+  })
+
+  it('reads a sum with a sub-cent part with 4 decimals in the Revenue cell (#5088)', async () => {
+    mockGet.mockResolvedValue({ ...SUMMARY, by_product: [{ product_id: 'chat', label: 'Chat completion', sales: 2, amount_raw: '13500' }] })
+    await renderTab(catalogue())
+    await screen.findByTestId('sales-products-table')
+    expect(cells()[0][3]).toBe('$0.0135')
+  })
+
+  it('shows skeleton rows while the period loads, as many as the list has products, and ranks the rows when it answers', async () => {
+    let answer: (value: unknown) => void = () => {}
+    mockGet.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)))
+    // Two products: not the fallback count (3), so the count is the list's.
+    await renderTab(catalogue({ data: { ...OK, products: OK.products.slice(1) } }))
+    const loading = screen.getByRole('status', { name: 'Loading sales by product' })
+    expect(within(loading).getAllByTestId('sales-products-skeleton-row')).toHaveLength(2)
+    // Nothing is rendered in the list's own order first.
+    expect(screen.queryAllByTestId(/^sales-products-row-/)).toHaveLength(0)
+    expect(screen.queryByText('Embeddings')).toBeNull()
+    await act(async () => answer(SUMMARY))
+    expect(screen.queryByRole('status', { name: 'Loading sales by product' })).toBeNull()
+    expect(screen.queryAllByTestId('sales-products-skeleton-row')).toHaveLength(0)
+    expect(cells().map((row) => row[0])[0]).toBe('Legacy modellegacy')
+  })
+
+  it('keeps the list in its own order with "—" and a notice when the period could not load, and Try again re-reads', async () => {
+    mockGet.mockReset().mockRejectedValueOnce(new Error('down')).mockResolvedValue(SUMMARY)
+    await renderTab(catalogue())
+    const notice = await screen.findByTestId('sales-products-summary-failed')
+    // Beside a list the notice names what is missing on screen: the two columns.
+    expect(notice.textContent).toContain('Revenue and sales could not load.')
+    expect(notice.compareDocumentPosition(screen.getByTestId('sales-products-table')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    const rows = cells()
+    expect(rows.map((row) => row[0])).toEqual(['Chat completionchat', 'Embeddingsembed', 'Legacy modellegacy'])
+    for (const row of rows) expect(row.slice(3, 5)).toEqual(['—', '—'])
+    // On a phone a row with no answer leads with a plain dash, never "— sales".
+    const phone = screen.getAllByTestId(/^sales-products-phone-row-/).map((row) => row.textContent ?? '')
+    expect(phone[0]).toContain('— · 0.018 USDC · Base · chat')
+    for (const text of phone) expect(text).not.toContain('— sale')
+    await userEvent.click(within(notice).getByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(screen.queryByTestId('sales-products-summary-failed')).toBeNull())
+    expect(mockGet).toHaveBeenCalledTimes(2)
+    expect(cells().map((row) => row[0])[0]).toBe('Legacy modellegacy')
+  })
+
+  it('says a failed period read with no list is a notice, not a table', async () => {
+    mockGet.mockReset().mockRejectedValue(new Error('down'))
+    await renderTab(catalogue({ data: NONE }))
+    const notice = await screen.findByTestId('sales-products-summary-failed')
+    // With no list there are no columns to name: the notice says what the card would have shown.
+    expect(notice.textContent).toContain('Sales by product could not load.')
+    expect(screen.queryByTestId('sales-products-table')).toBeNull()
+  })
+
+  it('keeps the product list warning first on the tab, above the table', async () => {
     await renderTab(catalogue({ data: { ...OK, last_read_status: 'unreachable' } }))
-    const card = await screen.findByTestId('sales-by-product')
+    const table = await screen.findByTestId('sales-products-table')
     const notice = screen.getByTestId('sales-products-unreachable')
-    // The warning dot on the tab points here, so the reason is read before the revenue table.
-    expect(notice.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(card.compareDocumentPosition(screen.getByTestId('sales-products-table')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    // The card under the notice is By product, so the notice says which list it means.
+    expect(notice.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(notice.textContent).toContain('The product list is from the last good read, and sales keep counting.')
     expect(notice.textContent).not.toContain('This list')
   })
@@ -297,69 +511,75 @@ describe('the By product card (#5137)', () => {
     expect(screen.queryByText(/The product list is from the last good read/)).toBeNull()
   })
 
-  it('keeps the folded Other line and No product, which are not in the product list', async () => {
-    mockGet.mockResolvedValue({
-      ...SUMMARY,
-      by_product_other: { products: 2, sales: 4, amount_raw: '100000' },
-      without_product: { count: 1, amount_raw: '1000000' },
-    })
-    await renderTab(catalogue())
-    const card = await screen.findByTestId('sales-by-product')
-    expect(within(card).getAllByText('Other').length).toBeGreaterThan(0)
-    expect(within(card).getAllByText('2 products').length).toBeGreaterThan(0)
-    expect(within(card).getAllByText('No product').length).toBeGreaterThan(0)
-    // The No product line counts payments, not sales.
-    expect(card.textContent).not.toMatch(/No product[^$]*1 sale/)
-  })
-
-  it('is absent when the period has no line, and the product list is still there', async () => {
-    mockGet.mockResolvedValue({ ...SUMMARY, by_product: [] })
-    await renderTab(catalogue())
-    await screen.findByTestId('sales-products-table')
-    expect(screen.queryByTestId('sales-by-product')).toBeNull()
-    expect(screen.queryByTestId('sales-by-product-skeleton')).toBeNull()
-    expect(screen.queryByText('By product')).toBeNull()
-  })
-
-  it('shows a skeleton while the period loads, and a retry when it could not load', async () => {
-    let fail: (reason: Error) => void = () => {}
-    mockGet.mockImplementationOnce(() => new Promise((_resolve, reject) => (fail = reject)))
-    await renderTab(catalogue())
-    expect(screen.getByRole('status', { name: 'Loading sales by product' })).toBeTruthy()
-    // The product list does not wait for the period.
-    expect(screen.getByTestId('sales-products-table')).toBeTruthy()
-    await act(async () => fail(new Error('down')))
-    const error = await screen.findByTestId('sales-by-product-error')
-    expect(error.textContent).toContain('Sales by product could not load')
-    await userEvent.click(within(error).getByRole('button', { name: 'Try again' }))
-    expect(await screen.findByTestId('sales-by-product')).toBeTruthy()
-  })
-
-  it('reads the whole period, unfiltered: the summary read carries no filter parameter', async () => {
-    await renderTab(catalogue())
-    await screen.findByTestId('sales-by-product')
-    expect(mockGet.mock.calls.map((c) => String(c[0]))).toEqual(['/merchant-sales/summary?from=2026-10-19&to=2026-11-17'])
-  })
-
   it('reads in the display currency from the summary rate', async () => {
     mockGet.mockResolvedValue({ ...SUMMARY, usdc_rates: { usd: 0.5, eur: 0.92, sek: 10 } })
     render(<SalesProductsTab catalogue={catalogue()} range={RANGE} currency="SEK" chainId={8453} onOpenSetup={vi.fn()} />)
-    const card = await screen.findByTestId('sales-by-product')
+    const table = await screen.findByTestId('sales-products-table')
     const fmt = (v: number) => new Intl.NumberFormat('sv-SE', { style: 'currency', currency: 'SEK' }).format(v)
-    expect(card.textContent).toContain(fmt(10))
-    expect(card.textContent).not.toContain('≈')
+    await waitFor(() => expect(table.textContent).toContain(fmt(10)))
+    expect(table.textContent).not.toContain('≈')
   })
 
-  it('shows no By product card in any state while the account has never been paid: no skeleton, no error card', async () => {
-    mockGet.mockReset().mockRejectedValue(new Error('down'))
+  it('leaves first run as it was: no Revenue column, no sold-only rows, no skeleton, no notice', async () => {
+    mockGet.mockReset().mockResolvedValue({
+      ...SUMMARY,
+      by_product: [...SUMMARY.by_product, { product_id: 'ghost', label: 'Ghost product', sales: 5, amount_raw: '500000' }],
+    })
     render(
       <SalesProductsTab catalogue={catalogue()} range={RANGE} currency="USD" chainId={8453} byProduct={false} onOpenSetup={vi.fn()} />,
     )
-    expect(screen.queryByTestId('sales-by-product-skeleton')).toBeNull()
+    expect(screen.queryByRole('status', { name: 'Loading sales by product' })).toBeNull()
     await act(async () => {})
-    expect(screen.queryByTestId('sales-by-product-error')).toBeNull()
-    expect(screen.queryByTestId('sales-by-product')).toBeNull()
-    expect(screen.getByTestId('sales-products-tab')).toBeTruthy()
+    expect(headers()).toEqual(['Product', 'Price', 'Network', 'Sales, 30 days', 'Status'])
+    // The list in its own order, a product the list never held not among them.
+    expect(cells().map((row) => row[0])).toEqual(['Chat completionchat', 'Embeddingsembed', 'Legacy modellegacy'])
+    expect(screen.queryByText('Ghost product')).toBeNull()
+    expect(screen.queryByTestId('sales-products-summary-failed')).toBeNull()
+    // The phone line keeps its first-run order (id, then count) and the price trails.
+    const phone = screen.getAllByTestId(/^sales-products-phone-row-/).map((row) => row.textContent ?? '')
+    expect(phone[0]).toContain('chat · 12 sales')
+    expect(phone[0]).toContain('0.018 USDC')
+    expect(phone[0]).not.toContain('$')
+  })
+
+  it('shows nothing sold in first run when the list is absent, and no notice when the read fails', async () => {
+    mockGet.mockReset().mockRejectedValue(new Error('down'))
+    render(<SalesProductsTab catalogue={catalogue({ data: NONE })} range={RANGE} currency="USD" chainId={8453} byProduct={false} onOpenSetup={vi.fn()} />)
+    await act(async () => {})
+    expect(screen.getByTestId('sales-products-none')).toBeTruthy()
+    expect(screen.queryByTestId('sales-products-table')).toBeNull()
+    expect(screen.queryByTestId('sales-products-summary-failed')).toBeNull()
+  })
+
+  it('agrees with Analytics’ By product card on the revenue text and count of every line, from one summary', async () => {
+    const summary = {
+      ...SUMMARY,
+      by_product: [
+        { product_id: 'chat', label: 'Chat completion', sales: 2, amount_raw: '13500' },
+        { product_id: 'embed', label: 'Embeddings', sales: 3, amount_raw: '840000' },
+      ],
+      by_product_other: { products: 2, sales: 4, amount_raw: '100000' },
+      without_product: { count: 1, amount_raw: '1000000' },
+    }
+    mockGet.mockResolvedValue(summary)
+    render(
+      <>
+        <SalesProductsTab catalogue={catalogue({ data: { ...OK, products: OK.products.slice(0, 2) } })} range={RANGE} currency="USD" chainId={8453} onOpenSetup={vi.fn()} />
+        <RevenueSection range={RANGE} currency="USD" chainId={8453} />
+      </>,
+    )
+    const analytics = await screen.findByTestId('analytics-revenue-by-product')
+    await screen.findAllByTestId(/^sales-products-row-/)
+    const byName = (rows: HTMLElement[], revenueAt: number, countAt: number) =>
+      new Map(rows.map((row) => {
+        const tds = within(row).getAllByRole('cell')
+        return [(within(tds[0]).getAllByText(/./)[0].textContent ?? '').trim(), [tds[revenueAt].textContent, tds[countAt].textContent]] as const
+      }))
+    const theirs = byName(within(analytics).getAllByRole('row').slice(1), 1, 2)
+    const ours = byName(screen.getAllByTestId(/^sales-products-row-/), 3, 4)
+    expect(theirs.size).toBe(4)
+    for (const [name, figures] of theirs) expect(ours.get(name), name).toEqual(figures)
+    expect(ours.get('Chat completion')?.[0]).toBe('$0.0135')
   })
 })
 

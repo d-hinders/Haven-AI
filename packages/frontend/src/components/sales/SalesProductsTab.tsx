@@ -14,6 +14,7 @@ import NetworkPill from '@/components/NetworkPill'
 import { NoticeRow } from '@/components/haven/NoticeRow'
 import { useMerchantServicesContext } from '@/context/MerchantServicesContext'
 import { useSalesSummary, type UseSalesSummaryResult } from '@/hooks/useSalesSummary'
+import { Skeleton } from '@/components/ui/Skeleton'
 import type { UseMerchantCatalogueResult } from '@/hooks/useMerchantCatalogue'
 import { resolveChainOrNull } from '@/lib/chains'
 import { formatDateTime, timeAgo, truncate } from '@/lib/format'
@@ -22,7 +23,7 @@ import {
   catalogueChainId,
   catalogueHost,
   catalogueView,
-  productLines,
+  productTableRows,
   salesRangeDays,
   usdcExactText,
   type SalesCatalogue,
@@ -30,9 +31,8 @@ import {
   type SalesCurrency,
   type SalesDayRange,
   type SalesMoney,
-  type SalesSummary,
+  type ProductTableRow,
 } from '@/lib/sales'
-import { SalesBreakdownCard } from './SalesBreakdownCard'
 import { SalesCardLoading } from './SalesCardLoading'
 
 const CELL = 'px-4 py-3'
@@ -56,14 +56,6 @@ export function mismatchText(
       ? `Its product list says payments go to ${truncate(catalogue.document_pay_to)} on ${theirs}, not to ${account.name} on ${ours}.`
       : 'Its product list names a different receiving address or network.'
   return `${where} Haven isn’t using the product list from that address until the two match. Update the payment address and network in your seller.`
-}
-
-/** Sales per product in the period, from the summary's by-product lines; "—" when the summary has no answer for it. */
-function salesCount(summary: SalesSummary | null, productId: string): string {
-  if (summary === null) return '—'
-  const line = summary.by_product.find((p) => p.product_id === productId)
-  if (line) return String(line.sales)
-  return summary.by_product_other.products > 0 ? '—' : '0'
 }
 
 /** The freshness line in `Card.Header`'s actions slot (design-system § Card header freshness line). */
@@ -101,101 +93,274 @@ function ProductStatus({ product }: { product: SalesCatalogueProduct }) {
   )
 }
 
+/** The Status cell: the list's own answer for a listed product, "Not in your list" for one that sold without ever being in it, "—" on the folded lines. */
+function RowStatus({ row }: { row: ProductTableRow }) {
+  if (row.kind === 'listed' && row.product) return <ProductStatus product={row.product} />
+  if (row.kind === 'unlisted') {
+    return <StatusBadge tone={SALES_STATUS.not_in_list.tone}>{SALES_STATUS.not_in_list.label}</StatusBadge>
+  }
+  return <span className="text-sm text-[var(--v2-ink-3)]">—</span>
+}
+
+/** The rows' shape in each state of the one summary read (#5188). */
+type RevenueState = 'off' | 'loading' | 'failed' | 'ready'
+
+const DASH = '—'
+
+/** A numeric header or cell keeps to one line (#4400): the Product column absorbs a narrow table. */
+const nowrap = (text: string) => <span className="whitespace-nowrap">{text}</span>
+const SKELETON_FALLBACK_ROWS = 3
+
+function rowNameInk(row: ProductTableRow): string {
+  const dim = row.muted || (row.product !== undefined && !row.product.offered)
+  return dim ? 'text-[var(--v2-ink-3)]' : 'text-[var(--v2-ink)]'
+}
+
+function networkText(product: SalesCatalogueProduct): string {
+  const id = catalogueChainId(product.network)
+  return (id !== undefined ? chainName(id) : null) ?? product.network
+}
+
+/**
+ * The summary read failed: the list stays in its own order with "—" for revenue
+ * and sales, and this one line says why, with the retry (#5188).
+ */
+function SummaryFailedNotice({ onRetry, withList }: { onRetry: () => void; withList: boolean }) {
+  return (
+    <div className="px-5 py-4" data-testid="sales-products-summary-failed">
+      <NoticeRow
+        action={
+          <Button variant="ghost" size="sm" onClick={onRetry}>
+            Try again
+          </Button>
+        }
+      >
+        <strong className="font-semibold text-[var(--v2-ink)]">
+          {/* Beside a list, what is missing is two columns; no heading on screen says "Sales by product". */}
+          {withList ? 'Revenue and sales could not load.' : 'Sales by product could not load.'}
+        </strong>{' '}
+        Your payments are unchanged.
+      </NoticeRow>
+    </div>
+  )
+}
+
+/**
+ * The one Products table (#5188): the seller's list with what each product
+ * sold, ranked by revenue (`productTableRows`). `products` null is no list to
+ * show (no address, a failed or empty read): only what sold, as Product |
+ * Revenue | Sales. `revenue` false is first run: the list as it was before
+ * #5188, in its own order, with no Revenue column and no wait on the summary.
+ */
 function ProductsTable({
   products,
   summary,
+  money,
   days,
   dimmed,
+  revenue,
 }: {
-  products: SalesCatalogueProduct[]
-  summary: SalesSummary | null
+  products: SalesCatalogueProduct[] | null
+  summary: UseSalesSummaryResult
+  money: SalesMoney
   days: number
   dimmed: boolean
+  revenue: boolean
 }) {
-  return (
-    <div className={dimmed ? 'opacity-75' : undefined} data-testid="sales-products-table">
-      <div className="hidden lg:block">
-        <Table>
-          <Table.Head collapseWhenNarrow={false}>
-            <tr>
-              <Table.HeaderCell align="left">Product</Table.HeaderCell>
-              <Table.HeaderCell align="right">Price</Table.HeaderCell>
-              <Table.HeaderCell align="left">Network</Table.HeaderCell>
-              <Table.HeaderCell align="right">{`Sales, ${days} days`}</Table.HeaderCell>
-              <Table.HeaderCell align="left">Status</Table.HeaderCell>
-            </tr>
-          </Table.Head>
-          <Table.Body>
-            {products.map((product) => {
-              const chainId = catalogueChainId(product.network)
-              return (
-                <tr
-                  key={product.product_id}
-                  className="transition-colors duration-150 hover:bg-[var(--v2-surface-hover)]"
-                >
-                  <td className={CELL}>
-                    <span className="inline-flex flex-col">
-                      <span className={`text-sm font-medium ${product.offered ? 'text-[var(--v2-ink)]' : 'text-[var(--v2-ink-3)]'}`}>
-                        {product.name ?? product.product_id}
-                      </span>
-                      {product.name ? (
-                        <span className="font-mono text-xs text-[var(--v2-ink-3)]">{product.product_id}</span>
-                      ) : null}
-                    </span>
-                  </td>
-                  <td className={`${CELL} text-right`}>
-                    <span className="v2-tabular text-sm font-medium text-[var(--v2-ink)]">{usdcExactText(product.price_atomic)}</span>
-                  </td>
-                  <td className={CELL}>
-                    {chainId !== undefined ? (
-                      <NetworkPill chainId={chainId} />
-                    ) : (
-                      <span className="text-xs text-[var(--v2-ink-3)]">{product.network}</span>
-                    )}
-                  </td>
-                  <td className={`${CELL} text-right`}>
-                    <span className="v2-tabular text-sm text-[var(--v2-ink-2)]">{salesCount(summary, product.product_id)}</span>
-                  </td>
-                  <td className={CELL}>
-                    <ProductStatus product={product} />
-                  </td>
-                </tr>
-              )
-            })}
-          </Table.Body>
-        </Table>
-      </div>
+  const withList = products !== null
+  const state: RevenueState = !revenue
+    ? 'off'
+    : summary.loading
+      ? 'loading'
+      : summary.failed || summary.data === null
+        ? 'failed'
+        : 'ready'
+  // Nothing sold and nothing to list: no table, and no card around one.
+  if (!withList && state === 'failed') return <SummaryFailedNotice onRetry={summary.refetch} withList={false} />
 
-      <div className="divide-y divide-[var(--v2-table-row-border)] lg:hidden">
-        {products.map((product) => {
-          const count = salesCount(summary, product.product_id)
-          return (
-            <div key={product.product_id} className="px-4 py-3">
-              <Row
-                title={<span className={`truncate ${product.offered ? '' : 'text-[var(--v2-ink-3)]'}`}>{product.name ?? product.product_id}</span>}
-                subtitle={
-                  <span className="v2-tabular">
-                    {product.name ? <span className="font-mono">{product.product_id}</span> : null}
-                    {product.name ? ' · ' : null}
-                    {count} {count === '1' ? 'sale' : 'sales'}
-                  </span>
-                }
-                trailing={
-                  // The badge sits under the price, never in the truncating subtitle.
-                  <span className="flex flex-col items-end gap-1">
-                    <span className="v2-tabular text-sm font-medium text-[var(--v2-ink)]">{usdcExactText(product.price_atomic)}</span>
-                    {product.offered ? null : (
-                      <StatusBadge tone={SALES_STATUS.no_longer_offered.tone}>{SALES_STATUS.no_longer_offered.label}</StatusBadge>
-                    )}
-                  </span>
-                }
-                density="flush"
-              />
-            </div>
-          )
-        })}
+  const showRevenue = state !== 'off'
+  const all = productTableRows(products, state === 'ready' || state === 'off' ? summary.data : null, money)
+  const rows =
+    state === 'off'
+      ? all.filter((row) => row.kind === 'listed').sort((a, b) => (a.listIndex ?? 0) - (b.listIndex ?? 0))
+      : all
+  if (!withList && rows.length === 0) return null
+
+  const skeletonCount = products && products.length > 0 ? products.length : SKELETON_FALLBACK_ROWS
+  const loading = state === 'loading'
+  const dash = <span className="text-sm text-[var(--v2-ink-3)]">{DASH}</span>
+
+  return (
+    <>
+      {state === 'failed' ? <SummaryFailedNotice onRetry={summary.refetch} withList={withList} /> : null}
+      <div
+        className={dimmed ? 'opacity-75' : undefined}
+        data-testid="sales-products-table"
+        {...(loading ? { role: 'status', 'aria-busy': true, 'aria-label': 'Loading sales by product' } : {})}
+      >
+        <div className="hidden lg:block">
+          <Table>
+            <Table.Head collapseWhenNarrow={false}>
+              <tr>
+                <Table.HeaderCell align="left">Product</Table.HeaderCell>
+                {withList ? <Table.HeaderCell align="right">{nowrap('Price')}</Table.HeaderCell> : null}
+                {withList ? <Table.HeaderCell align="left">Network</Table.HeaderCell> : null}
+                {showRevenue ? <Table.HeaderCell align="right">{nowrap('Revenue')}</Table.HeaderCell> : null}
+                <Table.HeaderCell align="right">{nowrap(`Sales, ${days} days`)}</Table.HeaderCell>
+                {withList ? <Table.HeaderCell align="left">Status</Table.HeaderCell> : null}
+              </tr>
+            </Table.Head>
+            <Table.Body>
+              {loading
+                ? Array.from({ length: skeletonCount }, (_, index) => (
+                    <tr key={index} data-testid="sales-products-skeleton-row">
+                      {Array.from({ length: 3 + (withList ? 3 : 0) }, (_, cell) => (
+                        <td key={cell} className={CELL}>
+                          <Skeleton variant="text" className="h-4 w-full" />
+                        </td>
+                      ))}
+                    </tr>
+                  ))
+                : rows.map((row) => {
+                    const chainId = row.product ? catalogueChainId(row.product.network) : undefined
+                    return (
+                      <tr
+                        key={row.key}
+                        data-testid={`sales-products-row-${row.kind}`}
+                        className="transition-colors duration-150 hover:bg-[var(--v2-surface-hover)]"
+                      >
+                        <td className={CELL}>
+                          <span className="inline-flex flex-col">
+                            <span className={`text-sm font-medium ${rowNameInk(row)}`}>{row.name}</span>
+                            {row.detail ? (
+                              <span className={`text-xs text-[var(--v2-ink-3)] ${row.kind === 'listed' || row.kind === 'unlisted' ? 'font-mono' : ''}`}>
+                                {row.detail}
+                              </span>
+                            ) : null}
+                          </span>
+                        </td>
+                        {withList ? (
+                          <td className={`${CELL} text-right`}>
+                            {row.product ? (
+                              <span className="v2-tabular whitespace-nowrap text-sm font-medium text-[var(--v2-ink)]">{usdcExactText(row.product.price_atomic)}</span>
+                            ) : (
+                              dash
+                            )}
+                          </td>
+                        ) : null}
+                        {withList ? (
+                          <td className={CELL}>
+                            {row.product ? (
+                              chainId !== undefined ? (
+                                <NetworkPill chainId={chainId} />
+                              ) : (
+                                <span className="text-xs text-[var(--v2-ink-3)]">{row.product.network}</span>
+                              )
+                            ) : (
+                              dash
+                            )}
+                          </td>
+                        ) : null}
+                        {showRevenue ? (
+                          <td className={`${CELL} text-right`}>
+                            {row.revenue === null ? (
+                              dash
+                            ) : (
+                              <span className={`v2-tabular whitespace-nowrap text-sm ${row.muted ? 'text-[var(--v2-ink-3)]' : 'font-medium text-[var(--v2-ink)]'}`}>
+                                {row.revenue}
+                              </span>
+                            )}
+                          </td>
+                        ) : null}
+                        <td className={`${CELL} text-right`}>
+                          {row.count === null ? (
+                            dash
+                          ) : (
+                            <span className={`v2-tabular whitespace-nowrap text-sm ${row.muted ? 'text-[var(--v2-ink-3)]' : 'text-[var(--v2-ink-2)]'}`}>
+                              {row.count}
+                            </span>
+                          )}
+                        </td>
+                        {withList ? (
+                          <td className={CELL}>
+                            <RowStatus row={row} />
+                          </td>
+                        ) : null}
+                      </tr>
+                    )
+                  })}
+            </Table.Body>
+          </Table>
+        </div>
+
+        <div className="divide-y divide-[var(--v2-table-row-border)] lg:hidden">
+          {loading
+            ? Array.from({ length: skeletonCount }, (_, index) => (
+                <div key={index} className="space-y-2 px-4 py-3">
+                  <Skeleton variant="text" className="h-4 w-1/2" />
+                  <Skeleton variant="text" className="h-3 w-3/4" />
+                </div>
+              ))
+            : rows.map((row) => {
+                const count = row.count === null ? null : `${row.count} ${row.count === 1 ? row.countNoun : `${row.countNoun}s`}`
+                // No answer for the row (folded into Other, or the period could not load): a plain dash.
+                const countText = count ?? DASH
+                // With revenue the count leads: the line truncates, and the id is
+                // the part a phone can lose. First run keeps its line: id, then count.
+                const detail = (
+                  showRevenue
+                    ? [
+                        countText,
+                        row.product ? usdcExactText(row.product.price_atomic) : null,
+                        row.product ? networkText(row.product) : null,
+                        row.detail,
+                      ]
+                    : [row.detail, countText]
+                ).filter((part): part is string => part !== null && part !== undefined)
+                const isId = row.detail !== undefined && (row.kind === 'listed' || row.kind === 'unlisted')
+                const idIndex = !isId ? -1 : showRevenue ? detail.length - 1 : 0
+                return (
+                  <div key={row.key} className="px-4 py-3" data-testid={`sales-products-phone-row-${row.kind}`}>
+                    <Row
+                      title={<span className={`truncate ${row.muted || (row.product && !row.product.offered) ? 'text-[var(--v2-ink-3)]' : ''}`}>{row.name}</span>}
+                      subtitle={
+                        <span className="v2-tabular">
+                          {detail.map((part, index) => (
+                            // The separator stays outside the mono span, or it renders with wide gaps.
+                            <span key={index}>
+                              {index > 0 ? ' · ' : null}
+                              <span className={index === idIndex ? 'font-mono' : undefined}>{part}</span>
+                            </span>
+                          ))}
+                        </span>
+                      }
+                      trailing={
+                        // The badge sits under the figure, never in the truncating subtitle.
+                        <span className="flex flex-col items-end gap-1">
+                          {(() => {
+                            const figure = showRevenue ? row.revenue : row.product ? usdcExactText(row.product.price_atomic) : null
+                            if (figure === null) return dash
+                            return (
+                              <span className={`v2-tabular whitespace-nowrap text-sm ${row.muted ? 'text-[var(--v2-ink-3)]' : 'font-medium text-[var(--v2-ink)]'}`}>
+                                {figure}
+                              </span>
+                            )
+                          })()}
+                          {row.product?.offered === false ? (
+                            <StatusBadge tone={SALES_STATUS.no_longer_offered.tone}>{SALES_STATUS.no_longer_offered.label}</StatusBadge>
+                          ) : row.kind === 'unlisted' && withList ? (
+                            <StatusBadge tone={SALES_STATUS.not_in_list.tone}>{SALES_STATUS.not_in_list.label}</StatusBadge>
+                          ) : null}
+                        </span>
+                      }
+                      density="flush"
+                    />
+                  </div>
+                )
+              })}
+        </div>
       </div>
-    </div>
+    </>
   )
 }
 
@@ -209,9 +374,9 @@ interface ProductListWarning {
 /**
  * The warning a product list that needs attention carries: the same states that
  * put the warning dot on the Products tab. It renders FIRST on the tab, above
- * the By product card (#5137), so whoever follows the dot reads the reason
- * before anything else; it says "the product list" because the card under it
- * is no longer the list.
+ * the table, so whoever follows the dot reads the reason before anything else;
+ * it says "the product list" because the table under it also carries what sold
+ * (#5188).
  */
 function productListWarning(
   data: SalesCatalogue | null,
@@ -263,73 +428,24 @@ function productListWarning(
   return warning ? { view, ...warning } : null
 }
 
-const BY_PRODUCT_DESCRIPTION = 'What sold, ranked by revenue.'
-
-/**
- * The By product card (#5137), moved here whole from the Overview tab: the
- * period's products by revenue, the folded "Other" line and "No product". It
- * reads the period summary, not the product list, so it renders above the list
- * in every state the list can be in — a seller with no product list still sees
- * what sold. With no line in the period it is absent.
- */
-function ByProduct({ summary, money }: { summary: UseSalesSummaryResult; money: SalesMoney }) {
-  if (summary.loading) {
-    return (
-      <SalesCardLoading
-        title="By product"
-        description={BY_PRODUCT_DESCRIPTION}
-        label="Loading sales by product"
-        testId="sales-by-product-skeleton"
-      />
-    )
-  }
-  if (summary.failed || summary.data === null) {
-    return (
-      <Card hover={false} className="overflow-hidden">
-        <Card.Header as="h2" title="By product" description={BY_PRODUCT_DESCRIPTION} />
-        <div className="p-5" data-testid="sales-by-product-error">
-          <EmptyState
-            bare
-            title="Sales by product could not load"
-            body="Your payments are unchanged."
-            action={
-              <Button variant="ghost" size="sm" onClick={summary.refetch}>
-                Try again
-              </Button>
-            }
-          />
-        </div>
-      </Card>
-    )
-  }
-  const lines = productLines(summary.data, money)
-  if (lines.length === 0) return null
-  return (
-    <SalesBreakdownCard
-      testId="sales-by-product"
-      title="By product"
-      description={BY_PRODUCT_DESCRIPTION}
-      nameHeader="Product"
-      countHeader="Sales"
-      countNoun="sale"
-      lines={lines}
-    />
-  )
-}
-
 /**
  * The Products tab (#4900, approved on #4894; seller-neutral copy and the 404
  * case by #4985): the product list Haven read from the seller's discovery
- * document, prices in exact USDC (a token surface), the network, how each
- * product sold in the page's period, and whether the seller still offers it.
+ * document, prices in exact USDC (a token surface), the network, what each
+ * product sold in the page's period and whether the seller still offers it.
  * Haven does not edit products; the owner changes them in the seller.
  *
- * Above the list, the By product card (#5137): what sold in the period, from
- * the summary read. That ONE read, unfiltered, feeds the card and the list's
- * sales column, so the two agree. It is live once the account has been paid
- * (as the Overview's is, #5012), so a new payment appears without a reload; in
- * first run there is no card and the read is not live. The Overview list's
- * filters stay in the URL across a tab switch and do nothing here.
+ * **One table** (#5188, reversing #5137's separate By product card): the list
+ * and what sold are the same rows, ranked by revenue, with a product that sold
+ * but was never in the list as a row of its own ("Not in your list") and the
+ * folded "Other" and "No product" lines last. That ONE summary read,
+ * unfiltered, feeds the Revenue and Sales cells, so they agree with Analytics'
+ * By product card. It is live once the account has been paid (as the
+ * Overview's is, #5012), so a new payment appears without a reload; in first
+ * run (`byProduct` false) there is no Revenue column, no wait and no live
+ * re-read. With no list to show (no address, a failed or empty read) the same
+ * table carries only what sold. The Overview list's filters stay in the URL
+ * across a tab switch and do nothing here.
  *
  * States, from the one catalogue read: no address saved (a bare empty state
  * pointing to Setup); a good list; a mismatch (the seller's document names
@@ -352,6 +468,7 @@ export function SalesProductsTab({
   currency,
   chainId,
   byProduct = true,
+  pending = false,
   onOpenSetup,
 }: {
   catalogue: UseMerchantCatalogueResult
@@ -361,10 +478,16 @@ export function SalesProductsTab({
   chainId: number | null
   /**
    * False in first run and while the ever-paid read is loading. In first run the tab
-   * is as it was before #5137: no By product card in any state (no skeleton,
-   * no could-not-load card) and no live re-read.
+   * is as it was before #5137: no Revenue column, no sold-only rows, no skeleton
+   * wait, no notice, and no live re-read.
    */
   byProduct?: boolean
+  /**
+   * True while the page does not yet know whether the account was ever paid
+   * (#5188). The card shows its loading state until it does, so a direct open
+   * of the tab never draws the list in its own order and then ranks it.
+   */
+  pending?: boolean
   onOpenSetup: () => void
 }) {
   const { merchantAccount } = useMerchantServicesContext()
@@ -388,22 +511,32 @@ export function SalesProductsTab({
           </NoticeRow>
         </div>
       ) : null}
-      {byProduct ? <ByProduct summary={summary} money={money} /> : null}
-      <ProductList catalogue={catalogue} range={range} summary={summary.data} onOpenSetup={onOpenSetup} />
+      <ProductList catalogue={catalogue} range={range} summary={summary} money={money} revenue={byProduct} pending={pending} onOpenSetup={onOpenSetup} />
     </div>
   )
 }
 
-/** The product list card in each of its states (unchanged by #5137; the tab above owns the wrapper and the summary read). */
+/**
+ * The product list card in each of its states (the tab above owns the wrapper
+ * and the summary read). Where there is no list to show, the same table
+ * carries what sold: under the empty state inside the card, or in a card of its
+ * own when the list is loading or could not load (#5188).
+ */
 function ProductList({
   catalogue,
   range,
   summary,
+  money,
+  revenue,
+  pending,
   onOpenSetup,
 }: {
   catalogue: UseMerchantCatalogueResult
   range: SalesDayRange
-  summary: SalesSummary | null
+  summary: UseSalesSummaryResult
+  money: SalesMoney
+  revenue: boolean
+  pending: boolean
   onOpenSetup: () => void
 }) {
   const [readError, setReadError] = useState<string | null>(null)
@@ -417,21 +550,46 @@ function ProductList({
 
   const { data, loading, failed } = catalogue
 
+  // What sold, with no list beside it. Absent in first run (`revenue` false).
+  const soldOnly = revenue ? (
+    <ProductsTable products={null} summary={summary} money={money} days={days} dimmed={false} revenue />
+  ) : null
+  // A card of its own only when there is something to say: a table of sold rows or the failed notice.
+  const soldOnlyCard =
+    revenue && !summary.loading && (summary.failed || summary.data === null || productTableRows(null, summary.data, money).length > 0) ? (
+      <div data-testid="sales-products-sold-only">
+        <Card hover={false} className="overflow-hidden">
+          <Card.Header as="h2" title="Sales by product" description="What sold in this period, ranked by revenue." />
+          {soldOnly}
+        </Card>
+      </div>
+    ) : null
+
+  if (pending) return <SalesCardLoading title="Products" description={DESCRIPTION} label="Loading products" />
+
   if (loading && data === null) {
-    return <SalesCardLoading title="Products" description={DESCRIPTION} label="Loading products" />
+    return (
+      <>
+        <SalesCardLoading title="Products" description={DESCRIPTION} label="Loading products" />
+        {soldOnlyCard}
+      </>
+    )
   }
 
   if (failed || data === null) {
     return (
-      <EmptyState
-        title="Products could not load"
-        body="Your payments are unchanged."
-        action={
-          <Button variant="ghost" size="sm" onClick={catalogue.reload}>
-            Try again
-          </Button>
-        }
-      />
+      <>
+        <EmptyState
+          title="Products could not load"
+          body="Your payments are unchanged."
+          action={
+            <Button variant="ghost" size="sm" onClick={catalogue.reload}>
+              Try again
+            </Button>
+          }
+        />
+        {soldOnlyCard}
+      </>
     )
   }
 
@@ -455,6 +613,7 @@ function ProductList({
             }
           />
         </div>
+        {soldOnly}
       </Card>
     )
   }
@@ -474,7 +633,14 @@ function ProductList({
           </div>
         ) : null}
         {data.products.length > 0 ? (
-          <ProductsTable products={data.products} summary={summary} days={days} dimmed={view === 'mismatch'} />
+          <ProductsTable
+            products={data.products}
+            summary={summary}
+            money={money}
+            days={days}
+            dimmed={view === 'mismatch'}
+            revenue={revenue}
+          />
         ) : view === 'ok' || view === 'never' ? (
           <div className="p-5" data-testid="sales-products-empty">
             <EmptyState
@@ -490,6 +656,7 @@ function ProductList({
             />
           </div>
         ) : null}
+        {data.products.length === 0 ? soldOnly : null}
       </Card>
     </>
   )

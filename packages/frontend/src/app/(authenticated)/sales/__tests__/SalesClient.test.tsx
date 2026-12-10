@@ -10,7 +10,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
  * hooks, the paging, the formatters, the ledger row — so one fixture can prove
  * the claim the issue makes: the tiles, the breakdowns and the rows describe
  * the SAME period and agree with each other. Since #5137 the breakdowns live
- * on their own tabs (By product on Products, By payer on Payers), so a test
+ * on their own tabs (what sold in the one Products table since #5188, By payer
+ * on Payers), so a test
  * that compares them with the Overview opens each tab in turn (`openTab`) on
  * the same fixture. The shell's merchant-services
  * setting is the one context the page may read; it is mocked as the shell
@@ -184,6 +185,18 @@ const NO_KIT = {
   document_pay_to: null,
   document_updated: null,
   products: [],
+}
+
+/** A catalogue with one listed product (chat), for the Products table beside a real list. */
+const KIT = {
+  ...NO_KIT,
+  deployment_url: 'https://inference.example.com',
+  last_read_status: 'ok',
+  last_read_at: '2026-11-17T12:00:00.000Z',
+  document_network: 'eip155:8453',
+  products: [
+    { product_id: 'chat', name: 'Chat completion', description: null, route: 'POST /v1/chat', model: null, price_atomic: '18000', network: 'eip155:8453', output_token_cap: null, offered: true, removed_at: null },
+  ],
 }
 
 interface Scenario {
@@ -408,9 +421,9 @@ describe('the Overview, from one fixture', () => {
     expect(summaryLine.textContent).toContain('Revenue $2.14')
     expect(screen.getAllByTestId('sales-ledger')[0].textContent).toContain('Chat completion')
 
-    // By product, on the Products tab (#5137): the lines add up to the Revenue tile ($0.84 + $0.30 + $1.00).
+    // What sold, in the Products table (#5188): the lines add up to the Revenue tile ($0.84 + $0.30 + $1.00).
     await openTab('products')
-    const byProduct = await screen.findByTestId('sales-by-product')
+    const byProduct = await screen.findByTestId('sales-products-table')
     for (const text of ['Chat completion', 'Embeddings', 'No product', '$0.84', '$0.30', '$1.00']) {
       expect(within(byProduct).getAllByText(text).length).toBeGreaterThan(0)
     }
@@ -433,7 +446,9 @@ describe('the Overview, from one fixture', () => {
     expect(within(overview).getByTestId('sales-tiles')).toBeTruthy()
     expect(within(overview).getByTestId('sales-by-day')).toBeTruthy()
     expect(within(overview).getByTestId('sales-payments')).toBeTruthy()
-    expect(screen.queryByTestId('sales-by-product')).toBeNull()
+    // Neither breakdown is on the Overview: the Products table and the Payers card belong to their tabs.
+    expect(screen.queryByTestId('sales-products-tab')).toBeNull()
+    expect(screen.queryByTestId('sales-products-table')).toBeNull()
     expect(screen.queryByTestId('sales-by-payer')).toBeNull()
     expect(screen.queryByText('By product')).toBeNull()
     expect(screen.queryByText('By payer')).toBeNull()
@@ -507,7 +522,7 @@ describe('the Overview, from one fixture', () => {
     await screen.findByTestId('sales-tiles')
     expect((await screen.findByRole('link', { name: 'Transactions' })).getAttribute('href')).toBe('/transactions')
     await openTab('products')
-    const byProduct = await screen.findByTestId('sales-by-product')
+    const byProduct = await screen.findByTestId('sales-products-table')
     expect(within(byProduct).getAllByText('Other').length).toBeGreaterThan(0)
     await openTab('payers')
     const byPayer = await screen.findByTestId('sales-by-payer')
@@ -549,7 +564,7 @@ describe('the display currency (#4963)', () => {
 
     // The breakdowns on their own tabs (#5137) read the same rate, unmarked.
     await openTab('products')
-    const byProduct = await screen.findByTestId('sales-by-product')
+    const byProduct = await screen.findByTestId('sales-products-table')
     expect(byProduct.textContent).toContain(fmt(8.4))
     expect(byProduct.textContent).not.toContain('≈')
     await openTab('payers')
@@ -705,7 +720,7 @@ describe('payers', () => {
     const chart = (await screen.findAllByRole('img', { name: /Revenue over 30 days/ }))[0]
     expect(chart.getAttribute('aria-label')).toContain('$0.0135 from')
     await openTab('products')
-    const byProduct = await screen.findByTestId('sales-by-product')
+    const byProduct = await screen.findByTestId('sales-products-table')
     for (const figure of ['$0.0061', '$0.0072', '$0.0165']) expect(byProduct.textContent).toContain(figure)
     await openTab('payers')
     const byPayer = await screen.findByTestId('sales-by-payer')
@@ -784,26 +799,51 @@ describe('the Payers tab (#5137)', () => {
     expect(mockReplace).toHaveBeenCalledWith('/sales?tab=setup', { scroll: false })
   })
 
-  it('leaves the Products tab as it was in first run: its product list, and no By product card', async () => {
-    // The summary deliberately carries product lines: the card is held back by
-    // first run itself, not by an empty answer.
+  it('leaves the Products tab as it was in first run: its product list, no Revenue column and no live read', async () => {
+    // The summary deliberately carries product lines: the revenue is held back
+    // by first run itself, not by an empty answer.
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      serve({ everPaid: false, catalogue: KIT })
+      await openTab('products')
+      expect(screen.queryByRole('status', { name: 'Loading sales by product' })).toBeNull()
+      // The list is there, positively: its table, without a Revenue column.
+      const table = await screen.findByTestId('sales-products-table')
+      expect(within(table).getByRole('columnheader', { name: 'Product' })).toBeTruthy()
+      expect(within(table).queryByRole('columnheader', { name: 'Revenue' })).toBeNull()
+      await act(async () => {})
+      expect(screen.queryByRole('status', { name: 'Loading sales by product' })).toBeNull()
+      expect(screen.queryByText('No sales yet')).toBeNull()
+      // The summary was read once (the list's Sales cells), and no sold figure reaches the table.
+      const before = callsTo('/merchant-sales/summary').length
+      expect(before).toBe(1)
+      expect(screen.getByTestId('sales-products-tab').textContent).not.toContain('$0.84')
+      // And no live re-read of the summary for an account with no sales.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_500)
+      })
+      expect(callsTo('/merchant-sales/summary').length).toBe(before)
+      expect(within(screen.getByTestId('sales-products-table')).queryByRole('columnheader', { name: 'Revenue' })).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('shows no sold rows in first run when the list is absent: its empty state, no table', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
       serve({ everPaid: false })
       await openTab('products')
-      expect(screen.queryByTestId('sales-by-product-skeleton')).toBeNull()
       expect(await screen.findByTestId('sales-products-none')).toBeTruthy()
       await act(async () => {})
-      expect(screen.queryByTestId('sales-by-product')).toBeNull()
-      expect(screen.queryByTestId('sales-by-product-skeleton')).toBeNull()
+      expect(screen.queryByTestId('sales-products-table')).toBeNull()
+      expect(screen.queryByTestId('sales-products-sold-only')).toBeNull()
       expect(screen.queryByText('No sales yet')).toBeNull()
-      // And no live re-read of the summary for an account with no sales.
       const before = callsTo('/merchant-sales/summary').length
       await act(async () => {
         await vi.advanceTimersByTimeAsync(10_500)
       })
       expect(callsTo('/merchant-sales/summary').length).toBe(before)
-      expect(screen.queryByTestId('sales-by-product')).toBeNull()
     } finally {
       vi.useRealTimers()
     }
@@ -817,7 +857,8 @@ describe('the Payers tab (#5137)', () => {
       serve({ ever: 'fails' })
       await openTab('products')
       const tab = await screen.findByTestId('sales-products-tab')
-      // Chat completion's revenue for the period, from the summary.
+      // Chat completion's revenue for the period, from the summary, under a Revenue column.
+      expect(await screen.findByRole('columnheader', { name: 'Revenue' })).toBeTruthy()
       await waitFor(() => expect(tab.textContent).toContain('$0.84'))
       const before = callsTo('/merchant-sales/summary').length
       await act(async () => {
@@ -837,12 +878,33 @@ describe('the Payers tab (#5137)', () => {
       expect(await screen.findByTestId('sales-products-none')).toBeTruthy()
       await act(async () => {})
       expect(screen.queryByRole('status', { name: 'Loading sales by product' })).toBeNull()
+      // The summary DID answer (it carries $0.84): it is held back, not missing.
+      expect(callsTo('/merchant-sales/summary').length).toBe(1)
       const before = callsTo('/merchant-sales/summary').length
       await act(async () => {
         await vi.advanceTimersByTimeAsync(10_500)
       })
       expect(callsTo('/merchant-sales/summary').length).toBe(before)
+      expect(screen.queryByTestId('sales-products-table')).toBeNull()
       expect(screen.getByTestId('sales-products-tab').textContent).not.toContain('$0.84')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('holds the Products revenue back beside a real list while the ever-paid read is loading (#5187)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      serve({ ever: 'pending', catalogue: KIT })
+      await openTab('products')
+      const table = await screen.findByTestId('sales-products-table')
+      await act(async () => {})
+      // First-run shape: the list, no Revenue column, no skeleton, no sold figure.
+      expect(within(table).queryByRole('columnheader', { name: 'Revenue' })).toBeNull()
+      expect(screen.queryByRole('status', { name: 'Loading sales by product' })).toBeNull()
+      expect(callsTo('/merchant-sales/summary').length).toBe(1)
+      expect(screen.getByTestId('sales-products-tab').textContent).not.toContain('$0.84')
+      expect(screen.queryByText('Embeddings')).toBeNull()
     } finally {
       vi.useRealTimers()
     }
@@ -851,7 +913,7 @@ describe('the Payers tab (#5137)', () => {
   it('follows a new payment without a reload: the read is live, as the Overview one is (#5012)', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
-      for (const [tab, card] of [['payers', 'sales-by-payer'], ['products', 'sales-by-product']] as const) {
+      for (const [tab, card] of [['payers', 'sales-by-payer'], ['products', 'sales-products-table']] as const) {
         serve()
         await openTab(tab)
         await screen.findByTestId(card)
@@ -1001,7 +1063,8 @@ describe('the tabs and the period', () => {
     const tab = await screen.findByTestId('sales-payers-tab')
     expect(await within(tab).findByTestId('sales-by-payer')).toBeTruthy()
     expect(screen.queryByTestId('sales-tiles')).toBeNull()
-    expect(screen.queryByTestId('sales-by-product')).toBeNull()
+    expect(screen.queryByTestId('sales-products-tab')).toBeNull()
+    expect(screen.queryByTestId('sales-products-table')).toBeNull()
   })
 
   it('keeps the three earlier tab addresses: overview is the bare address, products and setup as before', async () => {
@@ -1138,10 +1201,10 @@ describe('sales received in Stripe (#4954, #4981)', () => {
     expect(revenue.textContent).not.toContain('in Stripe')
   })
 
-  it('includes the Stripe sales in By product and By payer, so each adds up to Revenue', async () => {
+  it('includes the Stripe sales in the Products table and By payer, so each adds up to Revenue', async () => {
     stripeServe()
     await openTab('products')
-    const byProduct = await screen.findByTestId('sales-by-product')
+    const byProduct = await screen.findByTestId('sales-products-table')
     expect(byProduct.textContent).toContain('Joke')
     expect(byProduct.textContent).toContain('$0.03')
     await openTab('payers')
@@ -1365,10 +1428,10 @@ describe('filters and search (#4960)', () => {
     await waitFor(() => expect(screen.getByTestId('list-toolbar-count').textContent).toContain('2 of 5 payments'))
   })
 
-  it('By product and By payer ignore the filters: on their tabs they show the whole period (#5137)', async () => {
+  it('The Products table and By payer ignore the filters: on their tabs they show the whole period (#5137)', async () => {
     // The Overview list's filters stay in the URL across a tab switch.
     const filteredQuery = 'product=chat&recorded=sale,no_product&q=lumen'
-    for (const [tab, card] of [['products', 'sales-by-product'], ['payers', 'sales-by-payer']] as const) {
+    for (const [tab, card] of [['products', 'sales-products-table'], ['payers', 'sales-by-payer']] as const) {
       window.history.replaceState(null, '', `/sales?tab=${tab}&${filteredQuery}`)
       mockGet.mockClear()
       serve({ filtered: { summary: CHAT_SUMMARY, payments: CHAT_PAYMENTS } })

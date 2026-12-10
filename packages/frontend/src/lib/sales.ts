@@ -417,9 +417,9 @@ export function plural(count: number, noun: string): string {
 /**
  * The By product lines: every product, the products folded into "Other", then
  * payments with no product. One projection for both revenue surfaces — the
- * Sales Products tab's By product card (#5137) and the Analytics Revenue side
- * (#4901) —
- * so the two pages cannot disagree about what a product line says.
+ * Analytics Revenue side's By product card (#4901) and, through
+ * `productTableRows`, the Sales Products table's Revenue and Sales cells
+ * (#5188) — so the two pages cannot disagree about what a product line says.
  */
 export function productLines(summary: SalesSummary, money: SalesMoney): BreakdownLine[] {
   const lines: BreakdownLine[] = summary.by_product.map((product) => ({
@@ -451,6 +451,128 @@ export function productLines(summary: SalesSummary, money: SalesMoney): Breakdow
     })
   }
   return lines
+}
+
+/** One row of the Sales Products table (#5188). */
+export interface ProductTableRow {
+  key: string
+  /** `listed`: in the seller's list. `unlisted`: sold, but the list never held it. `other` and `none`: the folded lines. */
+  kind: 'listed' | 'unlisted' | 'other' | 'none'
+  name: string
+  /** The product id beneath the name, or why the line exists ("2 products"). */
+  detail?: string
+  /** The listed product, for its price, network and status. */
+  product?: SalesCatalogueProduct
+  /** Its place in the seller's list: a table that keeps list order sorts by it. */
+  listIndex?: number
+  /** Revenue as `productLines` formats it; null reads "—" (no answer, or folded into "Other"). */
+  revenue: string | null
+  /** Sales (payments on the "No product" line); null reads "—". */
+  count: number | null
+  /** The phone line's noun for the count. */
+  countNoun: 'sale' | 'payment'
+  /** The folded "Other" and "No product" lines: last, and muted. */
+  muted: boolean
+}
+
+/**
+ * The Products table's rows (#5188), built on `productLines` so the Revenue
+ * text and the counts are the very values Analytics' By product card shows.
+ *
+ * Order: products that sold, revenue descending (`amount_raw` compared as
+ * integers; a tie keeps the seller's list order, then the summary's); then
+ * listed products folded into "Other" (no answer for them: "—"); then listed
+ * products with no sales, in the list's own order; then, last and muted, the
+ * "Other" and "No product" lines. A product the list never held gets a row of
+ * its own. `products` null (no list to show) leaves the sold rows alone; a
+ * null `summary` (loading or failed) leaves the list in its own order with
+ * "—" for revenue and sales.
+ */
+export function productTableRows(
+  products: SalesCatalogueProduct[] | null,
+  summary: SalesSummary | null,
+  money: SalesMoney,
+): ProductTableRow[] {
+  const listed = products ?? []
+  if (summary === null) {
+    return listed.map((product, listIndex) => ({
+      key: product.product_id,
+      kind: 'listed',
+      name: product.name ?? product.product_id,
+      detail: product.name ? product.product_id : undefined,
+      product,
+      listIndex,
+      revenue: null,
+      count: null,
+      countNoun: 'sale',
+      muted: false,
+    }))
+  }
+  const lines = new Map(productLines(summary, money).map((line) => [line.key, line]))
+  const sold = new Map(summary.by_product.map((line) => [line.product_id, line]))
+  const folded = summary.by_product_other.products > 0
+  const listedIds = new Set(listed.map((product) => product.product_id))
+
+  const withSales: Array<{ row: ProductTableRow; amount: bigint }> = []
+  const foldedIntoOther: ProductTableRow[] = []
+  const withoutSales: ProductTableRow[] = []
+  listed.forEach((product, listIndex) => {
+    const base = {
+      key: product.product_id,
+      kind: 'listed' as const,
+      name: product.name ?? product.product_id,
+      detail: product.name ? product.product_id : undefined,
+      product,
+      listIndex,
+      countNoun: 'sale' as const,
+      muted: false,
+    }
+    const line = lines.get(`product:${product.product_id}`)
+    const entry = sold.get(product.product_id)
+    if (line && entry) {
+      withSales.push({ row: { ...base, revenue: line.revenue, count: line.count }, amount: BigInt(entry.amount_raw || '0') })
+    } else if (folded) {
+      foldedIntoOther.push({ ...base, revenue: null, count: null })
+    } else {
+      withoutSales.push({ ...base, revenue: salesSumAmountText('0', money), count: 0 })
+    }
+  })
+  for (const entry of summary.by_product) {
+    if (listedIds.has(entry.product_id)) continue
+    const line = lines.get(`product:${entry.product_id}`)
+    if (!line) continue
+    withSales.push({
+      row: {
+        key: line.key,
+        kind: 'unlisted',
+        name: line.name,
+        detail: typeof line.detail === 'string' ? line.detail : undefined,
+        revenue: line.revenue,
+        count: line.count,
+        countNoun: 'sale',
+        muted: false,
+      },
+      amount: BigInt(entry.amount_raw || '0'),
+    })
+  }
+  withSales.sort((a, b) => (a.amount === b.amount ? 0 : a.amount > b.amount ? -1 : 1))
+
+  const tail: ProductTableRow[] = []
+  for (const key of ['product:other', 'product:none']) {
+    const line = lines.get(key)
+    if (!line) continue
+    tail.push({
+      key: line.key,
+      kind: key === 'product:other' ? 'other' : 'none',
+      name: line.name,
+      detail: typeof line.detail === 'string' ? line.detail : undefined,
+      revenue: line.revenue,
+      count: line.count,
+      countNoun: line.countNoun === 'payment' ? 'payment' : 'sale',
+      muted: true,
+    })
+  }
+  return [...withSales.map((entry) => entry.row), ...foldedIntoOther, ...withoutSales, ...tail]
 }
 
 /** Nothing in the period reached the account or a registered Stripe address (a quiet period, not a first run); a Stripe-held sale is one of the sales counted. */

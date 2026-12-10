@@ -518,10 +518,11 @@ export function plural(count: number, noun: string): string {
 /**
  * The By product lines: every product, the products folded into "Other", then
  * payments with no product. One projection for both revenue surfaces — the
- * Sales Products tab's By product card (#5137) and the Analytics Revenue side
- * (#4901) —
- * so the two pages cannot disagree about what a product line says. Each line
- * carries its atomic revenue; the card decides the column's decimals (#5193).
+ * Analytics Revenue side's By product card (#4901) and, through
+ * `productTableRows`, the Sales Products table's Revenue and Sales cells
+ * (#5188) — so the two pages cannot disagree about what a product line says.
+ * Each line carries its atomic revenue; the card decides the column's decimals
+ * (#5193).
  */
 export function productLines(summary: SalesSummary): BreakdownLine[] {
   const lines: BreakdownLine[] = summary.by_product.map((product) => ({
@@ -553,6 +554,143 @@ export function productLines(summary: SalesSummary): BreakdownLine[] {
     })
   }
   return lines
+}
+
+/** One row of the Sales Products table (#5188). */
+export interface ProductTableRow {
+  key: string
+  /** `listed`: in the seller's list. `unlisted`: sold, but the list never held it. `other` and `none`: the folded lines. */
+  kind: 'listed' | 'unlisted' | 'other' | 'none'
+  name: string
+  /** The product id beneath the name, or why the line exists ("2 products"). */
+  detail?: string
+  /** The listed product, for its price, network and status. */
+  product?: SalesCatalogueProduct
+  /** Its place in the seller's list: a table that keeps list order sorts by it. */
+  listIndex?: number
+  /** Revenue, formatted by the Revenue column's ONE decision (#5193); null reads "—" (no answer, or folded into "Other"). */
+  revenue: string | null
+  /** Sales (payments on the "No product" line); null reads "—". */
+  count: number | null
+  /** The phone line's noun for the count. */
+  countNoun: 'sale' | 'payment'
+  /** The folded "Other" and "No product" lines: last, and muted. */
+  muted: boolean
+}
+
+/**
+ * The Products table's rows (#5188), built on `productLines` so the Revenue
+ * text and the counts are the very values Analytics' By product card shows.
+ *
+ * Order: products that sold, revenue descending (`amount_raw` compared as
+ * integers; a tie keeps the seller's list order, then the summary's); then
+ * listed products folded into "Other" (no answer for them: "—"); then listed
+ * products with no sales, in the list's own order; then, last and muted, the
+ * "Other" and "No product" lines. A product the list never held gets a row of
+ * its own. `products` null (no list to show) leaves the sold rows alone; a
+ * null `summary` (loading or failed) leaves the list in its own order with
+ * "—" for revenue and sales.
+ */
+export function productTableRows(
+  products: SalesCatalogueProduct[] | null,
+  summary: SalesSummary | null,
+  money: SalesMoney,
+): ProductTableRow[] {
+  const listed = products ?? []
+  if (summary === null) {
+    return listed.map((product, listIndex) => ({
+      key: `listed:${product.product_id}`,
+      kind: 'listed',
+      name: product.name ?? product.product_id,
+      detail: product.name ? product.product_id : undefined,
+      product,
+      listIndex,
+      revenue: null,
+      count: null,
+      countNoun: 'sale',
+      muted: false,
+    }))
+  }
+  const lines = new Map(productLines(summary).map((line) => [line.key, line]))
+  const sold = new Map(summary.by_product.map((line) => [line.product_id, line]))
+  const folded = summary.by_product_other.products > 0
+  const listedIds = new Set(listed.map((product) => product.product_id))
+
+  // The rows carry their ATOMIC revenue until the column's decimals are
+  // decided below (#5193).
+  type RawRow = Omit<ProductTableRow, 'revenue'> & { revenueRaw: string | null }
+  const withSales: Array<{ row: RawRow; amount: bigint }> = []
+  const foldedIntoOther: RawRow[] = []
+  const withoutSales: RawRow[] = []
+  listed.forEach((product, listIndex) => {
+    const base = {
+      key: `listed:${product.product_id}`,
+      kind: 'listed' as const,
+      name: product.name ?? product.product_id,
+      detail: product.name ? product.product_id : undefined,
+      product,
+      listIndex,
+      countNoun: 'sale' as const,
+      muted: false,
+    }
+    const line = lines.get(`product:${product.product_id}`)
+    const entry = sold.get(product.product_id)
+    if (line && entry) {
+      withSales.push({ row: { ...base, revenueRaw: line.revenueRaw, count: line.count }, amount: BigInt(entry.amount_raw || '0') })
+    } else if (folded) {
+      foldedIntoOther.push({ ...base, revenueRaw: null, count: null })
+    } else {
+      withoutSales.push({ ...base, revenueRaw: '0', count: 0 })
+    }
+  })
+  for (const entry of summary.by_product) {
+    if (listedIds.has(entry.product_id)) continue
+    const line = lines.get(`product:${entry.product_id}`)
+    if (!line) continue
+    withSales.push({
+      row: {
+        key: line.key,
+        kind: 'unlisted',
+        name: line.name,
+        detail: typeof line.detail === 'string' ? line.detail : undefined,
+        revenueRaw: line.revenueRaw,
+        count: line.count,
+        countNoun: 'sale',
+        muted: false,
+      },
+      amount: BigInt(entry.amount_raw || '0'),
+    })
+  }
+  withSales.sort((a, b) => (a.amount === b.amount ? 0 : a.amount > b.amount ? -1 : 1))
+
+  const tail: RawRow[] = []
+  for (const key of ['product:other', 'product:none']) {
+    const line = lines.get(key)
+    if (!line) continue
+    tail.push({
+      key: line.key,
+      kind: key === 'product:other' ? 'other' : 'none',
+      name: line.name,
+      detail: typeof line.detail === 'string' ? line.detail : undefined,
+      revenueRaw: line.revenueRaw,
+      count: line.count,
+      countNoun: line.countNoun === 'payment' ? 'payment' : 'sale',
+      muted: true,
+    })
+  }
+  const rows = [...withSales.map((entry) => entry.row), ...foldedIntoOther, ...withoutSales, ...tail]
+  // #5193: ONE precision decision for the Revenue column — four decimals for
+  // every row when any row needs them, so the decimal points line up. A row
+  // with no answer ("—") takes no part in the decision.
+  const texts = salesColumnTexts(
+    rows.map((row) => row.revenueRaw).filter((value): value is string => value !== null),
+    money,
+  )
+  let next = 0
+  return rows.map(({ revenueRaw, ...row }) => ({
+    ...row,
+    revenue: revenueRaw === null ? null : texts[next++],
+  }))
 }
 
 /** Nothing in the period reached the account or a registered Stripe address (a quiet period, not a first run); a Stripe-held sale is one of the sales counted. */

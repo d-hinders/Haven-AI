@@ -985,16 +985,18 @@ hand-rolled chip is gone.
 | `received` | **Received** | `success` | `lib/payment-status.ts` `SALES_STATUS` — the detail panel's status for a sale; a ledger row carries no badge |
 | `not_counted` | Not counted | `neutral` | `SALES_STATUS` — a move from the owner's own agent or account, shown on Sales and left out of its figures |
 | `no_longer_offered` | No longer offered | `neutral` | `SALES_STATUS` — a product the seller's product list no longer lists |
+| `not_in_list` | Not in your list | `neutral` | `SALES_STATUS` — a product that sold but the seller's product list never held; a row of the Products table (#5188, owner decision 2026-12-10), shown only beside a real list |
 
 Approved with the Sales mockup on [#4894](https://github.com/d-hinders/Haven-AI/issues/4894) (2026-11-16) and added by
-[#4908](https://github.com/d-hinders/Haven-AI/issues/4908). None of the three
+[#4908](https://github.com/d-hinders/Haven-AI/issues/4908); the fourth, **Not in your list**, joined with the one
+Products table ([#5188](https://github.com/d-hinders/Haven-AI/issues/5188)). None of the four
 is a `PaymentStatus`, so they are their own map, and
 `status-vocabulary.test.ts` walks it in **both** directions: a map entry with
 no row here goes red, and so does a row here with no map entry.
 
 **Received is panel-only.** A sale's ledger row carries no badge, by the same
 rule as a confirmed payment (#3897, #4608): the direction is already the
-amount's sign and tone. **Not counted** and **No longer offered** are neutral:
+amount's sign and tone. **Not counted**, **No longer offered** and **Not in your list** are neutral:
 they are facts about what the figures include and what the seller lists, not
 problems. The table maps the labels and wires nothing; the Sales screens
 (#4900, #4901) read the map. Today the detail panel's fallback labels every

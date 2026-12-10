@@ -4,8 +4,8 @@
  * The Sales summary read for one period (#4900, epic #4885): every figure a
  * Sales tab shows comes from ONE response per tab and period, never from loaded rows, so
  * a period of several thousand payments costs one small read. The Overview
- * reads it for the tiles and the chart, the Products tab for the By product
- * card and the list's sales column, the Payers tab for the By payer card
+ * reads it for the tiles and the chart, the Products tab for the one
+ * Products table's Revenue and Sales cells (#5188), the Payers tab for the By payer card
  * (#5137).
  *
  * `GET /merchant-sales/summary?from&to` (#4897; UTC calendar days, inclusive).

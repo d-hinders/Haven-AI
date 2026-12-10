@@ -102,8 +102,8 @@ const WITHOUT_PRODUCT_HINT =
 
 /**
  * The Sales Overview tab (#4900): totals, the by-day chart and the payments
- * list for one period. The two breakdowns live on their own tabs (#5137): By
- * product on Products, By payer on Payers.
+ * list for one period. The two breakdowns live on their own tabs (#5137): what
+ * sold is the Products table's Revenue column (#5188), By payer is on Payers.
  *
  * Every figure is a read of the period, never a sum of loaded rows: the tiles
  * and the chart come from ONE summary response, and the list's

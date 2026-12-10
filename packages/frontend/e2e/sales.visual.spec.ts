@@ -17,7 +17,8 @@
  *   - `overview` — tiles, the not-counted notice, the by-day chart and the
  *     day-grouped ledger, from one fixture whose figures agree (`salesSummary`
  *     and `salesPayments`, `fixtures/haven-api.ts`). Neither breakdown is here
- *     (#5137): By product is on Products, By payer on Payers.
+ *     (#5137): what sold is the Products table's Revenue column (#5188), By
+ *     payer is on Payers.
  *   - `overview-sek` — the same fixture for a SEK user (#4963): converted at
  *     today's rate, "≈" on the two totals.
  *   - `overview-stripe` — the same period plus two sales received at a
@@ -44,13 +45,16 @@
  *     key exists and the product list address reads `ok`, so all three steps
  *     are done, the count reads "3 of 3 done" and the card says the seller is
  *     connected. Still unpaid, so the first-run screen is still what shows.
- *   - `products` — the By product card (#5137) above the product list; the
- *     catalogue read OK: the table with exact USDC prices, the network, sales
- *     in the period and the freshness line. The card's lines and the list's
- *     sales column come from the same `salesSummary`.
- *   - `products-subcent` (#5088's guard, moved with the card by #5137) — the
- *     Products tab on the `overview-subcent` fixture: a By product line prints
- *     its sub-cent part in USDC mode, `8,230.4526 USDC`.
+ *   - `products` (#5188) — the one Products table, no separate By product
+ *     card; the catalogue read OK: Product | Price | Network | Revenue | Sales
+ *     | Status at desktop (the phone list carries the revenue in the trailing
+ *     slot and the price beside the network), ranked by revenue, a listed
+ *     product with no sales after the sold ones, "No product" last and muted,
+ *     and the freshness line. Revenue and Sales come from the same
+ *     `salesSummary` Analytics' By product card reads.
+ *   - `products-subcent` (#5088's guard, moved to the table by #5188) — the
+ *     Products tab on the `overview-subcent` fixture: a product's Revenue cell
+ *     prints its sub-cent part in USDC mode, `8,230.4526 USDC`.
  *   - `payers` (#5137) — the Payers tab: the By payer card alone, with its
  *     description and, at desktop, its Last paid column.
  *   - `payers-subcent` (#5193) — the Payers tab on a period whose payers are
@@ -71,7 +75,7 @@
  * ── The structural half (#2827) ──────────────────────────────────────────────
  *
  * Every `toHaveCount` below runs under `VISUAL_STRUCTURE_ONLY=1` on any
- * platform, where pixels are not compared. Each breakdown table and the
+ * platform, where pixels are not compared. The By payer table and the
  * products table render twice (a `hidden lg:block` table and a `lg:hidden` row
  * list), so each assertion is scoped to the owning `data-testid` and to the
  * layout that is visible at that viewport, never a bare `.first()`.
@@ -143,7 +147,9 @@ const SCENARIOS: Scenario[] = [
       // The not-counted notice names the move once.
       await expect(page.getByText('Not counted:')).toHaveCount(1)
       // #5137: neither breakdown is on the Overview; the list follows the chart.
-      await expect(page.getByTestId('sales-by-product')).toHaveCount(0)
+      // The Products table (#5188) belongs to its tab, so it is not mounted here.
+      await expect(page.getByTestId('sales-products-tab')).toHaveCount(0)
+      await expect(page.getByTestId('sales-products-table')).toHaveCount(0)
       await expect(page.getByTestId('sales-by-payer')).toHaveCount(0)
       await expect(page.getByTestId('sales-ledger').getByText('No product recorded')).toHaveCount(1)
       void vp
@@ -265,40 +271,52 @@ const SCENARIOS: Scenario[] = [
     serve: 'products-ok',
     path: '/sales?tab=products',
     async assert(page, vp) {
-      // #5137: the By product card sits above the product list. It renders
-      // twice (table from `lg`, rows below); one is visible.
-      const byProduct = page.getByTestId('sales-by-product')
-      await expect(byProduct).toHaveCount(1)
-      await expect(byProduct.getByText('Chat completion').filter({ visible: true })).toHaveCount(1)
-      await expect(byProduct.getByText('No product').filter({ visible: true })).toHaveCount(1)
+      // #5188: ONE table carries the list and what sold, ranked by revenue. It
+      // renders twice (table from `lg`, rows below); one is visible. No
+      // separate By product card sits above it.
       const table = page.getByTestId('sales-products-table')
       await expect(table).toHaveCount(1)
-      const cardBox = await byProduct.boundingBox()
-      const tableBox = await table.boundingBox()
-      expect(cardBox && tableBox && cardBox.y + cardBox.height <= tableBox.y, 'By product ends above the product list').toBe(true)
+      await expect(page.getByText('By product')).toHaveCount(0)
+      if (desktop(vp)) {
+        for (const name of ['Product', 'Price', 'Network', 'Revenue', 'Sales, 30 days', 'Status']) {
+          await expect(table.getByRole('columnheader', { name })).toBeVisible()
+        }
+      }
+      // Revenue, from the same summary as the Overview tiles ($0.84 + $0.30 + $1.00).
+      await expect(table.getByText('$0.84').filter({ visible: true })).toHaveCount(1)
+      await expect(table.getByText('$0.30').filter({ visible: true })).toHaveCount(1)
+      await expect(table.getByText('$1.00').filter({ visible: true })).toHaveCount(1)
+      await expect(table.getByText('Chat completion').filter({ visible: true })).toHaveCount(1)
+      await expect(table.getByText('No product', { exact: true }).filter({ visible: true })).toHaveCount(1)
+      // Ranked: the product that sold most leads, the one with no sales follows, "No product" is last.
+      const order = await table.getByText(/^(Chat completion|Embeddings|Legacy model|No product)$/).filter({ visible: true }).allTextContents()
+      expect(order, 'rows ranked by revenue, no-sales products after them, No product last').toEqual([
+        'Chat completion',
+        'Embeddings',
+        'Legacy model',
+        'No product',
+      ])
       await expect(page.getByTestId('sales-products-freshness')).toContainText('Read from inference.example.com · 4m ago')
       // The exact price, a token surface: every decimal the atomic amount has
       // (0.018 USDC), where the ledger's rule stops at four ($0.0180).
       await expect(table.getByText('0.018 USDC').filter({ visible: true })).toHaveCount(1)
       await expect(table.getByText('No longer offered').filter({ visible: true })).toHaveCount(1)
-      void desktop(vp)
     },
   },
   {
-    // #5088's sub-cent guard, moved with the By product card (#5137): a SEK
-    // user with no rate served is in USDC mode, and a product line's revenue
-    // keeps its sub-cent part.
+    // #5088's sub-cent guard, moved to the Products table (#5188): a SEK user
+    // with no rate served is in USDC mode, and a product's Revenue cell keeps
+    // its sub-cent part.
     name: 'products-subcent',
     serve: 'overview-subcent',
     sek: true,
     path: '/sales?tab=products',
     async assert(page) {
-      const byProduct = page.getByTestId('sales-by-product')
-      await expect(byProduct).toHaveCount(1)
-      await expect(byProduct).toContainText('8,230.4526 USDC')
-      await expect(byProduct).not.toContainText('\u2248')
-      await expect(byProduct).not.toContainText('kr')
-      await expect(page.getByTestId('sales-products-table')).toHaveCount(1)
+      const table = page.getByTestId('sales-products-table')
+      await expect(table).toHaveCount(1)
+      await expect(table.getByText('8,230.4526 USDC').filter({ visible: true })).toHaveCount(1)
+      await expect(table).not.toContainText('\u2248')
+      await expect(table).not.toContainText('kr')
     },
   },
   {
@@ -324,7 +342,8 @@ const SCENARIOS: Scenario[] = [
       }
       // Nothing of the Overview or the Products tab is on it.
       await expect(page.getByTestId('sales-tiles')).toHaveCount(0)
-      await expect(page.getByTestId('sales-by-product')).toHaveCount(0)
+      await expect(page.getByTestId('sales-products-tab')).toHaveCount(0)
+      await expect(page.getByTestId('sales-products-table')).toHaveCount(0)
       await expect(page.getByTestId('sales-ledger')).toHaveCount(0)
     },
   },

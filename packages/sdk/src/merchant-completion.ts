@@ -79,6 +79,13 @@ export interface X402MerchantOutcomeReport {
    * rejected report only (the code, or `null` when the body carried none).
    */
   merchantReportedError?: string | null
+  /**
+   * #5198: the merchant's pre-payment check code, when the reported answer is
+   * a merchant kit check refusal (`merchantCheckRefusalFor`), else `null`.
+   * Present on a rejected report only. From the closed set, never other text
+   * of the body the agent relayed.
+   */
+  merchantCheckRefusal?: MerchantCheckRefusalCode | null
 }
 
 const MERCHANT_BODY_SNIPPET_LIMIT = 1000
@@ -164,6 +171,101 @@ export function merchantReportedError(
     reasonCodeFromHeader(headers, 'PAYMENT-RESPONSE', 'errorReason') ??
     reasonCodeFromHeader(headers, 'PAYMENT-REQUIRED', 'error')
   )
+}
+
+/**
+ * #5198: the closed set of codes a merchant kit proxy gives when a product's
+ * pre-payment check (#5184) refuses a request.
+ */
+export type MerchantCheckRefusalCode = 'not_found' | 'not_allowed' | 'unavailable'
+
+const MERCHANT_CHECK_REFUSAL_CODES: readonly string[] = ['not_found', 'not_allowed', 'unavailable']
+
+/** #5198: the status and the `error` the kit answers a check refusal with, before settlement. */
+export const MERCHANT_CHECK_REFUSED_STATUS = 400
+export const MERCHANT_CHECK_REFUSED_ERROR = 'sell_check_refused'
+
+/**
+ * #5198: is this merchant answer a pre-payment check refusal (#5184)? Returns
+ * the merchant's code from the closed set, or `null` for every other answer.
+ *
+ * The shape is the kit's own, read from its error table (`docs/architecture/
+ * 12-merchant-kit.md` § 8): `400 { error: 'sell_check_refused', code }`. One
+ * classifier for every place a Haven buyer can meet it — the plain-HTTP quote,
+ * the pay tool's probe, the agent-reported outcome and the SDK's own paid
+ * retry — so they cannot drift.
+ *
+ * Narrow on purpose:
+ *
+ * - only status 400: a rate-limited check is `429 rate_limited` and is not a
+ *   refusal of this target, and a settled payment's re-forward refusal is a
+ *   200 under the paid wrapper, which is not a rejected purchase;
+ * - only the exact `error`, and only a `code` in the closed set: an unknown
+ *   code is not guessed at;
+ * - nothing else is read. The body is the merchant's (on the report path it is
+ *   relayed by the agent) and is untrusted, so the caller builds its message
+ *   from the returned code alone.
+ *
+ * `body` is the parsed JSON or the raw text. TOTAL: never throws.
+ */
+export function merchantCheckRefusalFor(status: number, body: unknown): MerchantCheckRefusalCode | null {
+  if (status !== MERCHANT_CHECK_REFUSED_STATUS) return null
+  let parsed: unknown = body
+  if (typeof body === 'string') {
+    try {
+      parsed = JSON.parse(body)
+    } catch {
+      return null
+    }
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null
+  const { error, code } = parsed as { error?: unknown; code?: unknown }
+  if (error !== MERCHANT_CHECK_REFUSED_ERROR) return null
+  return typeof code === 'string' && MERCHANT_CHECK_REFUSAL_CODES.includes(code)
+    ? (code as MerchantCheckRefusalCode)
+    : null
+}
+
+/**
+ * #5198: Haven's own words for each code. The merchant's message is never
+ * repeated: these sentences are keyed on the closed-set code only.
+ */
+export function merchantCheckRefusalMeaning(code: MerchantCheckRefusalCode): string {
+  return code === 'not_found'
+    ? 'the target of this request does not exist at the merchant'
+    : code === 'not_allowed'
+      ? 'the target of this request may not buy this product'
+      : "the merchant's own check did not answer"
+}
+
+/**
+ * #5198: what a Haven buyer's agent is told when the check refused BEFORE any
+ * payment existed (the quote, or the pay tool's own unpaid request). One
+ * source for the hosted tools and the local runtime, which do not import each
+ * other, so the two answers cannot drift.
+ *
+ * `unavailable` is "try again later" and is the only code that is worth a new
+ * quote; `not_found` and `not_allowed` are final for this target.
+ */
+export function merchantCheckRefusalBeforePayment(code: MerchantCheckRefusalCode): {
+  message: string
+  nextToolOmittedReason: string
+  retryLater: boolean
+} {
+  const retryLater = code === 'unavailable'
+  return {
+    message:
+      `The merchant refused this request before asking for payment (code: ${code}): ` +
+      `${merchantCheckRefusalMeaning(code)}. ` +
+      'No payment was created and nothing was funded, so there is nothing to recover. ' +
+      (retryLater
+        ? 'Try again later; tell the user if it keeps happening.'
+        : 'This is final for this target: do not retry the same request. Tell the user which code the merchant gave.'),
+    nextToolOmittedReason: retryLater
+      ? "the merchant's own check did not answer; nothing was created, so re-quote later"
+      : "the merchant's own check refused this target; nothing was created, and the same request would be refused again",
+    retryLater,
+  }
 }
 
 /**
@@ -401,14 +503,26 @@ export class MerchantCompletion {
         },
       })
 
+      // #5198: a merchant kit check refusal (#5184) is named as itself, by its
+      // closed-set code. The recovery guidance is unchanged: the delegate was
+      // funded and the merchant did not settle. Never an in-band rejection:
+      // the kit answers a check refusal with HTTP 400.
+      const checkRefusal = inBandRejection
+        ? null
+        : merchantCheckRefusalFor(merchant.merchant_status, merchant.merchant_body)
       throw new HavenApiError(
         'x402 retry failed after Haven funded the delegate wallet; reconciliation may be required. ' +
+          (checkRefusal
+            ? `The merchant's pre-payment check refused this request (code: ${checkRefusal}): ` +
+              `${merchantCheckRefusalMeaning(checkRefusal)}. The merchant did not settle. `
+            : '') +
           // #4062: an answering merchant may still redeem its authorization
           // after refusing — verify-then-sweep, never a blind sweep.
           'The merchant may still settle late: check the payment status before sweeping the delegate.',
         inBandRejection ? X402_RETRY_REJECTED_STATUS : merchant.merchant_status,
         {
           marker: 'x402_retry_rejected_after_funding',
+          ...(checkRefusal ? { merchant_check_refusal: checkRefusal } : {}),
           payment_id: receipt.paymentId,
           tx_hash: receipt.txHash,
           resource_url: receipt.resourceUrl,
@@ -906,6 +1020,8 @@ export class MerchantCompletion {
         resourceUrl,
         recorded: 'reconciliation_event',
         merchantReportedError: reportedError,
+        // #5198: the closed-set code when the answer is a check refusal.
+        merchantCheckRefusal: merchantCheckRefusalFor(input.merchantStatus, input.merchantBody),
       }
     }
 

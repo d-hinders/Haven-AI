@@ -523,6 +523,52 @@ describe('#4120 characterization — local retryRequest', () => {
     expect(backendCalls(fetchMock, '/machine-payments/reconciliation-events')).toHaveLength(1)
   })
 
+  it('#5198: a merchant kit check refusal after funding carries the merchant code, and the recovery guidance is unchanged', async () => {
+    // The proxy's own answer (packages/paywall-proxy/src/__fixtures__/sell-check-refusals.json, `not_allowed`).
+    const refusal = {
+      error: 'sell_check_refused',
+      message: "The merchant's check says this target may not buy this product, so nothing was sold. Nothing was verified, settled or charged.",
+      code: 'not_allowed',
+    }
+    const fetchMock = localPaidRoutes(() => json(refusal, { status: 400 }))
+    const attempt = newClient().fetch(localPaidUrl)
+    await expect(attempt).rejects.toMatchObject({
+      statusCode: 400,
+      body: expect.objectContaining({
+        marker: 'x402_retry_rejected_after_funding',
+        merchant_status: 400,
+        merchant_check_refusal: 'not_allowed',
+      }),
+    })
+    const message = await attempt.then(
+      () => '',
+      (err: Error) => err.message,
+    )
+    expect(message).toContain("pre-payment check refused this request (code: not_allowed)")
+    expect(message).toContain('The merchant did not settle')
+    // The existing guidance is kept, word for word.
+    expect(message).toContain('x402 retry failed after Haven funded the delegate wallet; reconciliation may be required.')
+    expect(message).toContain('check the payment status before sweeping the delegate')
+    // The merchant's own sentence is not repeated in Haven's message.
+    expect(message).not.toContain('so nothing was sold')
+    expect(backendCalls(fetchMock, '/machine-payments/reconciliation-events')).toHaveLength(1)
+  })
+
+  it('#5198: every other refusal after funding keeps its message and carries no merchant_check_refusal', async () => {
+    localPaidRoutes(() => json({ error: 'invalid_request', code: 'not_found' }, { status: 400 }))
+    const err = await newClient()
+      .fetch(localPaidUrl)
+      .then(
+        () => undefined,
+        (thrown: { message: string; body: Record<string, unknown> }) => thrown,
+      )
+    expect(err?.message).toBe(
+      'x402 retry failed after Haven funded the delegate wallet; reconciliation may be required. ' +
+        'The merchant may still settle late: check the payment status before sweeping the delegate.',
+    )
+    expect(err?.body).not.toHaveProperty('merchant_check_refusal')
+  })
+
   // ── D1 ────────────────────────────────────────────────────────────────────
 
   it('D1, with isError: a transaction-less header beside a _meta settlement is ACCEPTED today (the local rule)', async () => {

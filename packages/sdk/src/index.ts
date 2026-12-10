@@ -322,6 +322,14 @@ export type { X402MerchantOutcome, X402MerchantOutcomeReport } from './merchant-
 // own marker.
 export type { EvidenceReportOutcome } from './merchant-completion.js'
 export { isZeroSettlementTxHash } from './merchant-completion.js'
+// #5198: the one classifier for a merchant kit pre-payment check refusal
+// (#5184), shared by the SDK, the hosted tools and the local runtime.
+export {
+  merchantCheckRefusalBeforePayment,
+  merchantCheckRefusalFor,
+  merchantCheckRefusalMeaning,
+} from './merchant-completion.js'
+export type { MerchantCheckRefusalCode } from './merchant-completion.js'
 // #3727: the PAYMENT-RESPONSE decoder the hosted outcome report reuses —
 // it takes `transaction` (or its aliases) only and never surfaces `payer`.
 // #4763: it lives in merchant-answer.ts, the leaf both sides can import.

@@ -2225,6 +2225,23 @@ These are hosted surface changes. The local runtime has no twins: its `haven_sub
   - The skill text splits the post-retry step by scheme.
   - An older skill still teaches `haven_report_x402_outcome` on erc7710; that call now gets a refusal that names the right tool.
 
+### A merchant kit check refusal is reported as `MERCHANT_CHECK_REFUSED` (#5198)
+
+Hosted and local behaviour, refusals only, plus one additive failure code. A merchant kit proxy (`packages/paywall-proxy`) whose product declares a pre-payment check (#5184) answers `400 { error: 'sell_check_refused', code }`, with `code` one of `not_found`, `not_allowed` or `unavailable`. Haven's buyer tools now report it as itself:
+
+- **Before any payment.** `haven_quote_x402` and `haven_pay_x402_quote` (request mode, its own unpaid request) answer `MERCHANT_CHECK_REFUSED`, status 400, `next_action: stop_and_tell_user`, no tool named. The message carries the merchant's code and says no payment was created and nothing was funded. `unavailable` reads as "try again later" and sets `retry_with_new_quote: true`; `not_found` and `not_allowed` read as final for this target and do not set it. Before this the quote answered `API_ERROR` and the pay tool `X402_PROBE_NOT_PAYMENT_REQUIRED`, whose message told the agent to check the url, method, headers and body.
+- **The paid request, hosted.** `haven_report_x402_outcome` with `outcome: rejected` and the merchant's body: `reason` now leads with the merchant's code and "The merchant did not settle", followed by the existing recovery guidance, unchanged. The next step and `merchant_reported_error` are unchanged.
+- **The paid request, local.** The SDK's own paid retry (`@haven_ai/mcp`'s `haven_pay_x402`) raises the existing after-funding refusal; its message names the code and its body carries `merchant_check_refusal`.
+- **Local runtime.** `@haven_ai/mcp`'s `haven_quote_x402` and `haven_pay_x402` answer the same code with the same sentence on the unpaid request; the decision and the wording are the SDK's, shared by both runtimes.
+- **Not reported as a refusal:** the `429 rate_limited` of a used-up check allowance, an unknown `code`, the same body under another status, and any other 4xx. Each keeps its previous answer.
+- **Only the code surfaces.** The merchant's `message` is never repeated; on the report path the body is relayed by the agent and is untrusted.
+- **Skew:**
+  - `MERCHANT_CHECK_REFUSED` is a new value of the published failure-code enum (`AGENT_PAYMENT_FAILURE_CODE_VALUES`, `x-enumDescriptions`). No tool, input schema or consent-hash change.
+  - An older hosted server or local runtime keeps the previous answers above; nothing breaks, the agent is told less.
+  - A client that validates `code` against an older copy of the enum sees an unknown value. The envelope's `message`, `next_action` and `next_tool_omitted_reason` carry everything needed to act without it.
+  - An older skill text has no entry for the code; the message says what to do.
+  - It ships in the release after 0.15.0-alpha.0.
+
 ### The plain-HTTP quote reports the merchant's `merchant_not_ready` 503 as `MERCHANT_NOT_READY` (#5174)
 
 Hosted behaviour, refusals only. `haven_quote_x402` now maps a merchant's own `503 { error: 'merchant_not_ready', reason_code, retry_after_s }` — the shape the merchant kit (`packages/paywall-proxy`) sends while its upstream refuses the merchant's key, with `reason_code: upstream_auth_refused` or `upstream_payment_required` — to `MERCHANT_NOT_READY`, the code the MCP-merchant path has answered since #2979. The message carries the reason code and the retry hint, `next_action` is `stop_and_tell_user`, `retry_with_new_quote` is `true`, and no payment is created (the quote never reaches `POST /x402`). Before this the same answer was `API_ERROR` / 503 / `retry_with_explicit_context` — "re-call the same tool once" — with the reason code and the retry hint dropped, so an agent re-quoted a merchant that had already said it would refuse again. A 503 that is NOT this shape (a load balancer, an HTML outage page, a non-JSON body) keeps the old answer. The classifier is the same function the MCP path uses (`merchantNotReadyErrorFor`), not a copy. No tool, schema, description or consent-hash change; a client that branched on `API_ERROR` from this tool sees the new code. The request-mode probe of `haven_pay_x402_quote` (`url` instead of `payment_required`) still answers `X402_PROBE_NOT_PAYMENT_REQUIRED` for the same 503 — that path is unchanged.

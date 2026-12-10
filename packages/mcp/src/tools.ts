@@ -20,9 +20,12 @@ import {
   HavenSigningError,
   MerchantEgressRefusedError,
   X402AgentChainError,
+  X402UnexpectedStatusError,
   catalogFundingLegExpected,
   composeDescription,
   discoverMerchantMcpUrl,
+  merchantCheckRefusalBeforePayment,
+  merchantCheckRefusalFor,
   quoteOnAgentChain,
   replaceSettlementEvidenceMessage,
   sameUrl,
@@ -34,6 +37,7 @@ import {
   x402PayableChainIds,
   type HavenAgent,
   type HavenClientUpdate,
+  type MerchantCheckRefusalCode,
   type PaymentReceipt,
   type X402PaymentOption,
   type X402Quote,
@@ -1096,7 +1100,14 @@ export function createToolHandlers(haven: HavenClient): Record<HavenMcpToolName,
           ...(typeof args.task_budget_id === 'string' ? { taskBudgetId: args.task_budget_id } : {}),
           ...(typeof args.sub_budget_id === 'string' ? { subBudgetId: args.sub_budget_id } : {}),
         })
-        return responsePayload(response)
+        const payload = await responsePayload(response)
+        // #5198: `haven.fetch` returns a non-402 answer to the UNPAID request
+        // as it is (a refusal after funding throws instead), so a check
+        // refusal here is before any payment. Reported as itself, with the
+        // merchant's closed-set code, instead of as a bare HTTP 400 payload.
+        const checkRefused = merchantCheckRefusedErrorFor(response.status, payload.body)
+        if (checkRefused) throw checkRefused
+        return payload
       }, warnings)
     },
 
@@ -1603,6 +1614,40 @@ class MerchantNotReadyError extends Error {
 }
 
 /**
+ * #5198: the local counterpart of mcp-server's `merchantCheckRefusedErrorFor`
+ * (`support/mcp-context.ts`): a merchant kit proxy refused the unpaid request
+ * because the product's pre-payment check (#5184) did not say "sell". The
+ * decision (`merchantCheckRefusalFor`) and the wording
+ * (`merchantCheckRefusalBeforePayment`) are the SDK's, the same ones the
+ * hosted runtime uses, so the two answers are equal by construction.
+ */
+class MerchantCheckRefusedError extends Error {
+  readonly code = AgentPaymentFailureCode.MerchantCheckRefused
+  readonly statusCode = 400
+  readonly nextAction = AgentPaymentNextAction.StopAndTellUser
+  readonly nextToolOmittedReason: string
+  /** Only `unavailable` is worth a new quote; the other codes are final for this target. */
+  readonly retryWithNewQuote: boolean
+
+  constructor(code: MerchantCheckRefusalCode) {
+    const answer = merchantCheckRefusalBeforePayment(code)
+    super(answer.message)
+    this.name = 'MerchantCheckRefusedError'
+    this.nextToolOmittedReason = answer.nextToolOmittedReason
+    this.retryWithNewQuote = answer.retryLater
+  }
+}
+
+/**
+ * #5198: the check refusal behind a merchant answer, or null. `status` and
+ * `body` are what the merchant sent to an UNPAID request: nothing was funded.
+ */
+function merchantCheckRefusedErrorFor(status: number, body: unknown): MerchantCheckRefusedError | null {
+  const code = merchantCheckRefusalFor(status, body)
+  return code === null ? null : new MerchantCheckRefusedError(code)
+}
+
+/**
  * #2983: mirrors mcp-server's `merchantNotReadyErrorFor` (`mcp-context.ts`)
  * for the local runtime. Only the merchant's OWN refusal shape — `503
  * { error: 'merchant_not_ready', reason_code, settlements_remaining,
@@ -1982,6 +2027,28 @@ const LOCAL_CHECKOUT_DETAILS_STAGE_PHASE: Record<CheckoutDetailsRefusalStage, st
 }
 
 function normalizeError(err: unknown): ToolFailure {
+  // #5198: the merchant's pre-payment check refused the unpaid request. From
+  // `haven_pay_x402` it is thrown as itself; from `haven_quote_x402` it is the
+  // SDK's unexpected-status error, which carries the merchant's parsed body.
+  const checkRefused =
+    err instanceof MerchantCheckRefusedError
+      ? err
+      : err instanceof X402UnexpectedStatusError
+        ? merchantCheckRefusedErrorFor(err.statusCode ?? 0, err.body)
+        : null
+  if (checkRefused) {
+    return {
+      success: false,
+      code: checkRefused.code,
+      message: checkRefused.message,
+      statusCode: checkRefused.statusCode,
+      nextAction: checkRefused.nextAction,
+      next_action: checkRefused.nextAction,
+      ...(checkRefused.retryWithNewQuote ? { retry_with_new_quote: true } : {}),
+      next_tool_omitted_reason: checkRefused.nextToolOmittedReason,
+    }
+  }
+
   if (err instanceof MerchantNotReadyError) {
     return {
       success: false,

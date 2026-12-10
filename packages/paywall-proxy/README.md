@@ -768,6 +768,24 @@ so "not charged" means **you did not settle**: nothing was verified, nothing was
 settled, and the buyer recovers the amount on Haven's side (verify, then sweep
 the delegate). Nothing reached your API.
 
+**What a Haven buyer is told.** Haven's buyer tools report the refusal as
+itself, under `MERCHANT_CHECK_REFUSED`, with your check's code and nothing else
+from the answer (#5198):
+
+- **Before it pays** (`haven_quote_x402`, and `haven_pay_x402_quote`'s own
+  unpaid request): the agent is told which code you gave, that no payment was
+  created and nothing was funded, and that `not_found` and `not_allowed` are
+  final for this target while `unavailable` means try again later. Before
+  #5198 the same refusal read as a malformed request.
+- **On its paid request**, which the agent sends itself and reports with
+  `haven_report_x402_outcome`: the report names your code, says you did not
+  settle, and keeps the route to recover the funded amount.
+- **A rate-limited check is not reported as a refusal.** The `429` keeps
+  Haven's ordinary answer for a non-402.
+
+The message is Haven's own sentence for the code; the `message` field of your
+answer is never repeated to the agent.
+
 **What a buyer whose payment already settled is owed.** If the payment settled
 and a later forward of it is refused by the check, the buyer has paid and
 received nothing. Your log shows it (`sell_check_refused` with the payment's
@@ -2620,6 +2638,10 @@ to the section that explains it.
   plain-HTTP quote path (`haven_quote_x402`), carrying the reason code and the
   retry hint and creating no payment (#5174)
   ([When your API refuses your key](#when-your-api-refuses-your-key)).
+- **A Haven agent refused by a product's check gets `MERCHANT_CHECK_REFUSED`.**
+  The kit answers `400` `sell_check_refused` with a code, and Haven's buyer
+  tools report that code on the quote, on the pay tool's own unpaid request and
+  on a reported paid request (#5198).
 
 ### What can be sold
 

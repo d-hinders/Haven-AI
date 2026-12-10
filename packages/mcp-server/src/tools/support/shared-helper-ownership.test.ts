@@ -222,6 +222,9 @@ const HELPER_OWNERSHIP: Record<string, { module: string; slices: Slice[] }> = {
   // kit's 503 refusal is reported identically on both surfaces. Two slices,
   // so it stays in shared support and needs no retained reason.
   merchantNotReadyErrorFor: { module: 'mcp-context', slices: ['s2810', 's2811'] },
+  // #5198: the kit's pre-payment check refusal (#5184). Only the plain-HTTP
+  // handlers call it: the quote and the pay tool's own probe.
+  merchantCheckRefusedErrorFor: { module: 'mcp-context', slices: ['s2811'] },
   // #3834: the out-of-gas reason code, read by the quote-path mapper (s2810,
   // via merchantNotReadyErrorFor) and the paid retry (s2812).
   MERCHANT_OUT_OF_GAS_REASON: { module: 'mcp-context', slices: ['s2810', 's2812'] },
@@ -443,6 +446,11 @@ const SINGLE_SLICE_RETAINED: Record<string, string /* reason */> = {
     'Only the #2811 handlers call it; retained in support until #2811 moves it into its capability module.',
   resolveResumeState:
     'Only the #2811 handlers call it; retained in support until #2811 moves it into its capability module.',
+  // #5198: beside merchantNotReadyErrorFor, the other classifier of a
+  // merchant's own refusal of an unpaid request.
+  merchantCheckRefusedErrorFor:
+    'Only the #2811 handlers call it (the plain-HTTP quote and the pay probe); retained beside ' +
+    'merchantNotReadyErrorFor so the two merchant-refusal classifiers stay in one module.',
   // #3527: only catalog-purchase.ts calls it (s2810's two confirmed-replay
   // catches), but it is DELIBERATE: it is the EIP-3009 twin of
   // settledReplayResponse/catchSettledReplay and stays beside them in
@@ -586,6 +594,7 @@ const SUPPORT_MODULE_EXPORTS: Record<string, string[]> = {
     'isMerchantEndpointMiss',
     'withDiscoveryGuidance',
     'merchantNotReadyErrorFor',
+    'merchantCheckRefusedErrorFor',
     'MERCHANT_OUT_OF_GAS_REASON',
     'quoteMcpToolCall',
     'serializeMcpTransport',

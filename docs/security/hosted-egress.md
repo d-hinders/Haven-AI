@@ -131,9 +131,12 @@ A **public host name whose DNS answer points at a private address is not
 blocked.** This is a string-level policy; it never resolves DNS. Closing that
 needs the resolution-time checks parked in #3742–#3744. Status-code and
 timing oracles on allowed hosts also remain: the hosted error mapping returns
-only the status code (the narrow `merchant_not_ready` 503 shape is the one
-body that surfaces), but an allowed hostile host can still observe that it
-was contacted.
+only the status code. Two narrow body shapes surface, and from each only a
+code, never the merchant's prose: the `merchant_not_ready` 503 (its
+`reason_code` and retry hint), and the merchant kit's `sell_check_refused` 400
+(#5198: its `code`, and only when it is one of `not_found`, `not_allowed` or
+`unavailable`). An allowed hostile host can still observe that it was
+contacted.
 
 ## CASP note
 

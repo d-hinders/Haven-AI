@@ -283,7 +283,6 @@ describe('the one Products table with Revenue (#5188)', () => {
     expect(rows[1][4]).toBe('12')
     expect(rows[2].slice(3)).toEqual(['$0.00', '0', 'Offered'])
     expect(screen.queryByText('By product')).toBeNull()
-    expect(screen.queryByTestId('sales-by-product')).toBeNull()
     // One summary read feeds the whole table, unfiltered.
     expect(mockGet.mock.calls.map((c) => String(c[0]))).toEqual(['/merchant-sales/summary?from=2026-10-19&to=2026-11-17'])
   })
@@ -309,6 +308,58 @@ describe('the one Products table with Revenue (#5188)', () => {
     await renderTab(catalogue({ data: NONE }))
     expect(screen.getByTestId('sales-products-none')).toBeTruthy()
     expect(screen.queryByTestId('sales-products-table')).toBeNull()
+  })
+
+  it.each([
+    ['loading', catalogue({ data: null, loading: true })],
+    ['could not load', catalogue({ data: null, failed: true })],
+  ])('shows no empty Sales by product card when nothing sold and the list is: %s', async (_name, value) => {
+    mockGet.mockResolvedValue({ ...SUMMARY, by_product: [] })
+    await renderTab(value)
+    expect(screen.queryByTestId('sales-products-sold-only')).toBeNull()
+    expect(screen.queryByText('Sales by product')).toBeNull()
+  })
+
+  /** The phone rows' text, by row kind, in row order. */
+  const phoneRows = () =>
+    screen.getAllByTestId(/^sales-products-phone-row-/).map((row) => [row.getAttribute('data-testid'), row.textContent ?? ''] as const)
+
+  it('on a phone: revenue trails the row, the count leads the detail line, and the id comes last', async () => {
+    mockGet.mockResolvedValue({
+      ...SUMMARY,
+      by_product: [
+        { product_id: 'ghost', label: 'Ghost product', sales: 5, amount_raw: '500000' },
+        { product_id: 'chat', label: 'Chat completion', sales: 2, amount_raw: '216000' },
+      ],
+      without_product: { count: 1, amount_raw: '1000000' },
+    })
+    await renderTab(catalogue({ data: { ...OK, products: OK.products.slice(0, 1) } }))
+    await screen.findByTestId('sales-products-table')
+    const rows = phoneRows()
+    expect(rows.map(([kind]) => kind)).toEqual([
+      'sales-products-phone-row-unlisted',
+      'sales-products-phone-row-listed',
+      'sales-products-phone-row-none',
+    ])
+    // Listed: count, exact price, network, then the id; the trailing figure is the revenue, not the price.
+    expect(rows[1][1]).toContain('2 sales · 0.018 USDC · Base · chat')
+    expect(rows[1][1]).toContain('$0.2160')
+    // Sold but never listed: the third status, beside a real list.
+    expect(rows[0][1]).toContain('5 sales · ghost')
+    expect(rows[0][1]).toContain('$0.50')
+    expect(rows[0][1]).toContain('Not in your list')
+    // No product counts payments, not sales.
+    expect(rows[2][1]).toContain('1 payment · Paid, but your seller sent no sale record')
+    expect(rows[2][1]).not.toContain('sale ·')
+    expect(rows[2][1]).not.toContain('sales')
+  })
+
+  it('on a phone with no list: no status badge on a sold row', async () => {
+    await renderTab(catalogue({ data: NONE }))
+    await screen.findByTestId('sales-products-table')
+    const rows = phoneRows()
+    expect(rows.length).toBeGreaterThan(0)
+    for (const [, text] of rows) expect(text).not.toContain('Not in your list')
   })
 
   it('orders listed sales, unlisted sales, the product folded into Other, then Other and No product last (a to e)', async () => {
@@ -379,12 +430,13 @@ describe('the one Products table with Revenue (#5188)', () => {
   it('shows skeleton rows while the period loads, as many as the list has products, and ranks the rows when it answers', async () => {
     let answer: (value: unknown) => void = () => {}
     mockGet.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)))
-    await renderTab(catalogue())
+    // Two products: not the fallback count (3), so the count is the list's.
+    await renderTab(catalogue({ data: { ...OK, products: OK.products.slice(1) } }))
     const loading = screen.getByRole('status', { name: 'Loading sales by product' })
-    expect(within(loading).getAllByTestId('sales-products-skeleton-row')).toHaveLength(OK.products.length)
+    expect(within(loading).getAllByTestId('sales-products-skeleton-row')).toHaveLength(2)
     // Nothing is rendered in the list's own order first.
     expect(screen.queryAllByTestId(/^sales-products-row-/)).toHaveLength(0)
-    expect(screen.queryByText('Chat completion')).toBeNull()
+    expect(screen.queryByText('Embeddings')).toBeNull()
     await act(async () => answer(SUMMARY))
     expect(screen.queryByRole('status', { name: 'Loading sales by product' })).toBeNull()
     expect(screen.queryAllByTestId('sales-products-skeleton-row')).toHaveLength(0)
@@ -419,6 +471,7 @@ describe('the one Products table with Revenue (#5188)', () => {
     const notice = screen.getByTestId('sales-products-unreachable')
     expect(notice.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(notice.textContent).toContain('The product list is from the last good read, and sales keep counting.')
+    expect(notice.textContent).not.toContain('This list')
   })
 
   it('shows no product-list warning when the list read failed, even with an earlier answer in hand (#5187)', async () => {
@@ -453,6 +506,11 @@ describe('the one Products table with Revenue (#5188)', () => {
     expect(cells().map((row) => row[0])).toEqual(['Chat completionchat', 'Embeddingsembed', 'Legacy modellegacy'])
     expect(screen.queryByText('Ghost product')).toBeNull()
     expect(screen.queryByTestId('sales-products-summary-failed')).toBeNull()
+    // The phone line keeps its first-run order (id, then count) and the price trails.
+    const phone = screen.getAllByTestId(/^sales-products-phone-row-/).map((row) => row.textContent ?? '')
+    expect(phone[0]).toContain('chat · 12 sales')
+    expect(phone[0]).toContain('0.018 USDC')
+    expect(phone[0]).not.toContain('$')
   })
 
   it('shows nothing sold in first run when the list is absent, and no notice when the read fails', async () => {

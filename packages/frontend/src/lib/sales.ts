@@ -496,7 +496,7 @@ export function productTableRows(
   const listed = products ?? []
   if (summary === null) {
     return listed.map((product, listIndex) => ({
-      key: product.product_id,
+      key: `listed:${product.product_id}`,
       kind: 'listed',
       name: product.name ?? product.product_id,
       detail: product.name ? product.product_id : undefined,
@@ -518,7 +518,7 @@ export function productTableRows(
   const withoutSales: ProductTableRow[] = []
   listed.forEach((product, listIndex) => {
     const base = {
-      key: product.product_id,
+      key: `listed:${product.product_id}`,
       kind: 'listed' as const,
       name: product.name ?? product.product_id,
       detail: product.name ? product.product_id : undefined,

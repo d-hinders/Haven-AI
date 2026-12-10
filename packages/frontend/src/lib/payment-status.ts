@@ -104,8 +104,9 @@ export const PAYMENT_STATUS: Record<PaymentStatus, StatusPresentation> = {
 /**
  * The Sales family (#4908, approved on #4894 on 2026-11-16) — the states a
  * merchant's Sales surfaces name. None of them is a `PaymentStatus`: they
- * describe a sale, a move the Sales page leaves out of its figures, and a
- * product the merchant's kit no longer lists, so they are their own map and
+ * describe a sale, a move the Sales page leaves out of its figures, a
+ * product the merchant's kit no longer lists, and a product that sold but the
+ * list never held, so they are their own map and
  * their own table (`design-system.md` § StatusBadge → `#### Sales`).
  *
  * - `received` — the detail panel's status for a sale. Panel-only: a ledger

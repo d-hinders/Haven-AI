@@ -870,12 +870,14 @@ describe('the Payers tab (#5137)', () => {
     }
   })
 
-  it('holds the Products revenue back while the ever-paid read is loading: no skeleton, no live read (#5187)', async () => {
+  it('holds the Products revenue back while the ever-paid read is loading: a loading card, no live read (#5187, #5188)', async () => {
+    // #5188: until the page knows whether the account was ever paid, the card
+    // is its loading state, so nothing is drawn in list order and then ranked.
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
       serve({ ever: 'pending' })
       await openTab('products')
-      expect(await screen.findByTestId('sales-products-none')).toBeTruthy()
+      expect(await screen.findByRole('status', { name: 'Loading products' })).toBeTruthy()
       await act(async () => {})
       expect(screen.queryByRole('status', { name: 'Loading sales by product' })).toBeNull()
       // The summary DID answer (it carries $0.84): it is held back, not missing.
@@ -886,25 +888,28 @@ describe('the Payers tab (#5137)', () => {
       })
       expect(callsTo('/merchant-sales/summary').length).toBe(before)
       expect(screen.queryByTestId('sales-products-table')).toBeNull()
+      expect(screen.queryByTestId('sales-products-none')).toBeNull()
       expect(screen.getByTestId('sales-products-tab').textContent).not.toContain('$0.84')
     } finally {
       vi.useRealTimers()
     }
   })
 
-  it('holds the Products revenue back beside a real list while the ever-paid read is loading (#5187)', async () => {
+  it('draws no product row, in any order, beside a real list while the ever-paid read is loading (#5188)', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
       serve({ ever: 'pending', catalogue: KIT })
       await openTab('products')
-      const table = await screen.findByTestId('sales-products-table')
+      expect(await screen.findByRole('status', { name: 'Loading products' })).toBeTruthy()
       await act(async () => {})
-      // First-run shape: the list, no Revenue column, no skeleton, no sold figure.
-      expect(within(table).queryByRole('columnheader', { name: 'Revenue' })).toBeNull()
-      expect(screen.queryByRole('status', { name: 'Loading sales by product' })).toBeNull()
+      // The list has answered, and still no row is drawn: a direct open never
+      // shows the list in its own order before the ranked table.
+      expect(callsTo('/merchant-catalogue').length).toBeGreaterThan(0)
+      expect(screen.queryByTestId('sales-products-table')).toBeNull()
+      expect(screen.queryAllByTestId(/^sales-products-row-/)).toHaveLength(0)
+      expect(screen.queryByText('Chat completion')).toBeNull()
       expect(callsTo('/merchant-sales/summary').length).toBe(1)
       expect(screen.getByTestId('sales-products-tab').textContent).not.toContain('$0.84')
-      expect(screen.queryByText('Embeddings')).toBeNull()
     } finally {
       vi.useRealTimers()
     }

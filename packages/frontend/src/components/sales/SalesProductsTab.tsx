@@ -288,21 +288,29 @@ function ProductsTable({
               ))
             : rows.map((row) => {
                 const count = row.count === null ? null : `${row.count} ${row.count === 1 ? row.countNoun : `${row.countNoun}s`}`
-                const detail = [
-                  row.detail,
-                  showRevenue && row.product ? usdcExactText(row.product.price_atomic) : null,
-                  showRevenue && row.product ? networkText(row.product) : null,
-                  count ?? `${DASH} ${row.countNoun}s`,
-                ].filter((part): part is string => part !== null && part !== undefined)
-                const idLead = row.detail && (row.kind === 'listed' || row.kind === 'unlisted')
+                const countText = count ?? `${DASH} ${row.countNoun}s`
+                // With revenue the count leads: the line truncates, and the id is
+                // the part a phone can lose. First run keeps its line: id, then count.
+                const detail = (
+                  showRevenue
+                    ? [
+                        countText,
+                        row.product ? usdcExactText(row.product.price_atomic) : null,
+                        row.product ? networkText(row.product) : null,
+                        row.detail,
+                      ]
+                    : [row.detail, countText]
+                ).filter((part): part is string => part !== null && part !== undefined)
+                const isId = row.detail !== undefined && (row.kind === 'listed' || row.kind === 'unlisted')
+                const idIndex = !isId ? -1 : showRevenue ? detail.length - 1 : 0
                 return (
-                  <div key={row.key} className="px-4 py-3">
+                  <div key={row.key} className="px-4 py-3" data-testid={`sales-products-phone-row-${row.kind}`}>
                     <Row
                       title={<span className={`truncate ${row.muted || (row.product && !row.product.offered) ? 'text-[var(--v2-ink-3)]' : ''}`}>{row.name}</span>}
                       subtitle={
                         <span className="v2-tabular">
                           {detail.map((part, index) => (
-                            <span key={index} className={index === 0 && idLead ? 'font-mono' : undefined}>
+                            <span key={index} className={index === idIndex ? 'font-mono' : undefined}>
                               {index > 0 ? ' · ' : null}
                               {part}
                             </span>
@@ -437,6 +445,7 @@ export function SalesProductsTab({
   currency,
   chainId,
   byProduct = true,
+  pending = false,
   onOpenSetup,
 }: {
   catalogue: UseMerchantCatalogueResult
@@ -450,6 +459,12 @@ export function SalesProductsTab({
    * wait, no notice, and no live re-read.
    */
   byProduct?: boolean
+  /**
+   * True while the page does not yet know whether the account was ever paid
+   * (#5188). The card shows its loading state until it does, so a direct open
+   * of the tab never draws the list in its own order and then ranks it.
+   */
+  pending?: boolean
   onOpenSetup: () => void
 }) {
   const { merchantAccount } = useMerchantServicesContext()
@@ -473,7 +488,7 @@ export function SalesProductsTab({
           </NoticeRow>
         </div>
       ) : null}
-      <ProductList catalogue={catalogue} range={range} summary={summary} money={money} revenue={byProduct} onOpenSetup={onOpenSetup} />
+      <ProductList catalogue={catalogue} range={range} summary={summary} money={money} revenue={byProduct} pending={pending} onOpenSetup={onOpenSetup} />
     </div>
   )
 }
@@ -490,6 +505,7 @@ function ProductList({
   summary,
   money,
   revenue,
+  pending,
   onOpenSetup,
 }: {
   catalogue: UseMerchantCatalogueResult
@@ -497,6 +513,7 @@ function ProductList({
   summary: UseSalesSummaryResult
   money: SalesMoney
   revenue: boolean
+  pending: boolean
   onOpenSetup: () => void
 }) {
   const [readError, setReadError] = useState<string | null>(null)
@@ -524,6 +541,8 @@ function ProductList({
         </Card>
       </div>
     ) : null
+
+  if (pending) return <SalesCardLoading title="Products" description={DESCRIPTION} label="Loading products" />
 
   if (loading && data === null) {
     return (

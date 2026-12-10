@@ -7,7 +7,7 @@ import { Skeleton } from '@/components/ui/Skeleton'
  * A Sales card while its read is in flight: the card's own header, so the
  * title does not move when the answer lands, over three text skeletons in the
  * status container the design system asks for (§ Skeletons). One shape for the
- * Products list, the By product card above it and the Payers tab (#5137).
+ * Products list and the Payers tab (#5137).
  */
 export function SalesCardLoading({
   title,

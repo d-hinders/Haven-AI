@@ -582,17 +582,28 @@ export function challengeOnAgentChain(
   agent: HavenAgent | undefined,
 ): X402PaymentRequired {
   const payableChainIds = x402PayableChainIds(paymentRequired.accepts)
-  if (!agent) {
+  const agentChainId = knownAgentChainId(agent)
+  if (agentChainId === undefined) {
     if (payableChainIds.length > 1) throw agentChainUnknown()
     return paymentRequired
   }
   // Nothing payable on ANY chain is not a chain question: leave the challenge
   // as it is so the caller's own no-compatible-option refusal names the cause.
   if (payableChainIds.length === 0) return paymentRequired
-  if (!payableChainIds.includes(agent.chainId)) {
-    throw noOptionOnAgentChain(paymentRequired.accepts, agent.chainId)
+  if (!payableChainIds.includes(agentChainId)) {
+    throw noOptionOnAgentChain(paymentRequired.accepts, agentChainId)
   }
-  return narrowX402PaymentRequiredToChain(paymentRequired, agent.chainId)
+  return narrowX402PaymentRequiredToChain(paymentRequired, agentChainId)
+}
+
+/**
+ * The agent's chain when Haven actually knows it. An agent that was not read,
+ * or one whose record carries no numeric chain (an older backend), is the
+ * same case: the chain is unknown, and it is never compared as `undefined`.
+ */
+function knownAgentChainId(agent: HavenAgent | undefined): number | undefined {
+  const chainId: unknown = agent?.chainId
+  return typeof chainId === 'number' && Number.isInteger(chainId) ? chainId : undefined
 }
 
 /**
@@ -605,11 +616,14 @@ export function challengeOnAgentChain(
  */
 export function quoteOnAgentChain(quote: X402Quote, agent: HavenAgent | undefined): X402Quote {
   const payableChainIds = x402PayableChainIds(quote.paymentRequired.accepts)
-  if (!agent) {
+  const agentChainId = knownAgentChainId(agent)
+  if (agentChainId === undefined) {
     if (payableChainIds.length > 1) throw agentChainUnknown()
     return quote
   }
-  const onChain = x402QuoteForChain(quote, agent.chainId)
-  if (!onChain) throw noOptionOnAgentChain(quote.paymentRequired.accepts, agent.chainId)
+  // Nothing payable on ANY chain is not a chain question (see above).
+  if (payableChainIds.length === 0) return quote
+  const onChain = x402QuoteForChain(quote, agentChainId)
+  if (!onChain) throw noOptionOnAgentChain(quote.paymentRequired.accepts, agentChainId)
   return onChain
 }

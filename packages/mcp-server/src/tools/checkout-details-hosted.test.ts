@@ -148,7 +148,10 @@ describe('#4872 hosted: the pay tools, more cases', () => {
   it('a required request in a challenge too large to store (over 64 KB) is refused at pay time: settle could never answer it', async () => {
     // Large through extra `accepts` entries, which are NOT echoed into the
     // payment header: the header-block check alone would let this through.
-    const filler = Array.from({ length: 300 }, (_, i) => ({ ...PAYMENT_REQUIRED.accepts[0], network: `eip155:${900000 + i}`, extra: { note: 'n'.repeat(200) } }))
+    // #5205: the filler is on the AGENT'S chain. The challenge is narrowed to
+    // that chain before it is measured or stored, so entries on other chains
+    // (what this used before) no longer make it large.
+    const filler = Array.from({ length: 300 }, (_, i) => ({ ...PAYMENT_REQUIRED.accepts[0], extra: { note: `${i}`.padEnd(200, 'n') } }))
     const big = { ...PAYMENT_REQUIRED, accepts: [...PAYMENT_REQUIRED.accepts, ...filler], extensions: { 'haven-checkout-details': ask({ receipt_email: { required: true } }) } }
     expect(JSON.stringify(big).length).toBeGreaterThan(65536)
     stubFetch({

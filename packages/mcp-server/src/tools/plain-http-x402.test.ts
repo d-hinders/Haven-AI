@@ -1695,18 +1695,22 @@ describe('haven_quote_x402 #3967 — over-budget / expected_amount / denial stop
     expect(result.data.next_arguments?.max_amount_human).toBe('1.5')
   })
 
-  it('a CHAIN mismatch skips the check: no pre-check call, sufficient null, NO warning', async () => {
+  // #5205 changed this ON PURPOSE. It used to pin "a CHAIN mismatch skips the
+  // check: sufficient null, no warning, cap still prefilled" — a quote that
+  // said to go on for a payment the backend then refused. A merchant with no
+  // option on the agent's chain is now a stop: still no pre-check call (there
+  // is no amount on that chain to ask about), and no prefilled cap.
+  it('a CHAIN mismatch is a stop: no pre-check call, no budget_check, no prefilled cap', async () => {
     stubQuote(PAYMENT_REQUIRED, { ...DELEGATION_AGENT, chain_id: 999999 }, SUFFICIENT_PRECHECK)
     const result = ok<Record<string, any>>(
       await handlers().haven_quote_x402({ url: 'http://merchant.test/paid' }),
     )
     expect(recordedCalls().find((c) => c.url.includes('/machine-payments/budget-precheck'))).toBeUndefined()
-    expect(result.data.budget_check).toEqual({
-      sufficient: null,
-      requested_atomic: '1500000',
-    })
-    expect(result.data.warnings).toBeUndefined()
-    expect(result.data.next_arguments?.max_amount_human).toBe('1.5')
+    expect(result.data.safe_to_continue).toBe(false)
+    expect(result.data.quote_stop_cause).toBe('X402_NO_OPTION_ON_AGENT_CHAIN')
+    expect(result.data.budget_check).toBeUndefined()
+    expect(result.data.next_tool).toBeUndefined()
+    expect(result.data.next_arguments).toBeUndefined()
   })
 
   it('an amount EXACTLY equal to remaining is not refused — the backend refuses only on <', async () => {

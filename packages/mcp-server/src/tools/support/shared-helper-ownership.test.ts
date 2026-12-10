@@ -325,6 +325,10 @@ const HELPER_OWNERSHIP: Record<string, { module: string; slices: Slice[] }> = {
  * support helper and are expected to remain shared even after the carve-out.
  */
 const SINGLE_SLICE_RETAINED: Record<string, string /* reason */> = {
+  challengeOnAgentChain:
+    '#5205: one decision with quoteOnAgentChain (s2810, s2811) — the same two refusals, built once in this module. The plain-HTTP pay tool (s2811) narrows a challenge where every other caller narrows a quote, and haven_quote_x402 (s2811) recognises the refusal codes to answer in its own quote shape; kept beside the quote form so the challenge form, the quote form and the codes cannot drift apart.',
+  AGENT_CHAIN_REFUSAL_CODES:
+    '#5205: one decision with quoteOnAgentChain (s2810, s2811) — the same two refusals, built once in this module. The plain-HTTP pay tool (s2811) narrows a challenge where every other caller narrows a quote, and haven_quote_x402 (s2811) recognises the refusal codes to answer in its own quote shape; kept beside the quote form so the challenge form, the quote form and the codes cannot drift apart.',
   checkoutDetailsBeforeSpend:
     '#4872 part 2: the two halves of ONE decision — the pay tools (s2810) refuse before any intent and the settle leg (s2812) builds the answer for the paid request — kept in one module so both read the same SDK decision (budget, block, reasons) and cannot drift apart; splitting them across two capability modules is how the hosted pay-time check and the settle-time answer would come to disagree.',
   checkoutDetailsBeforeSubmit:
@@ -530,6 +534,9 @@ const SUPPORT_MODULE_EXPORTS: Record<string, string[]> = {
     'CAP_WARNING_TEXT',
     'QUOTE_EXPIRES_SOON_MS',
     'quoteWarnings',
+    'challengeOnAgentChain',
+    'quoteOnAgentChain',
+    'AGENT_CHAIN_REFUSAL_CODES',
   ],
   'catalog-entry': ['getUsableCatalogMcpEntry'],
   // #3497 item 4: the delegation-rail allowance block. #3476 built it inside

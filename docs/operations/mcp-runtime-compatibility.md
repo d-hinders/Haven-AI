@@ -797,6 +797,28 @@ will actually select for THIS account, computed by the identical selector,
 versus `accepted_scheme` which only ever describes the merchant's offer. All
 three now go through the same `settlementPredictionFields` support helper, so
 none can disagree with the others on an identical accepts[]/agent pair.
+Since #5205 the "agent" half of that pair includes the agent's chain. A 402
+can offer more than one network, and the six **hosted** quote and pay tools
+(`haven_quote_x402`, `haven_pay_x402_quote`, `haven_quote_mcp_tool`,
+`haven_quote_catalog_purchase`, `haven_pay_mcp_tool`,
+`haven_prepare_catalog_purchase`) narrow `accepts[]` to the agent's chain
+before anything is selected, capped, pre-checked, stored or sent. Additive
+shape: two new failure `code`s on the standard envelope,
+`X402_NO_OPTION_ON_AGENT_CHAIN` (400, `stop_and_tell_user`, no next tool) and
+`X402_AGENT_CHAIN_UNKNOWN` (503, one retry of the same call: the agent read
+failed and the challenge spans two payable chains). `haven_quote_x402` answers
+both as a quote stop instead (`safe_to_continue: false`, no next tool, no
+prefilled cap), with the code in a new `quote_stop_cause` field and no
+`payment_required`. The challenge stored with a hosted payment carries only
+entries on the agent's chain. No tool argument changed, no capability
+handshake, and the Supported Runtime Manifest table is untouched. A signer
+from before #5205 builds the right header for a hosted payment because of the
+narrowed stored challenge; a signer with #5205 also selects the entry on the
+funded network itself. **Local skew:** the published local `@haven_ai/mcp`
+tools and the SDK client's own pay methods still select the first payable
+entry by position, so on a multi-network challenge whose first entry is on the
+other chain they still end in the backend's network refusal.
+
 Another deliberate local/hosted skew, same shape as the one above: this is
 response shaping specific to the hosted capability modules
 (`buildMcpToolQuoteResponse`, and the hosted `haven_quote_x402` handler

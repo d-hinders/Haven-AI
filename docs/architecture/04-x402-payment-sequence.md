@@ -28,6 +28,7 @@ covers:
   - packages/sdk/src/x402-protocol.ts
   - packages/sdk/src/x402-funding-leg.ts
   - packages/sdk/src/x402-erc7710.ts
+  - packages/sdk/src/x402-chain.ts
   - packages/sdk/src/merchant-answer.ts
   - packages/sdk/src/merchant-completion.ts
   - packages/sdk/src/mcp-merchant-transport.ts

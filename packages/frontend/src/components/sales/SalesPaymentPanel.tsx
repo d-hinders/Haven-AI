@@ -369,13 +369,10 @@ function OpenPanel({
             <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
               {fiatAmount !== null ? (
                 <>
-                  {/* "≈" goes BEFORE the sign (design-system § The "≈" rule), so
-                      it is its own mark beside the figure rather than part of
-                      the string `Amount` signs. */}
-                  <span className="inline-flex items-baseline">
-                    {approx ? <span title="Converted at today's rate">{'\u2248 '}</span> : null}
-                    <Amount value={amountText} direction={direction} size="lg" />
-                  </span>
+                  {/* "≈" goes BEFORE the sign (design-system § The "≈" rule) and
+                      is drawn by `Amount` inside the figure span, so it inherits
+                      the figure's size and tone (#5193). */}
+                  <Amount value={amountText} direction={direction} size="lg" approx={approx} />
                   <Amount value={tokenFigure} symbol="USDC" />
                 </>
               ) : (

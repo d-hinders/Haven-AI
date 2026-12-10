@@ -1495,8 +1495,12 @@ double-sign it); `symbol` is not allowed in `Amount`'s currency mode. `≈` (wit
 complicating things").** `Amount` gets only a currency, not the token, so it
 does not decide the mark: every caller passes `approx` from ONE rule,
 `shouldMarkApprox` in `@haven_ai/core` (`approx-mark.ts`), which the backend's
-dashboard spend windows ask too. "≈" means a figure was converted at today's
-rate AND the conversion changed the number:
+dashboard spend windows ask too. Both of `Amount`'s modes take `approx` — the
+currency mode since #3805, the token mode since #5193 for a caller that formats
+the figure itself (`salesAmountText`) — and the mark is always drawn INSIDE the
+figure span, so it inherits the figure's size and tone. Never a sibling span:
+that renders at the inherited body size in default ink. "≈" means a figure was
+converted at today's rate AND the conversion changed the number:
 
 - **A list row never carries it** (#3950) — the transactions ledger, the
   account page's ledger and the dashboard's activity rows alike. Rows render

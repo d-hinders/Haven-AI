@@ -16,6 +16,12 @@ describe('the design limits (§7)', () => {
       freeBurst: 10,
       freeConcurrentPerIp: 10,
       freeConcurrency: 16,
+      // #5184: a product's check has its own allowance, per address for an
+      // unpaid request and per payment for one that carries a payment, and its
+      // own in-flight cap, never the 32 upstream slots.
+      sellCheckPerMinute: 60,
+      sellCheckBurst: 10,
+      sellCheckConcurrency: 16,
     })
   })
 })

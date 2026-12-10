@@ -19,6 +19,16 @@
  * on free forwards in flight) and never the per-address allowance or the
  * upstream slots a payment uses. Its answer is the upstream's own status and
  * body, never the paid wrapper.
+ *
+ * #5184: a product may declare a `sell_check` — a route on its own upstream the
+ * proxy calls with the request's path parameters, and nothing else, before it
+ * asks for payment. The check decides wherever `input_schema` decides: on the
+ * unpaid request, on a payment the proxy has not seen before it is verified,
+ * and on a settled payment that is forwarded again. A refusal before settlement
+ * is a 400 `sell_check_refused` with no challenge; a refusal on a settled
+ * payment is a 200 with the same error, forwards nothing and uses no forward.
+ * The invariant is that nothing settles and nothing is forwarded without a
+ * `sell` from the check made for that request.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { getAddress, isAddress, type Address, type Hex } from 'viem'
@@ -52,7 +62,7 @@ import { buildVersion } from './build.js'
 import { buildChallenge, refusalWithChallenge } from './challenge.js'
 import { isLoopbackHost, secretValues, upstreamFor, type ProxyConfig } from './config.js'
 import { DISCOVERY_PATH, buildDiscoveryDocument } from './discovery.js'
-import { applyOutputTokenCap, callUpstream, type PaymentHeaders, type UpstreamFailureReason } from './forward.js'
+import { applyOutputTokenCap, callSellCheck, callUpstream, SELL_CHECK_TIMEOUT_MS, type PaymentHeaders, type SellCheckCode, type UpstreamFailureReason } from './forward.js'
 import { DEFAULT_LIMITS, Gate, IpLimiter, RouteRateLimiter, type LimitSettings, type Permit } from './limits.js'
 import { redactor, type LogFn } from './log.js'
 import { inputValidatorFor, isJsonContentType, type InputSchemaError } from './input-schema.js'
@@ -114,6 +124,8 @@ export interface ProxyDeps {
   /** How long a holder polls the chain for a lost settle answer. Default `SETTLE_RESOLVE_MS`. */
   settleResolveMs?: number
   settlePollMs?: number
+  /** #5184: the check's own deadline. Default `SELL_CHECK_TIMEOUT_MS`. */
+  sellCheckTimeoutMs?: number
   /** Tests only; the deployed proxy uses the config's (bounded) value. */
   reservationDeadlineMs?: number
   /** Tests only: the deployed proxy uses `DEFAULT_LIMITS` (§7). */
@@ -192,6 +204,8 @@ interface RequestContext {
   resourceUrl: string
   /** The client address the per-IP limits count against (§7). */
   ip: string
+  /** #5184: the matched route's path parameters, raw (still percent-encoded), by name. */
+  params: Readonly<Record<string, string>>
   body: BodyOutcome
 }
 
@@ -216,6 +230,7 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
   const now = deps.now ?? (() => new Date())
   const settleResolveMs = deps.settleResolveMs ?? SETTLE_RESOLVE_MS
   const settlePollMs = deps.settlePollMs ?? 2_000
+  const sellCheckTimeoutMs = deps.sellCheckTimeoutMs ?? SELL_CHECK_TIMEOUT_MS
   const reservationDeadlineMs = deps.reservationDeadlineMs ?? config.reservationDeadlineMs
   const freeRoutes = deps.freeRoutes ?? []
   // #5126, #5130: a product or a free route on an upstream nobody configured
@@ -263,6 +278,27 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
   const freeRouteRates = new RouteRateLimiter()
   /** #5130: free forwards in flight across all callers. Never queued with paid calls. */
   const freeGate = new Gate(limits.freeConcurrency)
+  // #5184: a product's `sell_check` has its own bounds. An unpaid request's
+  // check draws from a per-address allowance and a request that carries a
+  // payment from a per-payment one of the same size, so unpaid traffic cannot
+  // stop a paid call's check. Only `take()` is used on these limiters: the
+  // concurrency bound is the two gates below, never the 32 upstream slots a
+  // paid forward uses, so `unpaidConcurrentPerIp` is inert here.
+  const sellCheckAllowance = {
+    unpaidPerMinute: limits.sellCheckPerMinute,
+    unpaidBurst: limits.sellCheckBurst,
+    unpaidConcurrentPerIp: limits.sellCheckConcurrency,
+  }
+  const sellCheckUnpaidLimiter = new IpLimiter(sellCheckAllowance)
+  const sellCheckPaidLimiter = new IpLimiter(sellCheckAllowance)
+  /**
+   * #5184: checks in flight across all callers, taken without waiting. Two
+   * gates, not one: unpaid checks must not be able to stop a paid call's check
+   * (owner decision 7), and neither gate is the 32 upstream slots a paid
+   * forward uses.
+   */
+  const sellCheckUnpaidGate = new Gate(limits.sellCheckConcurrency)
+  const sellCheckPaidGate = new Gate(limits.sellCheckConcurrency)
   // #5154: whether an upstream is refusing the merchant's key. A paid call's
   // refusal stops new payments for that upstream's products; a free route's
   // refusal is logged and does not.
@@ -434,6 +470,118 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
       403,
       'preview_local_only',
       'This proxy is in preview mode and answers only on localhost. Nothing was verified, settled or charged.',
+    )
+  }
+
+  // ---- the pre-payment check (#5184) ------------------------------------
+
+  /**
+   * #5184: the check route's path, with the request's path parameters filled
+   * in. The values are the raw segments the request carried, which is what a
+   * forward sends; a value the proxy refuses (`%2F`, `%5C`, undecodable) never
+   * reaches here.
+   */
+  function sellCheckPath(check: NonNullable<Product['sellCheck']>, params: Readonly<Record<string, string>>): string {
+    return `/${check.segments.map((segment) => ('param' in segment ? params[segment.param]! : segment.literal)).join('/')}`
+  }
+
+  type SellCheckOutcome =
+    | { kind: 'sell' }
+    | { kind: 'refuse'; code: SellCheckCode }
+    /** The proxy's own bound answered: the check did not run, so the sale is refused. */
+    | { kind: 'limited'; retryAfter: number }
+
+  /**
+   * #5184: run the product's check, if it declares one. `allowanceKey` is the
+   * client address for an unpaid request and the payment's key for one that
+   * carries a payment, so the two allowances are separate and a paid call's
+   * check is never stopped by unpaid traffic.
+   *
+   * A check that times out or errors refuses the sale (owner decision 3): the
+   * invariant is that nothing settles and nothing is forwarded without a
+   * `sell` from the check made for that request.
+   */
+  async function runSellCheck(
+    ctx: RequestContext,
+    product: Product,
+    allowanceKey: string,
+    paid: boolean,
+  ): Promise<SellCheckOutcome> {
+    const check = product.sellCheck
+    if (check === undefined) return { kind: 'sell' }
+    const limiter = paid ? sellCheckPaidLimiter : sellCheckUnpaidLimiter
+    const wait = limiter.take(allowanceKey)
+    if (wait !== null) {
+      if (!paid) trace.rateLimited('sell_check_per_address')
+      return { kind: 'limited', retryAfter: wait }
+    }
+    const permit = (paid ? sellCheckPaidGate : sellCheckUnpaidGate).tryAcquire()
+    if (!permit) {
+      // At capacity is "ask again later", never "the merchant cannot answer".
+      if (!paid) trace.rateLimited('sell_check_per_address')
+      return { kind: 'limited', retryAfter: 1 }
+    }
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), sellCheckTimeoutMs)
+    try {
+      const answer = await callSellCheck({
+        // The product's own upstream and no other: nothing from the request picks it.
+        upstream: upstreamFor(config, product),
+        path: sellCheckPath(check, ctx.params),
+        signal: controller.signal,
+        fetchImpl,
+      })
+      // The answer's code, never the upstream's words and never a value the
+      // buyer sent. A 401 or 403 here does not feed the #5154 state: the check
+      // is an unpaid-path call, and only a paid call's refusal closes an
+      // upstream (owner decision 3, 2026-12-05).
+      log('sell_check', { product_id: product.id, answer: answer.kind === 'sell' ? 'sell' : answer.code })
+      return answer.kind === 'sell' ? { kind: 'sell' } : { kind: 'refuse', code: answer.code }
+    } finally {
+      clearTimeout(timer)
+      permit.release()
+    }
+  }
+
+  /**
+   * #5184: what a refused caller is told. One code from the closed set (owner
+   * decision 6), never a value the buyer sent and never the upstream's words.
+   */
+  function sellCheckMessage(code: SellCheckCode, settled: boolean): string {
+    const what =
+      code === 'not_found'
+        ? "The merchant's check says this target does not exist"
+        : code === 'not_allowed'
+          ? "The merchant's check says this target may not buy this product"
+          : "The merchant's check did not answer"
+    return settled
+      ? `${what}. The payment settled; nothing was forwarded and no forward was used. Present the same payment header on a path the check accepts, with a SIGN-IN-WITH-X proof signed by the payer.`
+      : `${what}, so nothing was sold. Nothing was verified, settled or charged.`
+  }
+
+  /**
+   * #5184: a refusal before settlement. A 400 with no challenge: the request
+   * cannot be bought as it is, so the proxy does not ask for a payment it would
+   * refuse.
+   */
+  function refuseSellCheck(res: ServerResponse, code: SellCheckCode): void {
+    refuse(res, 400, 'sell_check_refused', sellCheckMessage(code, false), { code })
+  }
+
+  /**
+   * #5184: the proxy's own bound answered before settlement. A rate limit, as a
+   * free route over its limit is, and never `unavailable`: a Haven buyer must be
+   * able to tell "ask again later" from "the merchant cannot answer".
+   */
+  function sellCheckLimited(res: ServerResponse, retryAfter: number, paid: boolean): void {
+    if (!paid) trace.rateLimited('sell_check_per_address')
+    refuse(
+      res,
+      429,
+      'rate_limited',
+      'Too many checks against the merchant for this request. Retry after the time given.',
+      { retry_after_seconds: retryAfter },
+      { 'Retry-After': String(retryAfter) },
     )
   }
 
@@ -795,6 +943,36 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
       return answerNeedsProof(ctx, record)
     }
 
+    // #5184: the check runs on every forward of a settled payment, against this
+    // request's path. A settled payment is not bound to its path, so without
+    // this a payment checked for one target could be forwarded to an unchecked
+    // one. It runs after the proof and before the upstream slot: a request that
+    // will not forward costs no check call, and the check never holds one of the
+    // 32 slots a paid forward uses. A refusal forwards nothing, uses no forward
+    // and does not retire the nonce, so the buyer can sign a proof for a path
+    // the check accepts without waiting for a new challenge.
+    const sellCheck = await runSellCheck(ctx, product, record.key, true)
+    if (sellCheck.kind === 'limited') {
+      return answerSettled(
+        res,
+        record,
+        'sell_check_rate_limited',
+        'The merchant is at its limit for checks. The payment settled; nothing was forwarded and no forward was used. Retry the same payment and proof shortly.',
+        {
+          retry_after_seconds: sellCheck.retryAfter,
+          retry: retryInfo(record),
+          sign_in_with_x: siwxChallengeFor(ctx, record),
+        },
+      )
+    }
+    if (sellCheck.kind === 'refuse') {
+      return answerSettled(res, record, 'sell_check_refused', sellCheckMessage(sellCheck.code, true), {
+        code: sellCheck.code,
+        retry: retryInfo(record),
+        sign_in_with_x: siwxChallengeFor(ctx, record),
+      })
+    }
+
     const slot = await upstreamGate.acquire(limits.upstreamSlotWaitMs)
     if (!slot) {
       // No forward used and the nonce not retired: the same proof can be presented again.
@@ -1034,6 +1212,14 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
       return refuseProblem(res, ctx.body.problem!)
     }
     const challenge = challengeFor(ctx, product)
+
+    // #5184: the check decides before the payment is verified, so a refusal
+    // settles nothing and charges nothing. The paid allowance is counted per
+    // payment, never per client address: every hosted Haven buyer reaches the
+    // merchant from one shared address.
+    const check = await runSellCheck(ctx, product, pay.key, true)
+    if (check.kind === 'limited') return sellCheckLimited(res, check.retryAfter, true)
+    if (check.kind === 'refuse') return refuseSellCheck(res, check.code)
 
     // The payment checks, before any facilitator call (§8 "Before settlement").
     let verified: VerifiedCheck
@@ -1755,12 +1941,12 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
       if (wait !== null) return rateLimited(res, wait, 'unpaid_per_address')
       if (!ipLimiter.enter(ip)) return rateLimited(res, 1, 'unpaid_per_address')
       try {
-        return await answerPriced(req, res, url, subPath, candidates, ip, undefined)
+        return await answerPriced(req, res, url, subPath, candidates, ip, undefined, match.params)
       } finally {
         ipLimiter.leave(ip)
       }
     }
-    return answerPriced(req, res, url, subPath, candidates, ip, header)
+    return answerPriced(req, res, url, subPath, candidates, ip, header, match.params)
   }
 
   function clientIp(req: IncomingMessage): string {
@@ -1781,6 +1967,7 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
     candidates: readonly Product[],
     ip: string,
     header: string | undefined,
+    params: Readonly<Record<string, string>>,
   ): Promise<void> {
     const origin = originFor(req)
     const rawBody = await readBody(req)
@@ -1794,6 +1981,7 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
       subPath,
       resourceUrl: `${origin}${url.pathname}`,
       ip,
+      params,
       body,
     }
 
@@ -1804,6 +1992,12 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
       // cool-down grants: only a paid call can prove the upstream serves again.
       const gate = upstreamHealth.gate(upstreamNameFor(body.product!))
       if (gate.kind === 'closed') return merchantNotReady(res, gate.reason, gate.retryAfterS)
+      // #5184: the product's check, before the challenge, so a buyer is not
+      // asked to pay for a call the merchant would refuse. The unpaid allowance
+      // is counted per client address.
+      const check = await runSellCheck(ctx, body.product!, ip, false)
+      if (check.kind === 'limited') return sellCheckLimited(res, check.retryAfter, false)
+      if (check.kind === 'refuse') return refuseSellCheck(res, check.code)
       // #5153: the challenge itself is not logged per request; the trace counts it by product.
       trace.challenge(body.product!.id)
       return send402(ctx, body.product!, undefined, 'Payment required')

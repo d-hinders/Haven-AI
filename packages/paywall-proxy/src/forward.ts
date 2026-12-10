@@ -297,3 +297,102 @@ export function applyOutputTokenCap(body: unknown, cap: number): Buffer | undefi
   if ('max_completion_tokens' in record) record.max_completion_tokens = lowered(record.max_completion_tokens)
   return Buffer.from(JSON.stringify(record), 'utf8')
 }
+
+// ---- the pre-payment check (#5184) ---------------------------------------
+
+/**
+ * #5184: the closed set of codes a refused caller is told (owner decision 6).
+ * The upstream's own words never reach the caller, and neither does a value the
+ * buyer sent.
+ */
+export type SellCheckCode = 'not_found' | 'not_allowed' | 'unavailable'
+
+/** #5184: what the product's check said. */
+export type SellCheckAnswer = { kind: 'sell' } | { kind: 'refuse'; code: SellCheckCode }
+
+/**
+ * #5184: the check's own deadline. It runs before the buyer pays, on the unpaid
+ * path, so it is short: the upstream call's own deadline (`UPSTREAM_TIMEOUT_MS`,
+ * up to 180 s) is far too long to hold a buyer who has not been charged yet.
+ */
+export const SELL_CHECK_TIMEOUT_MS = 5_000
+
+/** #5184: the most of the check's answer the proxy reads. The answer is one word. */
+export const SELL_CHECK_MAX_BYTES = 4_096
+
+/**
+ * #5184: call the product's check — a `GET` on the product's own upstream,
+ * carrying the merchant's key as a forward does and the request's path
+ * parameters, and nothing else: no body, no query, no buyer header.
+ *
+ * The answer is `sell` or a refusal, and the mapping is the proxy's own:
+ *
+ * - a 200 whose body, trimmed, is exactly `sell` sells;
+ * - a 200 with any other body — `refuse`, an unknown value, or one that does
+ *   not parse — is `not_allowed`: the merchant answered and did not say sell;
+ * - a 404 is `not_found`: the check route's own answer for a target that does
+ *   not exist;
+ * - any other status, a timeout, a network error, or an answer over
+ *   `SELL_CHECK_MAX_BYTES` is `unavailable`: the merchant could not answer.
+ *
+ * The body is never logged and never returned.
+ */
+export async function callSellCheck(params: {
+  /** The product's own upstream (`upstreamFor`), never one chosen by the request. */
+  upstream: UpstreamConfig
+  /** The check route's path, with the request's path parameters filled in. */
+  path: string
+  signal: AbortSignal
+  fetchImpl: typeof fetch
+}): Promise<SellCheckAnswer> {
+  let response: Response
+  try {
+    response = await params.fetchImpl(upstreamUrl(params.upstream, params.path, ''), {
+      method: 'GET',
+      // The merchant's key, built by the same function a forward uses. No
+      // buyer header at all: the check sees the path parameters and nothing else.
+      headers: buildUpstreamHeaders({}, params.upstream),
+      // A 3xx is not followed, as on the live path.
+      redirect: 'manual',
+      signal: params.signal,
+    })
+  } catch {
+    return { kind: 'refuse', code: 'unavailable' }
+  }
+
+  const status = response.status
+  if (status === 404) {
+    void response.body?.cancel().catch(() => undefined)
+    return { kind: 'refuse', code: 'not_found' }
+  }
+  if (status !== 200) {
+    void response.body?.cancel().catch(() => undefined)
+    return { kind: 'refuse', code: 'unavailable' }
+  }
+
+  const chunks: Buffer[] = []
+  let total = 0
+  try {
+    const reader = response.body?.getReader()
+    if (reader) {
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        total += value.byteLength
+        if (total > SELL_CHECK_MAX_BYTES) {
+          void reader.cancel().catch(() => undefined)
+          return { kind: 'refuse', code: 'unavailable' }
+        }
+        chunks.push(Buffer.from(value))
+      }
+    }
+  } catch {
+    return { kind: 'refuse', code: 'unavailable' }
+  }
+
+  // Exactly `sell`, trimmed, is the only answer that sells. Anything else on a
+  // 200 refuses: never a sale.
+  return Buffer.concat(chunks).toString('utf8').trim() === 'sell'
+    ? { kind: 'sell' }
+    : { kind: 'refuse', code: 'not_allowed' }
+}

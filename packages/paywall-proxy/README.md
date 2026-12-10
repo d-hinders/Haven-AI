@@ -489,6 +489,7 @@ directory instead of a file, or a file this user may not read.
 | `products[].output_schema` | No | A JSON object describing the shape of the answer. Carried into the discovery document only: it is served, never enforced. A value that is not a JSON object is refused at startup, naming the product. |
 | `products[].path_parameters` | No | What each path parameter's value may be, by parameter name ([Path parameters](#path-parameters)). Each entry is either `{ "allowed": ["…"] }` or `{ "pattern": "…" }`. A declaration for a parameter the route does not have, an empty list, and a pattern the language does not support are refused at startup, naming the product. |
 | `products[].upstream` | No | The name of the upstream this product is forwarded to ([Named upstreams](#named-upstreams)). Absent: the default upstream, the `UPSTREAM_*` settings. A name the deployment does not configure is refused at startup, naming the product and the name. Never shown in the discovery document. |
+| `products[].sell_check` | No | A `GET` route on this product's own upstream that the proxy calls **before** it asks for payment, with the request's path parameters and nothing else, and which answers `sell` or refuses ([A check before the buyer pays](#a-check-before-the-buyer-pays)). Every parameter it names must be one the product's route has. A route that is not a `GET`, a parameter the route does not have, and a check route that a sold or free route can match are refused at startup, naming the product. Never shown in the discovery document. |
 | `free_routes[]` | No | Routes the proxy forwards **without** a payment ([Free routes](#free-routes)). Each entry names its `route` and, optionally, its `upstream`, `rate_per_minute` and `path_parameters`. A route that is neither a product nor a listed free route is still answered 404. |
 | `free_routes[].route` | Yes | `METHOD /path`, with the same grammar and the same `{name}` path parameters as a product's route. Matched as one set with the products: a route that is both, or two templates that can match the same path with one method, refuse startup. |
 | `free_routes[].upstream` | No | The name of the upstream this free route is forwarded to. Absent: the default upstream. A name the deployment does not configure is refused at startup, naming the route. A free route with a `{name}` parameter may not name an upstream whose auth is not `none`. Never shown in the discovery document. |
@@ -682,6 +683,112 @@ payment that settled on `/v1/items/1` and whose upstream call failed can be
 presented again with its proof on `/v1/items/2` and is forwarded there once; it
 still buys one delivered call of that product. Binding it would need a place to
 keep the path, and the store's schema has no migration path.
+
+## A check before the buyer pays
+
+A product can name a check the proxy makes against your API **before** it asks
+for payment, so a buyer is not charged for a call you would refuse: a target
+that does not exist, or a product this target may not buy. Declare it with
+`sell_check`:
+
+```json
+{
+  "id": "credits-small",
+  "route": "POST /v1/accounts/{account}/credits/small",
+  "price": "10000",
+  "description": "One top-up of 100 credits on the account named in the path.",
+  "sell_check": "GET /v1/accounts/{account}/check"
+}
+```
+
+Your API answers `sell` on that route when the target may buy, and anything else
+when it may not. The proxy calls it before the challenge, before a payment is
+verified, and again on every forward of a settled payment.
+
+**What the check sees.** The request's path parameters and nothing else: not the
+body and not the query. The proxy sends a `GET` to your check route on the
+product's own upstream, with each `{name}` filled from the request's path, your
+key as a forward carries it, and none of the buyer's headers. So a product whose
+target is named in the body or the query string cannot use the check: it keeps
+`input_schema` as its only guard.
+
+**What your API answers.** The body, with surrounding whitespace removed, must
+be exactly `sell`. Anything else refuses, and the proxy tells the caller one code
+from a closed set — never your words, and never a value the buyer sent:
+
+| Your answer | The caller is told | What it means |
+|---|---|---|
+| `200`, body exactly `sell` | nothing: the sale proceeds | the target may buy |
+| `200`, any other body (`refuse`, an unknown value, one that does not parse) | `not_allowed` | you answered and did not say sell |
+| `404` | `not_found` | the target does not exist |
+| any other status, a timeout, a network error, a body over 4 KiB | `unavailable` | you could not answer |
+
+A check that does not answer within 5 seconds refuses the sale. The deadline is
+short on purpose: the check runs before the buyer pays, so it must not hold a
+buyer who has not been charged.
+
+**Where it decides.** Wherever `input_schema` decides: on the unpaid request,
+before the challenge; on a payment the proxy has not seen before it is verified;
+and on a settled payment that is forwarded again. The last one matters because a
+settled payment is not bound to the path it was first presented on
+([Path parameters](#path-parameters)): without it, a payment checked for one
+target could be forwarded to an unchecked one. It runs after the payer's proof
+and before the upstream slot, so a request that will not forward costs you no
+check call, and a refusal does not retire the proof: the buyer can sign one for
+a path the check accepts. Nothing settles and nothing is forwarded without a
+`sell` from the check made for that request.
+
+**What a refused caller is answered.** Before settlement it is `400`
+`sell_check_refused` with `code` and no challenge: the proxy does not ask for a
+payment it would refuse. On a settled payment it is `200` `sell_check_refused`
+with `code`, the challenge and `retry`: nothing was forwarded and no forward was
+used, so the same payment can be presented again on a path the check accepts.
+
+**The limits.** The check has its own bounds, separate from the paid path's:
+
+- **An unpaid request's check is counted per client address:** 60 a minute with
+  a burst of 10. Over it the answer is `429` `rate_limited` with `Retry-After`,
+  and your API is not called. It is a rate limit and never `unavailable`, so a
+  Haven buyer can tell "ask again later" from "the merchant cannot answer".
+- **A request that carries a payment draws from its own allowance, of the same
+  size, counted per payment and never per client address.** Every hosted Haven
+  buyer reaches you from one shared address, so counting the paid allowance by
+  address would let unpaid traffic stop a paid call's check. A payment is
+  forwarded at most three times, so its own allowance cannot be exhausted in
+  practice.
+- **Both draw from a cap on checks in flight, taken without waiting.** Two
+  gates, one for unpaid checks and one for paid ones, each holding at most 16
+  checks at once, so a flood of unpaid checks cannot stop a paid call's check
+  either. Neither gate is the 32 upstream slots a paid forward uses, so many
+  checks in flight cannot stop a paid forward from getting a slot.
+
+**What a Haven buyer is owed when the check refuses its paid request.** The
+buyer has already funded its delegate address before the proxy sees the request,
+so "not charged" means **you did not settle**: nothing was verified, nothing was
+settled, and the buyer recovers the amount on Haven's side (verify, then sweep
+the delegate). Nothing reached your API.
+
+**What a buyer whose payment already settled is owed.** If the payment settled
+and a later forward of it is refused by the check, the buyer has paid and
+received nothing. Your log shows it (`sell_check_refused` with the payment's
+key), and you refund by hand, as for a forward that failed. The proxy cannot
+undo a settlement.
+
+**What the check reveals.** Anyone can send an unpaid request and learn, within
+the rate limit, whether a target exists and whether it may buy. That is accepted
+for this feature, and the rate limit is the only bound. **Do not declare a check
+on a product where the existence of a target is itself private.**
+
+**Startup rules.** The check route must be a `GET` (the proxy sends it no body,
+and a check must not have a side effect); every parameter it names must be one
+the product's route has; and it must not be a route the proxy serves. "Also" is
+judged by the proxy's own route matching, parameters included, not by comparing
+the two strings: a check route that a sold or free template can match is refused,
+naming the product, because the proxy would answer it instead of calling it.
+
+**An older image refuses the field.** `sell_check` is a new field under
+`version: 1`, so an older proxy image given a file that carries it refuses
+startup (it refuses an unknown field). Upgrade the image before you add a check.
 
 ## Free routes
 
@@ -1061,13 +1168,13 @@ paid for a call that did not deliver; reconcile by `Payment-Reference` and
 `Payment-Transaction` against your own records, and answer the buyer from them.
 Never grant a second time on a repeat.
 
-**A mistyped account is a paid call.** #5184's check (a product naming a check
-against your API before the buyer pays) has not shipped, so the example cannot
-refuse an account that does not exist before settlement. The declared pattern
-is the only guard: a value that cannot be an account is refused before the
-buyer is asked to pay, and a value that fits the pattern but names no account
-is a paid call your API answers 404 to. When #5184 ships, the example uses its
-check and this section shows the refusal.
+**A mistyped account is a paid call unless the product declares a check.** The
+example file declares no `sell_check`, so it cannot refuse an account that does
+not exist before settlement: the declared pattern is the only guard. A value
+that cannot be an account is refused before the buyer is asked to pay, and a
+value that fits the pattern but names no account is a paid call your API answers
+404 to. A product that declares a `sell_check` refuses such a target before the
+buyer pays ([A check before the buyer pays](#a-check-before-the-buyer-pays)).
 
 **Running it.** The stand-in is plain JavaScript outside `src/`, so the image
 does not carry it and the package's build never compiles it. Run it beside the
@@ -1207,6 +1314,14 @@ starts selling again. The upstream's name is in these lines and never in a
 response; the key is in neither. A free route's refusal logs `free_forward` with
 the same `reason` and does not stop paid products.
 
+**A product's check (#5184).** Each check the proxy makes logs one `sell_check`
+line with `product_id` and `answer`: `sell`, or the code it refused with
+(`not_found`, `not_allowed` or `unavailable`). The check's own body is never
+logged, and neither is a value the buyer sent. A check that could not be made
+because the allowance or the in-flight cap was used up logs nothing here; the
+429 is counted in `unpaid_traffic` as `sell_check_per_address` when the request
+carried no payment.
+
 **Requests answered without a payment.** The proxy counts the requests it
 answers without taking a payment and writes the counts as one `unpaid_traffic`
 line a minute, and one more when it stops. A minute with none writes nothing, so
@@ -1220,7 +1335,8 @@ The line carries `window_seconds` and, each only when it is not zero:
 - `unknown_route`: 404s; `method_not_allowed`: 405s;
 - `rate_limited`: 429s, by the limit that answered them: `unpaid_per_address`
   (unpaid and unverified requests from one address), `free_per_address` (free
-  forwards from one address) and `free_per_route` (a free route's own rate).
+  forwards from one address), `free_per_route` (a free route's own rate) and
+  `sell_check_per_address` (a product's check, for an unpaid request).
 
 It never carries a client address, a path, a query string, a header or a body.
 Every hosted Haven buyer reaches you from Haven's servers, one shared address,
@@ -2178,6 +2294,7 @@ front, so it is the path a buyer calls.
 | `products[].price_usdc` | The same price as a decimal USDC string with no trailing zeros: `"0.01"` for `"10000"`, `"0.018"` for `"18000"`, `"0.0001"` for `"100"`. `price` stays the atomic string. |
 | `products[].output_schema` | The shape of the answer, when the products file carries one beside `output_example`. Served only, never enforced. |
 | `products[].path_parameters` | What each path parameter's value may be, by parameter name, so an agent can check a value before it calls: `{ "allowed": ["…"] }` or `{ "pattern": "…" }` per parameter. Omitted when the route declares nothing, so a document for a route without a declaration is unchanged. |
+| `products[].sell_check` | Never listed: the check route is your private wiring, like `upstream`. A buyer learns a product has a check only by calling it and being refused. |
 | `free_routes[]` | The routes the proxy forwards without a payment ([Free routes](#free-routes)), listed apart from the products. Each entry is `{ "route": "METHOD /path" }`, with `BASE_PATH` in front, so it is the absolute path a buyer calls. The field is omitted when the products file lists no free route, so a document for a deployment with no free route is unchanged. The upstream is never listed: it is your private wiring. |
 | `free_routes[].path_parameters` | The same declaration as `products[].path_parameters`, for a free route's parameter. Omitted when the route declares nothing. |
 | `updated` | The products file's last change, an RFC 3339 timestamp. |
@@ -2223,6 +2340,8 @@ readable body, so Haven never reads a payment that reached you as rejected.
 | A free call's upstream refused the merchant's key (401, 402, 403) | 502 | `free_upstream_auth_refused` |
 | A free call's upstream failed, timed out or answered 407 | 502 | `free_upstream_failed` |
 | The product has an `input_schema` and the body fails it (not JSON, not sent as JSON, or a schema rule) | 400 | `invalid_request_body`, with `errors` |
+| The product declares a `sell_check` and it did not answer `sell` | 400 | `sell_check_refused`, with `code` (`not_found`, `not_allowed` or `unavailable`); no challenge, and no verify or settle call |
+| The product's check allowance or its in-flight cap is used up | 429 | `rate_limited`, with `retry_after_seconds` and `Retry-After` |
 | Body is not JSON (no `input_schema`) | 400 | `bad_request` |
 | The route sells by `model` and the body has none | 400 | `model_required`, with `field: "/model"` and `expected` |
 | The route sells by `model` and the body's `model` is not sold there | 400 | `model_not_sold`, with `field: "/model"` and `expected` |
@@ -2232,6 +2351,8 @@ readable body, so Haven never reads a payment that reached you as rejected.
 | Too many unpaid or unverified requests from one address | 429 | `rate_limited` |
 | The facilitator gave no answer, or no capacity | 503 | `facilitator_unavailable`, `at_capacity` |
 | Upstream call failed after settlement | 200 | `upstream_failed_after_settlement` |
+| A settled payment whose re-forward the product's `sell_check` refused | 200 | `sell_check_refused`, with `code`, the challenge and `retry`; nothing forwarded, no forward used |
+| A settled payment whose re-forward the check's allowance or in-flight cap stopped | 200 | `sell_check_rate_limited`, with `retry_after_seconds`, the challenge and `retry`; nothing forwarded, no forward used |
 | Same payment while its call is in flight | 200 | `payment_in_flight` |
 | Same payment after its call was delivered | 200 | `payment_already_delivered` |
 | A retry that needs a `SIGN-IN-WITH-X` proof | 200 | `payment_retry_needs_proof` |
@@ -2508,13 +2629,16 @@ to the section that explains it.
 - **A price is fixed.** Every product is sold under x402's `exact` scheme at one
   price in whole atomic USDC units, so a price cannot vary with what the call
   uses ([The products file](#the-products-file)).
-- **An upstream 404 is a paid call.** A 404 from your API is a delivered call
-  and the payment is used; only a declared path parameter can refuse a value
-  that cannot be right before the buyer pays
-  ([Path parameters](#path-parameters)).
-- **A mistyped account is a paid call.** A value that fits a product's declared
-  path pattern but names no account is a paid call your API answers 404 to;
-  #5184's pre-payment check has not shipped
+- **An upstream 404 is a paid call, unless the product declares a check.** A 404
+  from your API is a delivered call and the payment is used; only a declared
+  path parameter can refuse a value that cannot be right before the buyer pays
+  ([Path parameters](#path-parameters)), and a declared `sell_check` can refuse a
+  target your API says it will not sell
+  ([A check before the buyer pays](#a-check-before-the-buyer-pays)).
+- **A mistyped account is a paid call unless the product declares a check.** A
+  value that fits a product's declared path pattern but names no account is a
+  paid call your API answers 404 to, unless the product declares a `sell_check`
+  that answers `404` for it
   ([Selling a call with a side effect](#selling-a-call-with-a-side-effect)).
 - **A streamed answer is not inspected for an empty result.** The `empty_answer`
   log line covers a non-streamed chat completion only

@@ -65,16 +65,26 @@ export interface MockUpstream {
   url: string
   seen: SeenRequest[]
   behaviour: UpstreamBehaviour
+  /**
+   * #5184: per-path answers, by exact pathname. A path not listed uses
+   * `behaviour`. A product's check route needs a different answer from the
+   * route it guards, so one behaviour for the whole upstream is not enough.
+   */
+  routes: Record<string, Partial<UpstreamBehaviour>>
   closedByClient: () => number
   close(): Promise<void>
 }
 
-export async function startUpstream(initial?: Partial<UpstreamBehaviour>): Promise<MockUpstream> {
+export async function startUpstream(
+  initial?: Partial<UpstreamBehaviour>,
+  routes?: Record<string, Partial<UpstreamBehaviour>>,
+): Promise<MockUpstream> {
   const seen: SeenRequest[] = []
   let closed = 0
   const mock: MockUpstream = {
     url: '',
     seen,
+    routes: routes ?? {},
     behaviour: {
       status: 200,
       headers: { 'content-type': 'application/json' },
@@ -95,7 +105,8 @@ export async function startUpstream(initial?: Partial<UpstreamBehaviour>): Promi
       res.on('close', () => {
         if (!res.writableEnded) closed += 1
       })
-      const b = mock.behaviour
+      const pathname = new URL(req.url ?? '/', 'http://upstream.invalid').pathname
+      const b: UpstreamBehaviour = { ...mock.behaviour, ...(mock.routes[pathname] ?? {}) }
       if (b.hang) return
       if (b.delayMs !== undefined) {
         const answerLater = { ...b, delayMs: undefined }
@@ -300,6 +311,8 @@ export interface ProductFixture {
   output_schema?: unknown
   /** #5155: what each path parameter's value may be, by parameter name. */
   path_parameters?: Record<string, { allowed?: string[]; pattern?: string }>
+  /** #5184: a route on the product's own upstream the proxy calls before it asks for payment. */
+  sell_check?: string
   /** #5126: the named upstream this product is forwarded to. */
   upstream?: string
 }
@@ -358,6 +371,8 @@ export async function startHarness(options: {
   /** A value of `undefined` removes the variable, so a test can unset one the harness sets. */
   env?: Record<string, string | undefined>
   upstream?: Partial<UpstreamBehaviour>
+  /** #5184: per-path upstream answers, by exact pathname. */
+  upstreamRoutes?: Record<string, Partial<UpstreamBehaviour>>
   /**
    * #5126: a second fake upstream, configured as the named upstream `name`
    * (`UPSTREAMS`, `UPSTREAM_<NAME>_BASE_URL`, `UPSTREAM_<NAME>_API_KEY`). The
@@ -368,7 +383,7 @@ export async function startHarness(options: {
   dir?: string
 } = {}): Promise<Harness> {
   const dir = options.dir ?? mkdtempSync(join(tmpdir(), 'paywall-proxy-'))
-  const upstream = await startUpstream(options.upstream)
+  const upstream = await startUpstream(options.upstream, options.upstreamRoutes)
   const second = options.second ? await startUpstream(options.second.behaviour) : undefined
   const facilitator = new FakeFacilitator()
   const chain = new FakeChain()

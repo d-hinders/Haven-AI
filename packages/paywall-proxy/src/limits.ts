@@ -19,6 +19,14 @@
  * A header that verifies is never counted against an IP, and a request whose
  * header matches a known key's digest is never answered 429: every hosted
  * Haven buyer reaches the merchant from one shared address.
+ *
+ * #5184: a product's `sell_check` has its own bounds, separate from every limit
+ * above. An unpaid request's check draws from a per-address allowance (60 a
+ * minute, a burst of 10) and a request that carries a payment draws from a
+ * per-payment one of the same size, so unpaid traffic cannot stop a paid call's
+ * check. Each draws from its own cap on checks in flight (16 each, taken
+ * without waiting), so neither can stop the other, and neither is the 32
+ * upstream slots a paid forward uses.
  */
 
 export interface LimitSettings {
@@ -36,6 +44,12 @@ export interface LimitSettings {
   freeConcurrentPerIp: number
   /** #5130: free forwards in flight across all callers, never queued with paid calls. */
   freeConcurrency: number
+  /** #5184: checks a minute, per client address for an unpaid request and per payment for one that carries a payment. */
+  sellCheckPerMinute: number
+  /** #5184: the same allowance's burst. */
+  sellCheckBurst: number
+  /** #5184: checks in flight across all callers, never queued with paid forwards. */
+  sellCheckConcurrency: number
 }
 
 export const DEFAULT_LIMITS: LimitSettings = {
@@ -49,6 +63,9 @@ export const DEFAULT_LIMITS: LimitSettings = {
   freeBurst: 10,
   freeConcurrentPerIp: 10,
   freeConcurrency: 16,
+  sellCheckPerMinute: 60,
+  sellCheckBurst: 10,
+  sellCheckConcurrency: 16,
 }
 
 /** Above this many tracked addresses, idle ones with a full bucket are dropped. */

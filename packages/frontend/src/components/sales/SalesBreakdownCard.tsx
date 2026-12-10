@@ -6,8 +6,8 @@ import { Row } from '@/components/ui/Row'
 import { Table, tableColumnClass, tableHideFromClass } from '@/components/ui/Table'
 
 /**
- * One breakdown of the period's revenue — By product on the Sales Products
- * tab and the Analytics Revenue side, By payer on the Sales Payers tab — the
+ * One breakdown of the period's revenue — By product on the Analytics Revenue
+ * side, By payer on the Sales Payers tab — the
  * Analytics `MerchantsTable` model (#4900): a Table from `lg` up, and below it
  * the same lines as a `Row` list, because a column collapse would silently
  * drop a figure the line exists to show. Each line is one name, its kind or

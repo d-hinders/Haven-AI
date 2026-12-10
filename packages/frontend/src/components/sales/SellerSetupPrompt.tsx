@@ -3,7 +3,6 @@
 import { useState } from 'react'
 import { CopyButton } from '@/components/ui/CopyButton'
 import {
-  MERCHANT_KIT_PILOT_LINE,
   MERCHANT_KIT_README_URL,
   OWN_SERVER_SETUP_PROMPT_COPY,
   OWN_SERVER_SETUP_PROMPT_LABEL,
@@ -35,7 +34,14 @@ const BASE_SEPOLIA_CHAIN_ID = 84532
  * Base Sepolia only, and #4891 holds the mainnet step until #4888. A Sales
  * account can be on Base (`modules/merchant-services.ts` accepts every
  * delegation-rail chain, which includes 8453), so on any other chain this
- * renders the pilot line and the README link and offers neither prompt.
+ * renders the pilot-only line and the README link and offers neither prompt.
+ *
+ * **The pilot sentence is stated once (#5191).** `SellerDefinition` renders
+ * `MERCHANT_KIT_PILOT_LINE` above this block on both screens that show it, so
+ * this block never repeats it: the Base Sepolia branch says what the prompt is
+ * for, and the other-network branch says the prompts are for Base Sepolia
+ * during the pilot. The sentence inside the copied prompt text itself
+ * (`en.ts` `merchantKitSetupPrompt`, step 3) is not prose on the page and stays.
  *
  * Neither prompt carries a Sales key secret or a key prefix: both tell the
  * agent to ask the merchant for a key they create on Sales → Setup → Sales
@@ -56,9 +62,9 @@ export function SellerSetupPrompt({
     return (
       <div className={className} data-testid="seller-setup-pilot-only">
         <p className="text-xs leading-relaxed text-[var(--v2-ink-3)]">
-          {MERCHANT_KIT_PILOT_LINE}{' '}
-          {/* whitespace-nowrap (#5026): inline after the long pilot line, the
-              link split after "Read the kit"; it now moves to the next line
+          Setup prompts are for Base Sepolia during the pilot.{' '}
+          {/* whitespace-nowrap (#5026): inline after the sentence, the link
+              split after "Read the kit"; it now moves to the next line
               whole. */}
           <a
             href={MERCHANT_KIT_README_URL}
@@ -81,7 +87,7 @@ export function SellerSetupPrompt({
     <div className={className} data-testid="seller-setup-prompts">
       <div data-testid="seller-setup-kit-prompt">
         <p className="text-pretty text-xs leading-relaxed text-[var(--v2-ink-3)]">
-          Set up the merchant kit with your coding agent. {MERCHANT_KIT_PILOT_LINE}
+          Set up the merchant kit with your coding agent.
         </p>
         <div className="mt-2">
           <CopyButton

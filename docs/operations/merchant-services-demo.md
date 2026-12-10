@@ -342,7 +342,8 @@ curl -s -X DELETE "<DEV_API>/merchant-sales/payments/<TX_HASH>/record" \
 
 1. Create a new key (step 1.3), set it as `MERCHANT_SALES_KEY` and redeploy.
 2. Revoke the old one: on the Sales page's **Setup** tab, under **Sales keys**,
-   choose **Revoke** beside it, then **Revoke key**. It stays listed as Revoked. Through
+   choose **Revoke** beside it, then **Revoke key**. It moves behind the
+   **Show N revoked** row, still listed as Revoked. Through
    the API:
 
    ```bash

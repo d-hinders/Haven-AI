@@ -33,6 +33,7 @@ vi.mock('@/context/AuthContext', () => ({ useOptionalAuth: () => ({ user: { id: 
 
 import { ApiRequestError } from '@/lib/api'
 import { LocaleProvider } from '@/context/LocaleContext'
+import { salesKeyLabel } from '@/hooks/useMerchantKeys'
 import { SalesKeysSection } from '../SalesKeysSection'
 
 /** #5038: a lost answer says to check the list, never "Nothing was created". */
@@ -108,10 +109,72 @@ describe('the list', () => {
     const list = screen.getByTestId('sales-keys-list')
     expect(list.textContent).toContain('Created by you, 12 Nov')
     expect(list.textContent).toContain('Never used')
+    // #5191: the revoked key is folded away until the disclosure opens.
+    expect(within(list).queryByText('Revoked')).toBeNull()
+    expect(list.textContent).not.toContain('Revoked by you, 13 Nov')
+    await userEvent.click(within(list).getByRole('button', { name: 'Show 1 revoked' }))
     expect(within(list).getByText('Revoked')).toBeTruthy()
     expect(list.textContent).toContain('Revoked by you, 13 Nov')
     expect(within(list).getAllByRole('button', { name: 'Revoke' })).toHaveLength(1)
     expect(screen.getByRole('link', { name: 'What a key can do' }).getAttribute('href')).toMatch(/merchant-key-limits\.md$/)
+  })
+
+  it('renders active keys before revoked ones, each group in the backend’s order (#5191)', async () => {
+    // The backend lists newest first with revoked keys in place. This order is
+    // one a re-sort by `created_at` would change: the newest key is revoked and
+    // the oldest is active, so a re-sort would put the oldest last.
+    const newestRevoked = {
+      ...revoked,
+      id: 'k9',
+      key_prefix: 'sk_merchant_zzzzzzzzzzzzzzzzzzzzzzzz',
+      created_at: '2026-11-20T09:00:00.000Z',
+    }
+    const oldestActive = {
+      ...live,
+      id: 'k8',
+      key_prefix: 'sk_merchant_aaaaaaaaaaaaaaaaaaaaaaaa',
+      created_at: '2026-10-01T09:00:00.000Z',
+    }
+    mockGet.mockResolvedValue({ keys: [newestRevoked, live, revoked, oldestActive] })
+    await renderSection()
+    const list = screen.getByTestId('sales-keys-list')
+    const labels = () => within(list).getAllByRole('term').map((el) => el.textContent)
+
+    // Active first, in the backend's order — `live` (12 Nov) before
+    // `oldestActive` (1 Oct) — and the revoked group is not rendered yet.
+    expect(labels()).toEqual([salesKeyLabel(live.key_prefix), salesKeyLabel(oldestActive.key_prefix)])
+
+    await userEvent.click(within(list).getByRole('button', { name: 'Show 2 revoked' }))
+    // The revoked group follows, also in the backend's order: `newestRevoked`
+    // (20 Nov) before `revoked` (13 Nov).
+    expect(labels()).toEqual([
+      salesKeyLabel(live.key_prefix),
+      salesKeyLabel(oldestActive.key_prefix),
+      salesKeyLabel(newestRevoked.key_prefix),
+      salesKeyLabel(revoked.key_prefix),
+    ])
+  })
+
+  it('renders no disclosure when no key is revoked (#5191)', async () => {
+    mockGet.mockResolvedValue({ keys: [live] })
+    await renderSection()
+    expect(screen.queryByRole('button', { name: /revoked/ })).toBeNull()
+  })
+
+  it('with only revoked keys, says there is no active key above the disclosure (#5191)', async () => {
+    mockGet.mockResolvedValue({ keys: [revoked] })
+    render(
+      <LocaleProvider>
+        <SalesKeysSection />
+      </LocaleProvider>,
+    )
+    const list = await screen.findByTestId('sales-keys-list')
+    const noActive = await within(list).findByText('No active Sales key. Create one for your seller.')
+    const disclosure = within(list).getByRole('button', { name: 'Show 1 revoked' })
+    expect(noActive.compareDocumentPosition(disclosure) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(within(list).queryByText('Revoked')).toBeNull()
+    await userEvent.click(disclosure)
+    expect(within(list).getByText('Revoked')).toBeTruthy()
   })
 
   it('has an empty state and an error state, and never an empty list that hides a failed read', async () => {
@@ -271,6 +334,19 @@ describe('revoke', () => {
     await waitFor(() => expect(mockDelete).toHaveBeenCalledWith('/merchant-keys/k1'))
     await waitFor(() => expect(toastSuccess).toHaveBeenCalledWith('Key revoked.'))
     await waitFor(() => expect(mockGet.mock.calls.length).toBeGreaterThan(reads))
+  })
+
+  it('moves focus to the disclosure once the re-read shows the key revoked (#5191)', async () => {
+    await renderSection()
+    // The re-read after the revoke answers with the key revoked: it moves
+    // behind the disclosure, so focus follows it there.
+    mockGet.mockResolvedValue({
+      keys: [{ ...live, revoked_by: 'u1', revoked_at: '2026-11-13T09:00:00.000Z' }, revoked],
+    })
+    await userEvent.click(screen.getByRole('button', { name: 'Revoke' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Revoke key' }))
+    const disclosure = await screen.findByRole('button', { name: 'Show 2 revoked' })
+    await waitFor(() => expect(document.activeElement).toBe(disclosure))
   })
 
   it('keeps the dialog open and says the outcome is unknown when the answer is lost (#5038)', async () => {

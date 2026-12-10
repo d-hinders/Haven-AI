@@ -1,6 +1,7 @@
 'use client'
 
 import type { ReactNode } from 'react'
+import Link from 'next/link'
 import { Card } from '@/components/ui/Card'
 import { Row } from '@/components/ui/Row'
 import { Table, tableColumnClass, tableHideFromClass } from '@/components/ui/Table'
@@ -54,9 +55,25 @@ export interface BreakdownLine {
    * focusable (`tabIndex={-1}`), never a tab stop.
    */
   focusKey?: string
+  /**
+   * Where this line's name goes (#5189): the Overview filtered to the payer or
+   * product the line stands for. The NAME is the link, in both layouts; the row
+   * is never one, so a row action (#5190's "Add to contacts") is never nested
+   * inside a link. A line without an href (a folded line, a product with no
+   * sales) renders the plain name it rendered before.
+   */
+  href?: string
 }
 
 const CELL = 'px-4 py-3'
+
+/**
+ * The name-cell link's shape (#5189), as Analytics' Merchants table has it
+ * (`MerchantsTable.tsx`): the name keeps its own ink and gains the standard
+ * focus ring, so a linked row and an unlinked one read the same until focused.
+ * Exported because the Products table's name cell is the same link.
+ */
+export const NAME_LINK_FOCUS = 'rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/80'
 
 /** "Last paid today, 14:17": the column's value inside a sentence ("Today" opens the column's cell, not a clause). */
 function lastPaidPhrase(header: string, value: string): string {
@@ -122,13 +139,23 @@ export function SalesBreakdownCard({
               <tr key={line.key} className="transition-colors duration-150 hover:bg-[var(--v2-surface-hover)]">
                 <td className={CELL}>
                   <span className="inline-flex flex-col">
-                    <span
-                      className={`text-sm font-medium ${line.muted ? 'text-[var(--v2-ink-3)]' : 'text-[var(--v2-ink)]'}`}
-                      data-line-name={line.focusKey}
-                      tabIndex={line.focusKey ? -1 : undefined}
-                    >
-                      {line.name}
-                    </span>
+                    {line.href ? (
+                      <Link
+                        href={line.href}
+                        className={`inline-flex min-w-0 text-left ${NAME_LINK_FOCUS} text-sm font-medium ${line.muted ? 'text-[var(--v2-ink-3)]' : 'text-[var(--v2-ink)]'}`}
+                        data-line-name={line.focusKey}
+                      >
+                        {line.name}
+                      </Link>
+                    ) : (
+                      <span
+                        className={`text-sm font-medium ${line.muted ? 'text-[var(--v2-ink-3)]' : 'text-[var(--v2-ink)]'}`}
+                        data-line-name={line.focusKey}
+                        tabIndex={line.focusKey ? -1 : undefined}
+                      >
+                        {line.name}
+                      </span>
+                    )}
                     {line.detail ? <span className="v2-tabular text-xs text-[var(--v2-ink-3)]">{line.detail}</span> : null}
                     {lastPaidHeader && line.lastPaid ? (
                       <span
@@ -167,13 +194,26 @@ export function SalesBreakdownCard({
           <div key={line.key} className="px-4 py-3">
             <Row
               title={
-                <span
-                  className={`truncate ${line.muted ? 'text-[var(--v2-ink-3)]' : ''}`}
-                  data-line-name={line.focusKey}
-                  tabIndex={line.focusKey ? -1 : undefined}
-                >
-                  {line.name}
-                </span>
+                line.href ? (
+                  // Inline, not `inline-flex`: the row's title paragraph is the
+                  // truncating box, and an atomic inline child would clip a long
+                  // name without an ellipsis.
+                  <Link
+                    href={line.href}
+                    className={`${NAME_LINK_FOCUS} ${line.muted ? 'text-[var(--v2-ink-3)]' : ''}`}
+                    data-line-name={line.focusKey}
+                  >
+                    {line.name}
+                  </Link>
+                ) : (
+                  <span
+                    className={`truncate ${line.muted ? 'text-[var(--v2-ink-3)]' : ''}`}
+                    data-line-name={line.focusKey}
+                    tabIndex={line.focusKey ? -1 : undefined}
+                  >
+                    {line.name}
+                  </span>
+                )
               }
               subtitle={
                 <span className="v2-tabular">

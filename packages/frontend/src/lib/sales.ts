@@ -14,8 +14,8 @@
 
 import { shouldMarkApprox, tokenPeg, type ApiSchema } from '@haven_ai/core'
 import { formatAnalyticsDay, formatAnalyticsTick, unknownRecipientShortAddress } from '@/lib/analytics-format'
-import { formatClockTime, formatFiatAt, formatFiatDisplay, isSubCent } from '@/lib/format'
-import type { ListState, PeriodValue } from '@/components/ui/list-url-codec'
+import { currencyLocale, formatClockTime, formatFiatAt, formatFiatDisplay, isSubCent } from '@/lib/format'
+import { samePeriod, type ListState, type PeriodValue } from '@/components/ui/list-url-codec'
 import type { StackedBarDay } from '@/components/ui/StackedBarChart'
 import type { BreakdownLine } from '@/components/sales/SalesBreakdownCard'
 
@@ -566,6 +566,8 @@ export interface ProductTableRow {
   detail?: string
   /** The listed product, for its price, network and status. */
   product?: SalesCatalogueProduct
+  /** The product id this row stands for (#5189): the Overview's Product facet value, when the row has one. */
+  productId?: string
   /** Its place in the seller's list: a table that keeps list order sorts by it. */
   listIndex?: number
   /** Revenue, formatted by the Revenue column's ONE decision (#5193); null reads "—" (no answer, or folded into "Other"). */
@@ -604,6 +606,7 @@ export function productTableRows(
       name: product.name ?? product.product_id,
       detail: product.name ? product.product_id : undefined,
       product,
+      productId: product.product_id,
       listIndex,
       revenue: null,
       count: null,
@@ -629,6 +632,7 @@ export function productTableRows(
       name: product.name ?? product.product_id,
       detail: product.name ? product.product_id : undefined,
       product,
+      productId: product.product_id,
       listIndex,
       countNoun: 'sale' as const,
       muted: false,
@@ -653,6 +657,7 @@ export function productTableRows(
         kind: 'unlisted',
         name: line.name,
         detail: typeof line.detail === 'string' ? line.detail : undefined,
+        productId: entry.product_id,
         revenueRaw: line.revenueRaw,
         count: line.count,
         countNoun: 'sale',
@@ -691,6 +696,20 @@ export function productTableRows(
     ...row,
     revenue: revenueRaw === null ? null : texts[next++],
   }))
+}
+
+/**
+ * The Overview link for one Products-table row (#5189), or null when the row
+ * has no filter value: the folded "Other" line, and a product with no sales in
+ * the period. "No product" opens the Recorded facet's `no_product`, which
+ * selects exactly the payments the summary counts as `without_product` (both
+ * read `kind = 'no_product'` from the same relation).
+ */
+export function productRowLink(row: ProductTableRow, period: PeriodValue | undefined): string | null {
+  if (row.count === null || row.count === 0) return null
+  if (row.kind === 'none') return salesOverviewLinkTarget({ key: SALES_FACET_KEYS.kind, value: 'no_product' }, period)
+  if (row.kind === 'other' || row.productId === undefined) return null
+  return salesOverviewLinkTarget({ key: SALES_FACET_KEYS.product, value: productFacetValue(row.productId) }, period)
 }
 
 /** Nothing in the period reached the account or a registered Stripe address (a quiet period, not a first run); a Stripe-held sale is one of the sales counted. */
@@ -826,6 +845,45 @@ export function productIdFromFacetValue(value: string): string {
   } catch {
     return value
   }
+}
+
+/** The URL keys the Overview's facets write, as a union. */
+export type SalesFacetKey = (typeof SALES_FACET_KEYS)[keyof typeof SALES_FACET_KEYS]
+
+/**
+ * The Sales page's default period (#5189). The codec writes it without a
+ * parameter (`serializeListState` deletes `period` when it equals the default),
+ * so a link that carries the page's period must omit it too.
+ */
+export const SALES_DEFAULT_PERIOD: PeriodValue = { preset: '30d' }
+
+/**
+ * The Overview's URL filtered to one facet (#5189): a payer row, a product row
+ * and the "No product" line each open the payments behind them.
+ *
+ * Built the way Analytics' `merchantsLinkTarget` builds its Transactions link —
+ * `URLSearchParams`, the page's own period, and nothing else. No `tab`: the
+ * Overview is the default tab and the codec writes it without a parameter. No
+ * search and no other facet, so the click selects exactly the one facet the row
+ * stands for. The period is carried as the codec writes it: the page default is
+ * omitted, a rolling preset stays a preset (never turned into dates), and a
+ * custom range carries `from` and `to`.
+ */
+export function salesOverviewLinkTarget(
+  facet: { key: SalesFacetKey; value: string },
+  period: PeriodValue | undefined,
+): string {
+  const params = new URLSearchParams()
+  params.set(facet.key, facet.value)
+  if (!samePeriod(period, SALES_DEFAULT_PERIOD)) {
+    if (period?.from && period?.to) {
+      params.set('from', period.from)
+      params.set('to', period.to)
+    } else if (period?.preset) {
+      params.set('period', period.preset)
+    }
+  }
+  return `/sales?${params.toString()}`
 }
 
 /** The control state as the reads' filters. */

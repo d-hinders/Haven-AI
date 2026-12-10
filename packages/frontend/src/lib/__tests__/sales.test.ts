@@ -4,6 +4,8 @@ import {
   productFacetValue,
   productIdFromFacetValue,
   salesSearchTerm,
+  SALES_DEFAULT_PERIOD,
+  salesOverviewLinkTarget,
   catalogueChainId,
   catalogueHost,
   catalogueNeedsAttention,
@@ -530,5 +532,33 @@ describe('filters and Last paid (#4960)', () => {
     }
     // An ordinary id is written as itself.
     expect(productFacetValue('chat')).toBe('chat')
+  })
+})
+
+describe('the Overview link a row opens (#5189)', () => {
+  it('selects exactly one facet, and no tab', () => {
+    expect(salesOverviewLinkTarget({ key: 'payer', value: '0xabc' }, SALES_DEFAULT_PERIOD)).toBe('/sales?payer=0xabc')
+    expect(salesOverviewLinkTarget({ key: 'product', value: 'chat' }, SALES_DEFAULT_PERIOD)).toBe('/sales?product=chat')
+    expect(salesOverviewLinkTarget({ key: 'recorded', value: 'no_product' }, SALES_DEFAULT_PERIOD)).toBe(
+      '/sales?recorded=no_product',
+    )
+  })
+
+  it('carries the period as the codec writes it', () => {
+    // The page default is omitted, exactly as `serializeListState` deletes it.
+    expect(salesOverviewLinkTarget({ key: 'payer', value: '0xabc' }, { preset: '30d' })).toBe('/sales?payer=0xabc')
+    expect(salesOverviewLinkTarget({ key: 'payer', value: '0xabc' }, undefined)).toBe('/sales?payer=0xabc')
+    // A rolling preset stays a preset, never turned into dates.
+    expect(salesOverviewLinkTarget({ key: 'payer', value: '0xabc' }, { preset: '7d' })).toBe('/sales?payer=0xabc&period=7d')
+    // A custom range carries both days.
+    expect(
+      salesOverviewLinkTarget({ key: 'payer', value: '0xabc' }, { from: '2026-10-19', to: '2026-11-17' }),
+    ).toBe('/sales?payer=0xabc&from=2026-10-19&to=2026-11-17')
+  })
+
+  it('round-trips a product id the facet codec had to escape', () => {
+    const href = salesOverviewLinkTarget({ key: 'product', value: productFacetValue('pro,annual') }, SALES_DEFAULT_PERIOD)
+    const params = new URLSearchParams(href.split('?')[1])
+    expect(productIdFromFacetValue(params.get('product') ?? '')).toBe('pro,annual')
   })
 })

@@ -12,12 +12,15 @@ import {
   payerKindLine,
   payerName,
   plural,
+  SALES_FACET_KEYS,
+  salesOverviewLinkTarget,
   type SalesCurrency,
   type SalesDayRange,
   type SalesMoney,
   type SalesPayer,
   type SalesSummary,
 } from '@/lib/sales'
+import type { PeriodValue } from '@/components/ui/list-url-codec'
 import { unknownRecipientShortAddress } from '@/lib/analytics-format'
 import { SalesBreakdownCard, type BreakdownLine } from './SalesBreakdownCard'
 import { SalesCardLoading } from './SalesCardLoading'
@@ -42,12 +45,23 @@ export const BY_PAYER_DESCRIPTION =
  * "Add to contacts" action when `onAddToContact` is given. Contacts, the
  * owner's own accounts and agents, and the two folded lines never do: the
  * first two are already named, and the folded lines are not one address.
+ *
+ * #5189: a payer line's NAME opens the Overview filtered to that payer
+ * (`?payer=<address, lowercased>`, the value the Overview's Payer facet
+ * writes), carrying the page's period. The two folded lines and a payer with
+ * no payments in the period carry no link: neither has a filter value.
  */
 export function payerLines(
   summary: SalesSummary,
+  money: SalesMoney,
   now: Date = new Date(),
-  onAddToContact?: (payer: SalesPayer) => void,
+  options: {
+    onAddToContact?: (payer: SalesPayer) => void
+    /** The page's period value, carried into each row's link (#5189). */
+    period?: PeriodValue
+  } = {},
 ): BreakdownLine[] {
+  const { onAddToContact, period } = options
   const lines: BreakdownLine[] = summary.by_payer.map((entry) => {
     const line: BreakdownLine = {
       key: payerKey(entry.payer),
@@ -61,6 +75,12 @@ export function payerLines(
       // ones: after a save the row's kind becomes `contact`, and the focus
       // still has to land on the name that replaced "Wallet".
       focusKey: entry.payer.address.toLowerCase(),
+    }
+    if (entry.payments > 0) {
+      line.href = salesOverviewLinkTarget(
+        { key: SALES_FACET_KEYS.payer, value: entry.payer.address.toLowerCase() },
+        period,
+      )
     }
     if (entry.payer.kind === 'wallet' && onAddToContact) {
       line.action = (
@@ -152,12 +172,15 @@ function AddPayerContactDialog({
  */
 export function SalesPayersTab({
   range,
+  period,
   currency,
   chainId,
   firstRun,
   onOpenSetup,
 }: {
   range: SalesDayRange
+  /** The page's period value, carried into each row's link (#5189). */
+  period: PeriodValue
   currency: SalesCurrency
   /** The Sales account's chain: it decides whether USDC is the display currency itself. */
   chainId: number | null
@@ -235,7 +258,10 @@ export function SalesPayersTab({
   }
 
   const money: SalesMoney = { currency, chainId, rates: summary.data.usdc_rates ?? undefined }
-  const lines = payerLines(summary.data, new Date(), (payer) => setAddTarget(payer))
+  const lines = payerLines(summary.data, money, new Date(), {
+    onAddToContact: (payer) => setAddTarget(payer),
+    period,
+  })
 
   if (lines.length === 0) {
     return (

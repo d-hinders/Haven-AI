@@ -89,6 +89,9 @@ function namedSummary(): SalesSummary {
 
 const MONEY = { currency: 'USD' as const, chainId: 8453, rates: { usd: 1, eur: null, sek: null } }
 
+/** The page's period value for `RANGE`: a custom range, so a link carries both days. */
+const PERIOD = { from: RANGE.from, to: RANGE.to }
+
 /** Serve the summary reads in order, and the contacts list the dialog's hook asks for. */
 function serve(summaries: SalesSummary[]) {
   let read = 0
@@ -106,7 +109,7 @@ function serve(summaries: SalesSummary[]) {
 
 async function renderTab() {
   render(
-    <SalesPayersTab range={RANGE} currency="USD" chainId={8453} firstRun={false} onOpenSetup={vi.fn()} />,
+    <SalesPayersTab range={RANGE} period={PERIOD} currency="USD" chainId={8453} firstRun={false} onOpenSetup={vi.fn()} />,
   )
   await act(async () => {})
 }
@@ -118,7 +121,7 @@ beforeEach(() => {
 
 describe('the Payers tab action', () => {
   it('attaches "Add to contacts" to wallet lines only', () => {
-    const lines = payerLines(summary(), new Date('2026-11-13T00:00:00.000Z'), () => {})
+    const lines = payerLines(summary(), MONEY, new Date('2026-11-13T00:00:00.000Z'), { onAddToContact: () => {} })
     const withAction = lines.filter((line) => line.action !== undefined)
     expect(withAction.map((line) => line.name)).toEqual(['Wallet'])
     // The folded lines and the named payers carry none.
@@ -296,5 +299,59 @@ describe('the Revenue column (#5193)', () => {
       expect(within(card).getAllByText(figure).length).toBeGreaterThan(0)
     }
     expect(within(card).queryByText('$1.5600')).toBeNull()
+  })
+})
+
+describe('the payer row link (#5189)', () => {
+  const AT = new Date('2026-11-13T00:00:00.000Z')
+
+  it('opens the Overview filtered to the payer, lowercased, with the page period', () => {
+    const lines = payerLines(summary(), MONEY, AT, { period: PERIOD })
+    const href = new Map(lines.map((line) => [line.name, line.href]))
+    // The wallet's address is mixed case in the read; the Payer facet value is lowercased.
+    expect(href.get('Wallet')).toBe(`/sales?payer=${WALLET.toLowerCase()}&from=${RANGE.from}&to=${RANGE.to}`)
+    expect(href.get('Acme Services')).toBe(`/sales?payer=${CONTACT_ADDRESS}&from=${RANGE.from}&to=${RANGE.to}`)
+    expect(href.get('My agent')).toBe(`/sales?payer=${OWN_ADDRESS}&from=${RANGE.from}&to=${RANGE.to}`)
+  })
+
+  it('writes the default period as no parameter and keeps a preset a preset', () => {
+    const atDefault = payerLines(summary(), MONEY, AT, { period: { preset: '30d' } })
+    expect(atDefault[0].href).toBe(`/sales?payer=${WALLET.toLowerCase()}`)
+    const atPreset = payerLines(summary(), MONEY, AT, { period: { preset: '7d' } })
+    expect(atPreset[0].href).toBe(`/sales?payer=${WALLET.toLowerCase()}&period=7d`)
+  })
+
+  it('links no folded line and no payer with no payments in the period', () => {
+    const quiet = summary({
+      by_payer: [
+        { payer: { kind: 'wallet', name: null, address: WALLET }, payments: 0, amount_raw: '0', last_paid_at: '2026-11-10T10:00:00.000Z' },
+      ],
+    })
+    const lines = payerLines(quiet, MONEY, AT, { period: PERIOD })
+    expect(lines.map((line) => [line.name, line.href])).toEqual([
+      ['Wallet', undefined],
+      ['Other payers', undefined],
+      ['Several payers', undefined],
+    ])
+  })
+
+  it('renders the name as a link in both layouts, a tab stop with the standard focus ring', async () => {
+    serve([summary()])
+    await renderTab()
+
+    // The card renders each line twice — the `lg` table and the phone row list.
+    const links = screen.getAllByRole('link', { name: 'Acme Services' })
+    expect(links).toHaveLength(2)
+    for (const link of links) {
+      expect(link).toHaveAttribute('href', `/sales?payer=${CONTACT_ADDRESS}&from=${RANGE.from}&to=${RANGE.to}`)
+      // Reachable by Tab: no `tabIndex={-1}`, and the shared focus ring.
+      expect(link).not.toHaveAttribute('tabindex')
+      expect(link.className).toContain('focus-visible:ring-2')
+      expect(link.className).toContain('focus-visible:ring-brand/80')
+    }
+    // The folded lines have no filter value, so they are not links.
+    for (const name of ['Other payers', 'Several payers']) {
+      expect(screen.queryByRole('link', { name })).toBeNull()
+    }
   })
 })

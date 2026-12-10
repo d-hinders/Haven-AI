@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import Link from 'next/link'
 import { Package } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
@@ -23,6 +24,7 @@ import {
   catalogueChainId,
   catalogueHost,
   catalogueView,
+  productRowLink,
   productTableRows,
   salesRangeDays,
   usdcExactText,
@@ -33,6 +35,8 @@ import {
   type SalesMoney,
   type ProductTableRow,
 } from '@/lib/sales'
+import type { PeriodValue } from '@/components/ui/list-url-codec'
+import { NAME_LINK_FOCUS } from './SalesBreakdownCard'
 import { SalesCardLoading } from './SalesCardLoading'
 
 const CELL = 'px-4 py-3'
@@ -159,6 +163,7 @@ function ProductsTable({
   days,
   dimmed,
   revenue,
+  period,
 }: {
   products: SalesCatalogueProduct[] | null
   summary: UseSalesSummaryResult
@@ -166,6 +171,8 @@ function ProductsTable({
   days: number
   dimmed: boolean
   revenue: boolean
+  /** The page's period value, carried into each row's link (#5189). */
+  period: PeriodValue
 }) {
   const withList = products !== null
   const state: RevenueState = !revenue
@@ -223,6 +230,9 @@ function ProductsTable({
                   ))
                 : rows.map((row) => {
                     const chainId = row.product ? catalogueChainId(row.product.network) : undefined
+                    // #5189: the row's NAME opens the Overview filtered to it; a
+                    // folded line or a product with no sales has no filter value.
+                    const href = productRowLink(row, period)
                     return (
                       <tr
                         key={row.key}
@@ -231,7 +241,16 @@ function ProductsTable({
                       >
                         <td className={CELL}>
                           <span className="inline-flex flex-col">
-                            <span className={`text-sm font-medium ${rowNameInk(row)}`}>{row.name}</span>
+                            {href ? (
+                              <Link
+                                href={href}
+                                className={`inline-flex min-w-0 text-left ${NAME_LINK_FOCUS} text-sm font-medium ${rowNameInk(row)}`}
+                              >
+                                {row.name}
+                              </Link>
+                            ) : (
+                              <span className={`text-sm font-medium ${rowNameInk(row)}`}>{row.name}</span>
+                            )}
                             {row.detail ? (
                               <span className={`text-xs text-[var(--v2-ink-3)] ${row.kind === 'listed' || row.kind === 'unlisted' ? 'font-mono' : ''}`}>
                                 {row.detail}
@@ -303,6 +322,8 @@ function ProductsTable({
               ))
             : rows.map((row) => {
                 const count = row.count === null ? null : `${row.count} ${row.count === 1 ? row.countNoun : `${row.countNoun}s`}`
+                // #5189: the same link the desktop name cell carries.
+                const href = productRowLink(row, period)
                 // No answer for the row (folded into Other, or the period could not load): a plain dash.
                 const countText = count ?? DASH
                 // With revenue the count leads: the line truncates, and the id is
@@ -322,7 +343,18 @@ function ProductsTable({
                 return (
                   <div key={row.key} className="px-4 py-3" data-testid={`sales-products-phone-row-${row.kind}`}>
                     <Row
-                      title={<span className={`truncate ${row.muted || (row.product && !row.product.offered) ? 'text-[var(--v2-ink-3)]' : ''}`}>{row.name}</span>}
+                      title={
+                        href ? (
+                          <Link
+                            href={href}
+                            className={`${NAME_LINK_FOCUS} ${row.muted || (row.product && !row.product.offered) ? 'text-[var(--v2-ink-3)]' : ''}`}
+                          >
+                            {row.name}
+                          </Link>
+                        ) : (
+                          <span className={`truncate ${row.muted || (row.product && !row.product.offered) ? 'text-[var(--v2-ink-3)]' : ''}`}>{row.name}</span>
+                        )
+                      }
                       subtitle={
                         <span className="v2-tabular">
                           {detail.map((part, index) => (
@@ -465,6 +497,7 @@ function productListWarning(
 export function SalesProductsTab({
   catalogue,
   range,
+  period,
   currency,
   chainId,
   byProduct = true,
@@ -473,6 +506,8 @@ export function SalesProductsTab({
 }: {
   catalogue: UseMerchantCatalogueResult
   range: SalesDayRange
+  /** The page's period value, carried into each row's link (#5189). */
+  period: PeriodValue
   currency: SalesCurrency
   /** The Sales account's chain: it decides whether USDC is the display currency itself. */
   chainId: number | null
@@ -511,7 +546,7 @@ export function SalesProductsTab({
           </NoticeRow>
         </div>
       ) : null}
-      <ProductList catalogue={catalogue} range={range} summary={summary} money={money} revenue={byProduct} pending={pending} onOpenSetup={onOpenSetup} />
+      <ProductList catalogue={catalogue} range={range} summary={summary} money={money} revenue={byProduct} pending={pending} period={period} onOpenSetup={onOpenSetup} />
     </div>
   )
 }
@@ -529,6 +564,7 @@ function ProductList({
   money,
   revenue,
   pending,
+  period,
   onOpenSetup,
 }: {
   catalogue: UseMerchantCatalogueResult
@@ -537,6 +573,8 @@ function ProductList({
   money: SalesMoney
   revenue: boolean
   pending: boolean
+  /** The page's period value, carried into each row's link (#5189). */
+  period: PeriodValue
   onOpenSetup: () => void
 }) {
   const [readError, setReadError] = useState<string | null>(null)
@@ -552,7 +590,7 @@ function ProductList({
 
   // What sold, with no list beside it. Absent in first run (`revenue` false).
   const soldOnly = revenue ? (
-    <ProductsTable products={null} summary={summary} money={money} days={days} dimmed={false} revenue />
+    <ProductsTable products={null} summary={summary} money={money} days={days} dimmed={false} revenue period={period} />
   ) : null
   // A card of its own only when there is something to say: a table of sold rows or the failed notice.
   const soldOnlyCard =
@@ -640,6 +678,7 @@ function ProductList({
             days={days}
             dimmed={view === 'mismatch'}
             revenue={revenue}
+            period={period}
           />
         ) : view === 'ok' || view === 'never' ? (
           <div className="p-5" data-testid="sales-products-empty">

@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -27,8 +27,12 @@ import type { UseMerchantCatalogueResult } from '@/hooks/useMerchantCatalogue'
 import { RevenueSection } from '@/components/analytics/RevenueSection'
 import { mismatchText, SalesProductsTab } from '../SalesProductsTab'
 import type { SalesCatalogue } from '@/lib/sales'
+import { productIdFromFacetValue } from '@/lib/sales'
 
 const RANGE = { from: '2026-10-19', to: '2026-11-17' }
+
+/** The page's period value for `RANGE`: a custom range, so a link carries both days. */
+const PERIOD = { from: RANGE.from, to: RANGE.to }
 
 function product(overrides: Partial<SalesCatalogue['products'][number]> = {}): SalesCatalogue['products'][number] {
   return {
@@ -98,7 +102,7 @@ function catalogue(overrides: Partial<UseMerchantCatalogueResult> = {}): UseMerc
 
 /** Renders the tab and lets the summary read settle, so no state update lands outside the test. */
 async function renderTab(value: UseMerchantCatalogueResult, onOpenSetup = vi.fn()) {
-  render(<SalesProductsTab catalogue={value} range={RANGE} currency="USD" chainId={8453} onOpenSetup={onOpenSetup} />)
+  render(<SalesProductsTab catalogue={value} range={RANGE} period={PERIOD} currency="USD" chainId={8453} onOpenSetup={onOpenSetup} />)
   await act(async () => {})
   return { onOpenSetup }
 }
@@ -197,7 +201,7 @@ describe('the Products tab', () => {
       const { unmount } = render(
         <SalesProductsTab
           catalogue={catalogue({ data: { ...OK, last_read_status: 'unreachable', last_read_detail: detail } })}
-          range={RANGE}
+          range={RANGE} period={PERIOD}
           currency="USD"
           chainId={8453}
           onOpenSetup={vi.fn()}
@@ -231,12 +235,12 @@ describe('the Products tab', () => {
     let finish: (value: { ok: false; message: string }) => void = () => {}
     const readNow = vi.fn(() => new Promise<{ ok: false; message: string }>((resolve) => (finish = resolve)))
     const { rerender } = render(
-      <SalesProductsTab catalogue={catalogue({ readNow })} range={RANGE} currency="USD" chainId={8453} onOpenSetup={vi.fn()} />,
+      <SalesProductsTab catalogue={catalogue({ readNow })} range={RANGE} period={PERIOD} currency="USD" chainId={8453} onOpenSetup={vi.fn()} />,
     )
     await act(async () => {})
     await userEvent.click(screen.getByRole('button', { name: 'Read now' }))
     expect(readNow).toHaveBeenCalledTimes(1)
-    rerender(<SalesProductsTab catalogue={catalogue({ readNow, reading: true })} range={RANGE} currency="USD" chainId={8453} onOpenSetup={vi.fn()} />)
+    rerender(<SalesProductsTab catalogue={catalogue({ readNow, reading: true })} range={RANGE} period={PERIOD} currency="USD" chainId={8453} onOpenSetup={vi.fn()} />)
     expect((screen.getByRole('button', { name: 'Reading…' }) as HTMLButtonElement).disabled).toBe(true)
     finish({ ok: false, message: 'Save the address of your kit deployment first' })
     expect((await screen.findByTestId('sales-products-read-error')).textContent).toContain('Save the address of your kit')
@@ -245,7 +249,7 @@ describe('the Products tab', () => {
   it('shows loading, then an error with a retry', async () => {
     const reload = vi.fn()
     const { unmount } = render(
-      <SalesProductsTab catalogue={catalogue({ data: null, loading: true })} range={RANGE} currency="USD" chainId={8453} onOpenSetup={vi.fn()} />,
+      <SalesProductsTab catalogue={catalogue({ data: null, loading: true })} range={RANGE} period={PERIOD} currency="USD" chainId={8453} onOpenSetup={vi.fn()} />,
     )
     expect(screen.getByRole('status', { name: 'Loading products' })).toBeTruthy()
     await act(async () => {})
@@ -516,7 +520,7 @@ describe('the one Products table with Revenue (#5188)', () => {
 
   it('reads in the display currency from the summary rate', async () => {
     mockGet.mockResolvedValue({ ...SUMMARY, usdc_rates: { usd: 0.5, eur: 0.92, sek: 10 } })
-    render(<SalesProductsTab catalogue={catalogue()} range={RANGE} currency="SEK" chainId={8453} onOpenSetup={vi.fn()} />)
+    render(<SalesProductsTab catalogue={catalogue()} range={RANGE} period={PERIOD} currency="SEK" chainId={8453} onOpenSetup={vi.fn()} />)
     const table = await screen.findByTestId('sales-products-table')
     const fmt = (v: number) => new Intl.NumberFormat('sv-SE', { style: 'currency', currency: 'SEK' }).format(v)
     await waitFor(() => expect(table.textContent).toContain(fmt(10)))
@@ -529,7 +533,7 @@ describe('the one Products table with Revenue (#5188)', () => {
       by_product: [...SUMMARY.by_product, { product_id: 'ghost', label: 'Ghost product', sales: 5, amount_raw: '500000' }],
     })
     render(
-      <SalesProductsTab catalogue={catalogue()} range={RANGE} currency="USD" chainId={8453} byProduct={false} onOpenSetup={vi.fn()} />,
+      <SalesProductsTab catalogue={catalogue()} range={RANGE} period={PERIOD} currency="USD" chainId={8453} byProduct={false} onOpenSetup={vi.fn()} />,
     )
     expect(screen.queryByRole('status', { name: 'Loading sales by product' })).toBeNull()
     await act(async () => {})
@@ -547,7 +551,7 @@ describe('the one Products table with Revenue (#5188)', () => {
 
   it('shows nothing sold in first run when the list is absent, and no notice when the read fails', async () => {
     mockGet.mockReset().mockRejectedValue(new Error('down'))
-    render(<SalesProductsTab catalogue={catalogue({ data: NONE })} range={RANGE} currency="USD" chainId={8453} byProduct={false} onOpenSetup={vi.fn()} />)
+    render(<SalesProductsTab catalogue={catalogue({ data: NONE })} range={RANGE} period={PERIOD} currency="USD" chainId={8453} byProduct={false} onOpenSetup={vi.fn()} />)
     await act(async () => {})
     expect(screen.getByTestId('sales-products-none')).toBeTruthy()
     expect(screen.queryByTestId('sales-products-table')).toBeNull()
@@ -567,7 +571,7 @@ describe('the one Products table with Revenue (#5188)', () => {
     mockGet.mockResolvedValue(summary)
     render(
       <>
-        <SalesProductsTab catalogue={catalogue({ data: { ...OK, products: OK.products.slice(0, 2) } })} range={RANGE} currency="USD" chainId={8453} onOpenSetup={vi.fn()} />
+        <SalesProductsTab catalogue={catalogue({ data: { ...OK, products: OK.products.slice(0, 2) } })} range={RANGE} period={PERIOD} currency="USD" chainId={8453} onOpenSetup={vi.fn()} />
         <RevenueSection range={RANGE} currency="USD" chainId={8453} />
       </>,
     )
@@ -591,5 +595,80 @@ describe('mismatchText', () => {
     const text = mismatchText({ ...OK, document_pay_to: null, document_network: null }, { name: 'Sales', chain_id: 8453 })
     expect(text).toContain('names a different receiving address or network')
     expect(text).not.toContain('0x')
+  })
+})
+
+describe('the product row link (#5189)', () => {
+  it('opens the Overview filtered to the product, with the page period', async () => {
+    await renderTab(catalogue())
+    // The table renders each row twice — the `lg` table and the phone row list.
+    const links = screen.getAllByRole('link', { name: 'Chat completion' })
+    expect(links).toHaveLength(2)
+    for (const link of links) {
+      expect(link).toHaveAttribute('href', `/sales?product=chat&from=${RANGE.from}&to=${RANGE.to}`)
+      // Reachable by Tab: no `tabIndex={-1}`, and the shared focus ring.
+      expect(link).not.toHaveAttribute('tabindex')
+      expect(link.className).toContain('focus-visible:ring-2')
+      expect(link.className).toContain('focus-visible:ring-brand/80')
+    }
+    // A listed product with no sales in the period has no payments to open.
+    expect(screen.queryByRole('link', { name: 'Embeddings' })).toBeNull()
+  })
+
+  it('writes the default period as no parameter and keeps a preset a preset', async () => {
+    render(<SalesProductsTab catalogue={catalogue()} range={RANGE} period={{ preset: '30d' }} currency="USD" chainId={8453} onOpenSetup={vi.fn()} />)
+    await act(async () => {})
+    expect(screen.getAllByRole('link', { name: 'Chat completion' })[0]).toHaveAttribute('href', '/sales?product=chat')
+    cleanup()
+    render(<SalesProductsTab catalogue={catalogue()} range={RANGE} period={{ preset: '7d' }} currency="USD" chainId={8453} onOpenSetup={vi.fn()} />)
+    await act(async () => {})
+    expect(screen.getAllByRole('link', { name: 'Chat completion' })[0]).toHaveAttribute('href', '/sales?product=chat&period=7d')
+  })
+
+  it('escapes a product id the facet codec could not carry, and it round-trips back to the id', async () => {
+    const id = 'chat,streaming'
+    mockGet.mockResolvedValue({
+      ...SUMMARY,
+      by_product: [{ product_id: id, label: 'Chat streaming', sales: 1, amount_raw: '18000' }],
+    })
+    await renderTab(catalogue({ data: { ...OK, products: [product({ product_id: id, name: 'Chat streaming' })] } }))
+    const link = screen.getAllByRole('link', { name: 'Chat streaming' })[0]
+    // The codec joins facet values with commas, so the id is written as `~` plus
+    // its percent-encoding — which URLSearchParams encodes once more (`~` → `%7E`).
+    expect(link).toHaveAttribute('href', `/sales?product=%7Echat%252Cstreaming&from=${RANGE.from}&to=${RANGE.to}`)
+    const value = new URLSearchParams(link.getAttribute('href')!.split('?')[1]).get('product')!
+    expect(productIdFromFacetValue(value)).toBe(id)
+  })
+
+  it('opens the Recorded facet for "No product", and links neither "Other" nor a product with no sales', async () => {
+    mockGet.mockResolvedValue({
+      ...SUMMARY,
+      by_product: [{ product_id: 'chat', label: 'Chat completion', sales: 12, amount_raw: '216000' }],
+      by_product_other: { products: 1, sales: 2, amount_raw: '200' },
+      without_product: { count: 3, amount_raw: '300' },
+    })
+    await renderTab(catalogue())
+    const noProduct = screen.getAllByRole('link', { name: 'No product' })
+    expect(noProduct).toHaveLength(2)
+    for (const link of noProduct) {
+      expect(link).toHaveAttribute('href', `/sales?recorded=no_product&from=${RANGE.from}&to=${RANGE.to}`)
+    }
+    // "Other" folds several products into one line: no filter value.
+    expect(screen.queryByRole('link', { name: 'Other' })).toBeNull()
+    // "Embeddings" sold nothing in the period, so its row is not a link.
+    expect(screen.queryByRole('link', { name: 'Embeddings' })).toBeNull()
+  })
+
+  it('leaves Analytics’ By product card unlinked', async () => {
+    // A period with sales, so the card renders at all (an empty period shows the
+    // empty state instead).
+    mockGet.mockResolvedValue({
+      ...SUMMARY,
+      sales: 2,
+      by_product: [{ product_id: 'chat', label: 'Chat completion', sales: 2, amount_raw: '216000' }],
+    })
+    render(<RevenueSection range={RANGE} currency="USD" chainId={8453} />)
+    const card = await screen.findByTestId('analytics-revenue-by-product')
+    expect(within(card).queryAllByRole('link')).toHaveLength(0)
   })
 })

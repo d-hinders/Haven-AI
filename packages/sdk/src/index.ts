@@ -325,6 +325,7 @@ export { isZeroSettlementTxHash } from './merchant-completion.js'
 // #5198: the one classifier for a merchant kit pre-payment check refusal
 // (#5184), shared by the SDK, the hosted tools and the local runtime.
 export {
+  MERCHANT_CHECK_REFUSED_AFTER_FUNDING_NOTE,
   merchantCheckRefusalBeforePayment,
   merchantCheckRefusalFor,
   merchantCheckRefusalMeaning,

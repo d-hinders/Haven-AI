@@ -769,22 +769,24 @@ settled, and the buyer recovers the amount on Haven's side (verify, then sweep
 the delegate). Nothing reached your API.
 
 **What a Haven buyer is told.** Haven's buyer tools report the refusal as
-itself, under `MERCHANT_CHECK_REFUSED`, with your check's code and nothing else
-from the answer (#5198):
+itself, with your check's code (#5198):
 
 - **Before it pays** (`haven_quote_x402`, and `haven_pay_x402_quote`'s own
-  unpaid request): the agent is told which code you gave, that no payment was
-  created and nothing was funded, and that `not_found` and `not_allowed` are
-  final for this target while `unavailable` means try again later. Before
-  #5198 the same refusal read as a malformed request.
+  unpaid request): the answer is `MERCHANT_CHECK_REFUSED`. The agent is told
+  which code you gave, that the call created no payment and funded nothing, and
+  that `not_found` and `not_allowed` are final for this target while
+  `unavailable` means try again later. Nothing else from your answer is
+  returned. Before #5198 the same refusal read as a malformed request.
 - **On its paid request**, which the agent sends itself and reports with
-  `haven_report_x402_outcome`: the report names your code, says you did not
-  settle, and keeps the route to recover the funded amount.
+  `haven_report_x402_outcome`: the report's reason names your code, says a kit
+  answers this before it verifies or settles and that Haven has not verified
+  that, and keeps the route to recover the funded amount.
 - **A rate-limited check is not reported as a refusal.** The `429` keeps
   Haven's ordinary answer for a non-402.
 
-The message is Haven's own sentence for the code; the `message` field of your
-answer is never repeated to the agent.
+The sentences Haven writes are its own, keyed on the code; your answer's
+`message` is not copied into them. The agent has your whole answer on its paid
+request, because it made that request itself.
 
 **What a buyer whose payment already settled is owed.** If the payment settled
 and a later forward of it is refused by the check, the buyer has paid and
@@ -2641,7 +2643,7 @@ to the section that explains it.
 - **A Haven agent refused by a product's check gets `MERCHANT_CHECK_REFUSED`.**
   The kit answers `400` `sell_check_refused` with a code, and Haven's buyer
   tools report that code on the quote, on the pay tool's own unpaid request and
-  on a reported paid request (#5198).
+  in the reason of a reported paid request (#5198).
 
 ### What can be sold
 

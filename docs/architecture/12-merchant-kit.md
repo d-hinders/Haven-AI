@@ -1812,14 +1812,18 @@ only the products on it.
   retry hint, and creates no payment (#5174). A 503 that is not this shape keeps
   the generic answer.
 - **What a Haven agent reads from a check refusal.** A `400`
-  `sell_check_refused` (section 8) is reported as `MERCHANT_CHECK_REFUSED` with
-  the `code` and nothing else from the body (#5198). One classifier in the SDK
+  `sell_check_refused` (section 8) met before payment is reported as
+  `MERCHANT_CHECK_REFUSED`, in a sentence built from the `code` alone (#5198);
+  met on a paid request, the after-funding answer names the code. One classifier in the SDK
   (`merchantCheckRefusalFor`, `packages/sdk/src/merchant-completion.ts`) decides
   it for the plain-HTTP quote, the pay tool's unpaid request, the reported paid
   request and the SDK's own paid retry. Its test input is the proxy's own
   output (`packages/paywall-proxy/src/__fixtures__/sell-check-refusals.json`),
-  which a proxy test holds equal to what the proxy answers. The `429` of a
-  used-up check allowance is not this shape and keeps the generic answer.
+  which a proxy test holds equal to what the proxy answers. A change to that
+  file runs the sdk, mcp and mcp-server suites as well as the proxy's
+  (`scripts/ci/change-classifier.mjs`), since none of them depends on the
+  proxy. The `429` of a used-up check allowance is not this shape and keeps the
+  generic answer.
 
 ### Body size limits
 

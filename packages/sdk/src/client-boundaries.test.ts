@@ -517,6 +517,7 @@ describe('HavenClient structural boundary', () => {
       'HavenZeroSettlementHashError',
       'INSECURE_RETRY_TARGET_CODE', // #3097
       'MAX_TASK_BUDGET_TTL_SECONDS', // #3329
+      'MERCHANT_CHECK_REFUSED_AFTER_FUNDING_NOTE', // #5198
       'MERCHANT_DISCOVERY_PATHS',
       'MERCHANT_EGRESS_REFUSED_CODE', // #3747
       'MERCHANT_EGRESS_RESPONSE_CAP_CODE', // #3747

@@ -51,9 +51,12 @@ for (const tool of ['haven_quote_x402', 'haven_pay_x402'] as const) {
         expect(result.success).toBe(false)
         expect(result.code).toBe('MERCHANT_CHECK_REFUSED')
         expect(result.statusCode).toBe(400)
-        // The SDK's sentence, the same one the hosted tools answer with.
+        // The SDK's sentence, the same one the hosted tools answer with. Its
+        // words are pinned in the SDK's own test; this holds the two equal.
         const shared = merchantCheckRefusalBeforePayment(code)
         expect(result.message).toBe(shared.message)
+        expect(result.message).toContain(`code: ${code}`)
+        expect(result.message).toContain('This call created no payment and funded nothing')
         expect(result.next_tool_omitted_reason).toBe(shared.nextToolOmittedReason)
         expect(result.next_action).toBe('stop_and_tell_user')
         expect(result.retry_with_new_quote).toBe(code === 'unavailable' ? true : undefined)
@@ -63,16 +66,26 @@ for (const tool of ['haven_quote_x402', 'haven_pay_x402'] as const) {
       })
     }
 
-    it('does not report a rate-limited check as a check refusal', async () => {
-      merchantAnswers(KIT.rate_limited)
-      const result = (await handlers()[tool]({ url: URL_PAID, method: 'POST' })) as Record<string, unknown>
-      expect(result.code).not.toBe('MERCHANT_CHECK_REFUSED')
-    })
-
-    it('control: an unrelated 400 keeps its answer', async () => {
-      merchantAnswers({ status: 400, body: { error: 'invalid_request', code: 'not_found' } })
-      const result = (await handlers()[tool]({ url: URL_PAID, method: 'POST' })) as Record<string, unknown>
-      expect(result.code).not.toBe('MERCHANT_CHECK_REFUSED')
-    })
+    // What each tool answered before this change, and still answers for
+    // anything that is not a check refusal: the quote fails with API_ERROR and
+    // the merchant's status; the pay tool returns the unpaid answer as it is.
+    for (const [label, answer] of [
+      ['a rate-limited check', KIT.rate_limited],
+      ['an unrelated 400', { status: 400, body: { error: 'invalid_request', code: 'not_found' } }],
+    ] as const) {
+      it(`control: ${label} keeps its previous answer`, async () => {
+        merchantAnswers(answer)
+        const result = (await handlers()[tool]({ url: URL_PAID, method: 'POST' })) as Record<string, any>
+        if (tool === 'haven_quote_x402') {
+          expect(result.success).toBe(false)
+          expect(result.code).toBe('API_ERROR')
+          expect(result.statusCode).toBe(answer.status)
+        } else {
+          expect(result.success).toBe(true)
+          expect(result.data.status).toBe(answer.status)
+          expect(result.data.body).toEqual(answer.body)
+        }
+      })
+    }
   })
 }

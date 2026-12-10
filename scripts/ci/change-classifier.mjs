@@ -332,6 +332,17 @@ export const SURFACE_RULES = Object.freeze([
     surfaces: ['code', 'merchant_payments', 'packages'],
   },
   {
+    // The proxy's check-refusal bodies (#5198). The buyer-side tests in sdk,
+    // mcp and mcp-server read this file as their input, and a proxy test holds
+    // it equal to what the proxy answers. None of the three depends on
+    // paywall-proxy, so the dependency table cannot route it: a proxy change
+    // that renames the error and updates this file would go green without any
+    // buyer-side test running. A file arm, above the generic
+    // packages/paywall-proxy/* arm (first match wins), names all four jobs.
+    patterns: ['packages/paywall-proxy/src/__fixtures__/sell-check-refusals.json'],
+    surfaces: ['code', 'paywall_proxy', 'sdk', 'mcp', 'mcp_server', 'packages'],
+  },
+  {
     // The merchant kit's paywall proxy (#4893). It consumes merchant-payments,
     // so the dependency table fans a core change out to this job too.
     patterns: ['packages/paywall-proxy/*'],

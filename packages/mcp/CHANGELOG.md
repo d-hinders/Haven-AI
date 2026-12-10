@@ -17,7 +17,7 @@ required") is refused — reword to "no update needed", or quote it in a code sp
 
 ### Added
 
-- **A merchant kit check refusal is reported as `MERCHANT_CHECK_REFUSED` (#5198).** `haven_quote_x402` and `haven_pay_x402` answer a merchant's `400 { error: 'sell_check_refused', code }` on the unpaid request with the new code, the merchant's code (`not_found`, `not_allowed`, `unavailable`) and the same sentence the hosted tools use: no payment was created and nothing was funded. `unavailable` sets `retry_with_new_quote: true`. Before this the quote answered `API_ERROR` and the pay tool returned the bare HTTP 400. A refusal on the paid request keeps the after-funding answer, which now names the code. No update needed.
+- **A merchant kit check refusal is reported as `MERCHANT_CHECK_REFUSED` (#5198).** `haven_quote_x402` and `haven_pay_x402` answer a merchant's `400 { error: 'sell_check_refused', code }` on the unpaid request with the new code, the merchant's code (`not_found`, `not_allowed`, `unavailable`) and the same sentence the hosted tools use: the call created no payment and funded nothing. `unavailable` sets `retry_with_new_quote: true`. Before this the quote answered `API_ERROR` and the pay tool returned the bare HTTP 400. A refusal on the paid request keeps the after-funding answer, which now names the code. No update needed.
 
 ### Fixed
 

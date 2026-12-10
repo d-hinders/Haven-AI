@@ -129,20 +129,52 @@ describe('haven_report_x402_outcome', () => {
         }),
       )
       expect(result.data.reason).toContain(`pre-payment check refused this request (code: ${code})`)
-      expect(result.data.reason).toContain('The merchant did not settle')
-      // The existing recovery guidance, unchanged, after the new sentence.
-      expect(result.data.reason).toContain(
-        'Recorded. The merchant refused the paid retry, so the funding may be stranded on ' +
-          'the delegate wallet — recover it with haven_sweep_delegate. Do NOT pay again for ' +
-          'the same purchase.',
+      // The whole reason: the new sentence, then the reason a rejected report
+      // had before this change, byte for byte.
+      const plain = ok<{ reason?: string; next_action?: string }>(
+        await handlers().haven_report_x402_outcome({ payment_id: 'pay_x402', outcome: 'rejected', merchant_status: 402 }),
+      ).data
+      const meaning = {
+        not_found: 'the target of this request does not exist at the merchant',
+        not_allowed: 'the target of this request may not buy this product',
+        unavailable: "the merchant's own check did not answer",
+      }[code]
+      expect(result.data.reason).toBe(
+        `The merchant's pre-payment check refused this request (code: ${code}): ${meaning}. ` +
+          'A merchant kit answers this before it verifies or settles a payment; Haven has not verified that. ' +
+          plain.reason,
       )
+      // Haven does not assert, from a relayed answer, that nothing settled.
+      expect(result.data.reason).not.toContain('did not settle')
       expect(result.data.next_tool).toBe('mcp__haven__haven_sweep_delegate')
+      expect(result.data.next_action).toBe(plain.next_action)
       // #4552's echo is unchanged: the body's `error`, as a code.
       expect(result.data.merchant_reported_error).toBe('sell_check_refused')
       // The merchant's own sentence is relayed by the agent and is untrusted: it is not repeated.
       expect(result.data.reason).not.toContain(String(KIT[code].body.message))
     })
   }
+
+  it('#5198: a rejected check-refusal report with settlement evidence attached keeps that arm\'s reason after the new sentence', async () => {
+    stubFetch(HAPPY_ROUTES)
+    const withEvidence = (body?: string) =>
+      handlers().haven_report_x402_outcome({
+        payment_id: 'pay_x402',
+        outcome: 'rejected',
+        merchant_status: 400,
+        settlement_tx_hash: '0x' + 'cd'.repeat(32),
+        ...(body ? { merchant_body: body } : {}),
+      })
+    const plain = ok<{ reason?: string }>(await withEvidence()).data.reason
+    expect(plain).toContain('The settlement evidence you attached was not used')
+    const refused = ok<{ reason?: string }>(await withEvidence(JSON.stringify(KIT.not_found.body))).data.reason
+    expect(refused).toBe(
+      "The merchant's pre-payment check refused this request (code: not_found): " +
+        'the target of this request does not exist at the merchant. ' +
+        'A merchant kit answers this before it verifies or settles a payment; Haven has not verified that. ' +
+        plain,
+    )
+  })
 
   it('#5198: text in a relayed body cannot reach the message — only a closed-set code under the exact error and status does', async () => {
     stubFetch(HAPPY_ROUTES)

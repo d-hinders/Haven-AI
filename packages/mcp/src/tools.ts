@@ -2030,6 +2030,10 @@ function normalizeError(err: unknown): ToolFailure {
   // #5198: the merchant's pre-payment check refused the unpaid request. From
   // `haven_pay_x402` it is thrown as itself; from `haven_quote_x402` it is the
   // SDK's unexpected-status error, which carries the merchant's parsed body.
+  // "Nothing was funded" rests on where that error is built: only `quoteX402`
+  // constructs it, for the unpaid answer. A refusal after funding is a plain
+  // HavenApiError with the `x402_retry_rejected_after_funding` marker and
+  // never reaches this arm.
   const checkRefused =
     err instanceof MerchantCheckRefusedError
       ? err

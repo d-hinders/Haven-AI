@@ -71,10 +71,33 @@ describe('what the agent is told before any payment (#5198)', () => {
       const answer = merchantCheckRefusalBeforePayment(code)
       expect(answer.message).toContain(`code: ${code}`)
       expect(answer.message).toContain(merchantCheckRefusalMeaning(code))
-      expect(answer.message).toContain('No payment was created and nothing was funded')
+      expect(answer.message).toContain('This call created no payment and funded nothing, so it left nothing to recover.')
       // The merchant's own sentence is never repeated.
       expect(answer.message).not.toContain(String(fixture[code].body.message))
     }
+  })
+
+  it('pins the two sentences and the two reasons word for word (both runtimes answer with these)', () => {
+    expect(merchantCheckRefusalBeforePayment('not_found')).toEqual({
+      message:
+        'The merchant refused this request before asking for payment (code: not_found): ' +
+        'the target of this request does not exist at the merchant. ' +
+        'This call created no payment and funded nothing, so it left nothing to recover. ' +
+        'This is final for this target: do not retry the same request. Tell the user which code the merchant gave.',
+      nextToolOmittedReason:
+        "the merchant's own check refused this target; nothing was created, and the same request would be refused again",
+      retryLater: false,
+    })
+    expect(merchantCheckRefusalBeforePayment('unavailable')).toEqual({
+      message:
+        'The merchant refused this request before asking for payment (code: unavailable): ' +
+        "the merchant's own check did not answer. " +
+        'This call created no payment and funded nothing, so it left nothing to recover. ' +
+        'Try again later; tell the user if it keeps happening.',
+      nextToolOmittedReason: "the merchant's own check did not answer; nothing was created, so re-quote later",
+      retryLater: true,
+    })
+    expect(merchantCheckRefusalMeaning('not_allowed')).toBe('the target of this request may not buy this product')
   })
 
   it('presents unavailable as try again later, and not_found and not_allowed as final for this target', () => {
@@ -95,6 +118,6 @@ describe('the published failure code (#5198)', () => {
     expect(AGENT_PAYMENT_FAILURE_CODE_VALUES).toContain('MERCHANT_CHECK_REFUSED')
     const description = AgentPaymentFailureCodeDescriptions[AgentPaymentFailureCode.MerchantCheckRefused]
     for (const code of CODES) expect(description).toContain(code)
-    expect(description).toContain('nothing was funded')
+    expect(description).toContain('created no payment and funded nothing')
   })
 })

@@ -579,7 +579,7 @@ describe('haven_quote_x402', () => {
       expect(payload.code).toBe('MERCHANT_CHECK_REFUSED')
       expect(payload.statusCode).toBe(400)
       expect(payload.message).toContain(`code: ${code}`)
-      expect(payload.message).toContain('No payment was created and nothing was funded')
+      expect(payload.message).toContain('This call created no payment and funded nothing')
       // The merchant's own sentence never reaches the agent.
       expect(JSON.stringify(payload)).not.toContain(String(KIT[code].body.message))
       expect(payload.next_action).toBe(AgentPaymentNextAction.StopAndTellUser)

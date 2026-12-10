@@ -2017,8 +2017,8 @@ export const AgentPaymentFailureCode = {
    * answers `400 { error: 'sell_check_refused', code }` with one code from a
    * closed set — `not_found` (the target does not exist), `not_allowed` (the
    * target may not buy this product) or `unavailable` (the merchant's check
-   * did not answer). No 402 was issued and no payment was created, so nothing
-   * was funded and there is nothing to recover. `not_found` and `not_allowed`
+   * did not answer). No 402 was issued, so that call created no payment and
+   * funded nothing. `not_found` and `not_allowed`
    * are final for this target; `unavailable` is "try again later". Only the
    * code is carried, never other text from the merchant's body.
    */
@@ -2138,7 +2138,7 @@ export const AgentPaymentFailureCodeDescriptions: Record<AgentPaymentFailureCode
   [AgentPaymentFailureCode.CheckoutDetailsUnavailable]:
     'The merchant requires a checkout detail (receipt email, billing or shipping address) that this agent cannot share: the owner has not turned sharing on for this agent, has not saved the field, it does not fit, or Haven could not read it. Refused before the payment is authorised, so nothing is paid for this request; on a resume, the funded payment is not delivered and can be resumed again. Stop and tell the user which field the merchant needs and that the owner can save it in business details and turn on sharing for this agent.',
   [AgentPaymentFailureCode.MerchantCheckRefused]:
-    "The merchant refused the unpaid request because its own pre-payment check for this target did not say sell, instead of answering with a 402 challenge. No payment was created, nothing was funded and there is nothing to recover. The message carries the merchant's code: not_found (the target does not exist) and not_allowed (the target may not buy this product) are final for this target — stop and tell the user; unavailable means the merchant's check did not answer — try again later.",
+    "The merchant refused the unpaid request because its own pre-payment check for this target did not say sell, instead of answering with a 402 challenge. That call created no payment and funded nothing. The message carries the merchant's code: not_found (the target does not exist) and not_allowed (the target may not buy this product) are final for this target — stop and tell the user; unavailable means the merchant's check did not answer — try again later.",
 }
 
 /**

@@ -239,6 +239,15 @@ export function merchantCheckRefusalMeaning(code: MerchantCheckRefusalCode): str
 }
 
 /**
+ * #5198: said beside a check refusal met on a PAID request. The answer is the
+ * merchant's (on the report path, relayed by the agent) and Haven has not read
+ * the chain, so this states what a kit does and says it is unverified: it never
+ * asserts that nothing settled. The verify-then-sweep guidance follows it.
+ */
+export const MERCHANT_CHECK_REFUSED_AFTER_FUNDING_NOTE =
+  'A merchant kit answers this before it verifies or settles a payment; Haven has not verified that.'
+
+/**
  * #5198: what a Haven buyer's agent is told when the check refused BEFORE any
  * payment existed (the quote, or the pay tool's own unpaid request). One
  * source for the hosted tools and the local runtime, which do not import each
@@ -257,7 +266,7 @@ export function merchantCheckRefusalBeforePayment(code: MerchantCheckRefusalCode
     message:
       `The merchant refused this request before asking for payment (code: ${code}): ` +
       `${merchantCheckRefusalMeaning(code)}. ` +
-      'No payment was created and nothing was funded, so there is nothing to recover. ' +
+      'This call created no payment and funded nothing, so it left nothing to recover. ' +
       (retryLater
         ? 'Try again later; tell the user if it keeps happening.'
         : 'This is final for this target: do not retry the same request. Tell the user which code the merchant gave.'),
@@ -504,8 +513,8 @@ export class MerchantCompletion {
       })
 
       // #5198: a merchant kit check refusal (#5184) is named as itself, by its
-      // closed-set code. The recovery guidance is unchanged: the delegate was
-      // funded and the merchant did not settle. Never an in-band rejection:
+      // closed-set code. The recovery guidance is unchanged, and the message
+      // does not assert that nothing settled. Never an in-band rejection:
       // the kit answers a check refusal with HTTP 400.
       const checkRefusal = inBandRejection
         ? null
@@ -514,7 +523,7 @@ export class MerchantCompletion {
         'x402 retry failed after Haven funded the delegate wallet; reconciliation may be required. ' +
           (checkRefusal
             ? `The merchant's pre-payment check refused this request (code: ${checkRefusal}): ` +
-              `${merchantCheckRefusalMeaning(checkRefusal)}. The merchant did not settle. `
+              `${merchantCheckRefusalMeaning(checkRefusal)}. ${MERCHANT_CHECK_REFUSED_AFTER_FUNDING_NOTE} `
             : '') +
           // #4062: an answering merchant may still redeem its authorization
           // after refusing — verify-then-sweep, never a blind sweep.

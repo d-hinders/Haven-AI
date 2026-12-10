@@ -520,9 +520,8 @@ fields a success does; follow them first, then branch on \`code\` and surface
   (\`settlement_wallet_out_of_gas\`) needs the merchant's operator to top up
   its settlement wallet first; retrying before then is refused again.
 - \`MERCHANT_CHECK_REFUSED\`: the merchant's own pre-payment check refused
-  this request before asking for payment (a 400 \`sell_check_refused\`). No
-  payment was created and nothing was funded, so there is nothing to
-  recover. The message carries the merchant's code: \`not_found\` (the
+  this request before asking for payment (a 400 \`sell_check_refused\`). That
+  call created no payment and funded nothing. The message carries the merchant's code: \`not_found\` (the
   target does not exist) and \`not_allowed\` (the target may not buy this
   product) are final for this target — do not retry, tell the user;
   \`unavailable\` means the merchant's check did not answer — try again

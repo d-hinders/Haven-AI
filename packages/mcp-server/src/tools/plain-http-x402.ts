@@ -71,6 +71,7 @@ import {
   type MerchantEgressPolicy,
   isSecureX402RetryTarget,
   isZeroSettlementTxHash,
+  MERCHANT_CHECK_REFUSED_AFTER_FUNDING_NOTE,
   merchantCheckRefusalMeaning,
   parseMerchantSettlement,
   X402UnexpectedStatusError,
@@ -557,18 +558,14 @@ function probeRefusal(code: string, message: string, why: ProbeRefusalReason): H
  * every other rejected report reads byte for byte as before. Built from the
  * closed-set code only: the body is relayed by the agent and is untrusted, and
  * the SDK's classifier returns nothing else from it. The recovery guidance
- * that follows is unchanged — the delegate was funded and the merchant did not
- * settle.
+ * that follows is unchanged. It does not say the merchant did not settle: the
+ * answer is relayed and Haven has not read the chain.
  */
 function checkRefusalSentence(code: MerchantCheckRefusalCode | null | undefined): string {
   if (!code) return ''
   return (
     `The merchant's pre-payment check refused this request (code: ${code}): ` +
-    `${merchantCheckRefusalMeaning(code)}. The merchant did not settle. ` +
-    (code === 'unavailable'
-      ? 'A later purchase may succeed; '
-      : 'A new purchase for the same target would be refused again; ') +
-    'recover this one first. '
+    `${merchantCheckRefusalMeaning(code)}. ${MERCHANT_CHECK_REFUSED_AFTER_FUNDING_NOTE} `
   )
 }
 

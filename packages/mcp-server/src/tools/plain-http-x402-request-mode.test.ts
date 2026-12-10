@@ -280,7 +280,7 @@ describe('#3739 request mode: a probe that is not a payable x402 402 refuses bef
       const res = fail(await pay({ url: MERCHANT_URL, max_amount_human: '2' }))
       expect(res.code).toBe('MERCHANT_CHECK_REFUSED')
       expect(res.message).toContain(`code: ${code}`)
-      expect(res.message).toContain('No payment was created and nothing was funded')
+      expect(res.message).toContain('This call created no payment and funded nothing')
       // Not the malformed-request advice, and not the merchant's own sentence.
       expect(res.message).not.toContain('Check the url, method, headers and body')
       expect(JSON.stringify(res)).not.toContain(String(KIT[code].body.message))

@@ -1767,7 +1767,7 @@ the container's stop timeout allows: the step 7 command sets
 `--stop-timeout 300`. A call still open when the host kills the container is
 cut, and a paid one among them may already be settled: its buyer can get the
 call only by presenting the same payment again with a `SIGN-IN-WITH-X` proof,
-which a Haven agent cannot send yet ([Who can pay](#who-can-pay)). Send one
+which a Haven agent does not do yet ([Who can pay](#who-can-pay)). Send one
 stop and let it run ([Stopping the proxy](#stopping-the-proxy)). A buyer who
 calls while no container is running gets a connection error, not a charge.
 
@@ -1956,8 +1956,8 @@ call without a proof that the request comes from the payer: it answers 200
 `payment_retry_needs_proof`. With the payer's `SIGN-IN-WITH-X` proof it forwards
 the call once more, still without a charge, and after that it answers
 `payment_already_delivered`. So each such payment can be served once more than
-it was paid for, and only to its own payer. A Haven agent cannot send that proof
-yet ([Who can pay](#who-can-pay)).
+it was paid for, and only to its own payer. A Haven agent does not present a
+payment again yet ([Who can pay](#who-can-pay)).
 
 A sale record still waiting in the outbox when the backup was taken is restored
 with it and sent. A sale record queued after the backup and not yet accepted by
@@ -2040,9 +2040,10 @@ transfer to that recipient.
 If the upstream call fails after settlement, the buyer gets HTTP 200 with
 `error: "upstream_failed_after_settlement"` and the transaction hash. The
 payment settled, so the answer stays 2xx. Serving the call again needs a
-`SIGN-IN-WITH-X` proof signed by the payer, and a Haven agent cannot send that
-proof yet: a Haven buyer whose call failed after settlement has paid for
-nothing, and your log is where you see it. For the pilot you refund that buyer
+`SIGN-IN-WITH-X` proof signed by the payer. A Haven agent does not do this yet:
+Haven's signer can sign the proof, but Haven's SDK has no retry that presents
+the kept payment again (#5199). So a Haven buyer whose call failed after
+settlement has paid for nothing, and your log is where you see it. For the pilot you refund that buyer
 by hand; a retry on Haven's side is later work.
 
 A Haven buyer whose agent pays through the EIP-3009 bridge makes two transfers

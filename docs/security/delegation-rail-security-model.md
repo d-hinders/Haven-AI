@@ -1576,7 +1576,11 @@ signer imports:
   refused, because no funding leg put that amount in the delegate EOA the
   header spends from. `haven_sign_x402` refuses a settlement child before
   signing it. Since #4248 a settlement-child binding is retired at mint and
-  never held, so the signer keeps no payment context for it. And **the sweep home**, against Haven's recovery binding (see
+  never held, so the signer keeps no payment context for it. When the 402
+  offers more than one network, the header is built for the entry on the
+  binding's recorded network (#5205); which entry is checked changed, what
+  passes the check did not, and with no entry on that network the signer
+  refuses as before. And **the sweep home**, against Haven's recovery binding (see
   residual 2).
 - **A task-budget child `Delegation` (#3329)** — a self-delegation: delegator
   AND delegate are this key's own delegate account, authority is the agent's

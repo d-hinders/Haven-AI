@@ -15,6 +15,10 @@ required") is refused — reword to "no update needed", or quote it in a code sp
 
 ## Unreleased
 
+### Fixed
+
+- **The merchant header is built for the entry on the funded payment's network (#5205).** When a merchant's 402 offered more than one network, `haven_x402_sign_header` and `haven_sign_x402` built the EIP-3009 header from the first standard entry and then refused with "x402 network does not match the funded intent." when that entry was on the other network. The signer now selects among the entries whose `network` equals the funded payment's; with none, it selects from the whole list as before and the same refusals apply. Haven's hosted tools also stopped handing over entries on other networks, so a signer without this fix builds the right header for a hosted payment too. No update needed.
+
 ## 0.15.0-alpha.0 — 2026-11-26
 
 ### Fixed

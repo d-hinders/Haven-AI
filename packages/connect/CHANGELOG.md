@@ -15,6 +15,10 @@ required") is refused — reword to "no update needed", or quote it in a code sp
 
 ## Unreleased
 
+### Changed
+
+- **The installed skill says the settlement scheme is chosen among the merchant's options on your account's network (#5205).** One sentence in the signing step, and the quote-stop list names the stop for a merchant with no payment option on your account's network. Wording only; no update needed.
+
 ## 0.15.0-alpha.0 — 2026-11-26
 
 ### Changed

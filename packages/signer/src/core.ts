@@ -462,7 +462,22 @@ export function createEdgeSigner(
         }
       }
       assertWindowOpenOrRetire()
-      const option = selectStandardPaymentOption(paymentRequired.accepts)
+      // #5205: the entry on the FUNDED INTENT'S network, not the first entry.
+      // A merchant can offer Base and Base Sepolia in one 402; selecting by
+      // position picked the other network's entry and the binding check below
+      // then refused, after the funding leg had already moved funds on the
+      // decomposed path. When no entry names the funded network the whole list
+      // is selected from as before, so the refusals below keep their meaning.
+      // `accepts` is read defensively: the tool schema admits any object, and a
+      // challenge without the array must reach the refusal below, not throw.
+      const offered = Array.isArray(paymentRequired.accepts) ? paymentRequired.accepts : []
+      const onFundedNetwork = offered.filter(
+        (candidate) =>
+          candidate !== null && typeof candidate === 'object' && candidate.network === expected.network,
+      )
+      const option = selectStandardPaymentOption(
+        onFundedNetwork.length > 0 ? onFundedNetwork : offered,
+      )
       if (!option) {
         throw new HavenApiError(
           'No compatible payment option found in x402 requirements. ' +

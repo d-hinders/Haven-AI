@@ -597,6 +597,7 @@ describe('HavenClient structural boundary', () => {
       'isSweepableChain',
       'isTaskChildTypedData', // #3329
       'isZeroSettlementTxHash', // #2970
+      'narrowX402PaymentRequiredToChain', // #5205
       'normalizePaymentRequired',
       'packedUserOperationHash', // #3271
       // #3727: the PAYMENT-RESPONSE decoder the hosted outcome report reuses
@@ -644,9 +645,12 @@ describe('HavenClient structural boundary', () => {
       'x402AssetTransferMethod',
       'x402AuthorizationAmount',
       'x402FacilitatorAddresses',
+      'x402OptionsOnChain', // #5205
+      'x402PayableChainIds', // #5205
       // #3727: the live header-name rule and the ready-made retry headers
       // built from it (barrel and edge).
       'x402PaymentHeaderNamesFor',
+      'x402QuoteForChain', // #5205
       'x402RetryHeadersFor',
       // #2361: the shared v2 payment envelope (resource/extensions echoes) —
       // exported so the edge signer builds the same envelope as the SDK's

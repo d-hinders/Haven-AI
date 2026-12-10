@@ -2288,6 +2288,19 @@ Read this before the mechanism below, because the table describes how a client
 > advertises `extra.assetTransferMethod: "erc7710"`; fall back to the EIP-3009
 > bridge otherwise.
 
+**The rule is decided among the merchant's options on the agent's chain
+(#5205).** A 402 can offer more than one network; the SDK selectors are
+positional and take no chain, so the hosted quote and pay tools narrow
+`accepts` to the agent's chain before anything is selected, capped, stored or
+passed on (`challengeOnAgentChain` / `quoteOnAgentChain` in
+`packages/mcp-server/src/tools/support/cap-price.ts`, over
+`packages/sdk/src/x402-chain.ts`). The challenge stored with the payment
+therefore carries only entries on that chain, which is what a signer
+re-selecting by position reads. A merchant with no payable option on the
+agent's chain is a stop at the quote and a refusal at pay, before any intent;
+another chain's erc7710 entry is never preferred over a standard entry on the
+agent's own chain.
+
 The reason is structural: erc7710 has no funding leg, so the stranded-delegate-
 funds class ([#713](https://github.com/d-hinders/Haven-AI/issues/713) — hot
 balances, sweeps, the delegate-balance monitor) is **absent** on the preferred

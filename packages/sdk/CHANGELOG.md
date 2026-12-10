@@ -15,6 +15,10 @@ required") is refused — reword to "no update needed", or quote it in a code sp
 
 ## Unreleased
 
+### Added
+
+- **Narrow an x402 challenge or quote to one chain (#5205).** New exports `narrowX402PaymentRequiredToChain`, `x402OptionsOnChain`, `x402PayableChainIds` and `x402QuoteForChain`. The option selectors are positional and take no chain, so a 402 that offers Base and Base Sepolia had its first payable entry selected whichever chain the paying agent is on; a caller that knows the agent's chain narrows `accepts` to it first. Network names are mapped to a chain id (`base` and `eip155:8453` are the same chain). The selectors themselves, `quoteX402`, `createX402Intent` and the client's own pay methods are unchanged, so a caller that narrows nothing gets exactly what it got before. No update needed.
+
 ### Changed
 
 - **The agent runbook sends every passkey step to the user's default browser (#5109).** § The sequence now says never to do a passkey step in your own or an embedded browser: open the link in the user's default browser (`open "<url>"` on macOS, `xdg-open "<url>"` on Linux, `start "" "<url>"` on Windows, quoted because the signup link carries `&`) when you have a shell on their machine, otherwise send them the link. It names the passkey steps — account creation, login, budget approval, later budget changes, key rotation — rather than every human step, because funding is not one. § If you cannot open a browser is now scoped to an agent with no browser at all. The haven-pay skill carries the same rule in one sentence. Wording only; no update needed.

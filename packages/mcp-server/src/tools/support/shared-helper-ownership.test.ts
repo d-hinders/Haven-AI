@@ -187,6 +187,10 @@ const HELPER_OWNERSHIP: Record<string, { module: string; slices: Slice[] }> = {
   humanToAtomic: { module: 'cap-price', slices: ['s2810', 's2811'] },
   atomicToDisplay: { module: 'cap-price', slices: ['s2810', 's2811'] },
   requireSettleableSelection: { module: 'cap-price', slices: ['s2810', 's2811'] },
+  // #5205: the challenge / quote narrowed to the agent's chain.
+  challengeOnAgentChain: { module: 'cap-price', slices: ['s2811'] },
+  AGENT_CHAIN_REFUSAL_CODES: { module: 'cap-price', slices: ['s2811'] },
+  quoteOnAgentChain: { module: 'cap-price', slices: ['s2810', 's2811'] },
   quoteWarnings: { module: 'cap-price', slices: ['s2810', 's2811'] },
   CAP_WARNING_TEXT: { module: 'cap-price', slices: ['s2810', 's2811'] },
   QUOTE_EXPIRES_SOON_MS: { module: 'cap-price', slices: ['s2810', 's2811'] },

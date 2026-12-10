@@ -3777,6 +3777,11 @@ through this action**: a new export surface consumes it, it does not copy it
   **The toggle's text carries the group's state** (`facetGroupToggleLabel`):
   "Show 14 inactive" when collapsed, "Hide 14 inactive" when open, and
   "14 inactive" when locked. The group's rows appear when it is open.
+  `facetGroupToggleLabel` has a **second consumer** outside the menus: the
+  shared list disclosure row (`ListDisclosureRow`, § List disclosure row), which
+  is the phone sheet's toggle and a page list's. The function is not renamed and
+  its label rule is unchanged — a noun phrase that is not pluralised, so it
+  reads the same at 1 and at 14.
   In the menu the toggle is a `menuitem` with `aria-expanded`, so arrows, Home
   and End reach it, and it **stays mounted** when the group expands — focus is
   not lost and the next arrow key continues from it. In the phone sheet it is a
@@ -3924,6 +3929,13 @@ disclosure over rows already loaded, not a paged list, and the dashboard
 agents "View all N agents" link (`AgentsSection.tsx`) is navigation, not
 paging. Unifying the three looks is a candidate follow-up, not this rule.
 
+The dashboard's one-way "Show N more" is **not** the list disclosure row
+(§ List disclosure row): it caps a count — it reveals a fixed number of rows
+and never closes again — while the disclosure row hides a **named group** and
+names that group and its size in both states ("Show 3 revoked" / "Hide 3
+revoked"). A row that only ever opens is paging or a cap; a row that opens and
+closes over a named group is `ListDisclosureRow`.
+
 #### URL state
 
 `useListUrlState(schema, { filtering })` mirrors `ListState` to the URL with
@@ -3985,6 +3997,86 @@ render `ListToolbar`; an intentional exception is a hand edit to the baseline
 in its own reviewed commit, and the ratchet only ever shrinks. `packages/ops`
 is exempt (owner decision 2026-10-20), as are `packages/ui/src`, the
 `FilterPill` shim, and the `/design-system` demos.
+
+### List disclosure row (`ListDisclosureRow`, [#5203](https://github.com/d-hinders/Haven-AI/issues/5203))
+
+`components/ui/ListDisclosureRow.tsx` hides a **secondary, named group of a
+list's rows** behind one button, closed by default, and names the group and its
+size in both states: "Show 3 revoked" / "Hide 3 revoked". Owner-approved
+2026-12-10 (answer A on #5191, verbatim: "On #5191 I prefer A"); #5191 is its
+first page consumer.
+
+**When to use it.** A group of rows that most visits do not need — revoked
+agents, archived items, a long tail — sitting in a list the reader is already
+scanning. The group is *named* ("revoked") and *counted*, and the row says which
+way it moves.
+
+**When not to.**
+
+- **Paging** is `ListShowMore` (§ Paging): it adds the next page, only ever
+  opens, and its label is "Show N more". A disclosure row hides rows that are
+  already loaded.
+- **Technical details** are the `<details>` markup pattern (§ Technical details
+  disclosure), not this component.
+- **A menu's option group** stays a `menuitem` inside the menu (`FacetMenu`):
+  arrows reach it, and a menu is not a page list.
+
+**Why a button and not `<details>`.** `<details>` keeps the hidden rows in the
+DOM — so a screen reader and the tab order still walk them — and its label
+cannot change text by itself: `<summary>` has no state-driven text, so "Show 3
+revoked" would have to become "Hide 3 revoked" through CSS content or a second
+element. A `<button>` with `aria-expanded` and a region the component owns puts
+the rows in the DOM only when they are showing, and lets the label follow the
+state.
+
+**Anatomy.** A plain `<button type="button">`, reached by Tab, with the filter
+group row's treatment: a lucide `ChevronDown` at `h-3.5 w-3.5` (14 px, § 5 →
+Size), `-rotate-90` closed and upright open, `motion-safe:transition-transform`,
+a `min-h-11` touch target, and `listFocusRing`. The row renders **after** the
+visible rows and carries its own top hairline (`border-t
+border-[var(--v2-border)]`, the `divided` prop) in a page list. The group's rows
+render **below** it, in a region the component owns, and come in as `children` —
+a second `DetailList`, for example, because a `DetailList` is a `<dl>` and the
+button cannot sit inside one. The row stays mounted and does not move when it
+opens; only its text and chevron change.
+
+**Copy rule.** The label comes from `facetGroupToggleLabel` in
+`list-controls-copy` — the same function the filter menus and the phone sheet
+call — with `'collapsed'`, `'open'` or `'locked'`. The component holds no
+Show/Hide template of its own, and a test scans its source for one, so a copy
+cannot pass. The group's `label` is the page's own noun phrase ("revoked",
+"inactive agents") and is **not pluralised**: the count carries the number, so
+it reads the same at 1 and at 14.
+
+**Accessibility contract.**
+
+- `aria-expanded` follows the state; `aria-controls` names the region, which
+  **stays mounted and empty while closed** so the attribute always points at an
+  element. Only the rows are absent from the DOM.
+- The region is a plain element with an id from `useId` — no `role="region"`,
+  no landmark.
+- The locked state is a **state, not an action**: the group is open because it
+  holds the selected value and cannot be collapsed. The row reads "3 revoked"
+  (no verb), carries `aria-disabled="true"` and `aria-expanded="true"`, stays in
+  the Tab order, and clicking it is a no-op — `onOpenChange` is never called.
+  `aria-disabled`, never `disabled`: a native disabled button leaves the Tab
+  order.
+- At `count` 0 the component renders nothing at all — no row, no region.
+- `ref` is React 19 ref-as-prop and reaches the `<button>`, so a consumer can
+  move focus to the row (#5191 moves focus there after a revoke).
+
+**Who owns the open state.** The component owns it by default — closed, unless
+`defaultOpen`. A caller that derives the open state from something else passes
+`open` and `onOpenChange` and owns it instead; the two modes are never mixed.
+The phone filter sheet is the controlled caller: a group holding the selected
+value is open on every render, derived from the URL, so the sheet passes
+`open={group.open}`. The `/design-system` specimen's open instance is
+`defaultOpen` — interactive, so the page renders at rest for the pixel gate.
+
+**One button, not two.** The phone filter sheet's option-group toggle is this
+component (#5203): `SHEET_GROUP_TOGGLE_CLASSES` is gone, and the sheet's
+disclosure row and a page list's are the same code. The desktop filter menus are
+unchanged — their toggle is a `menuitem` inside a menu.
 
 ### Combobox ([#4640](https://github.com/d-hinders/Haven-AI/issues/4640))
 

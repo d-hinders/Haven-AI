@@ -25,19 +25,22 @@ import {
   isStripeHeld,
   payerSubline,
   salesAmountText,
-  salesFiatAmount,
-  usdcOf,
   type SalesMoney,
   type SalesPayment,
 } from '@/lib/sales'
 import type { UseSalesPaymentsResult } from '@/hooks/useSalesPayments'
 
-/** The amount props a ledger row takes, in the display currency's mode. */
+/**
+ * The amount props a ledger row takes, in the display currency's mode.
+ *
+ * #5193: a row is a FEED, so the one rule is asked per value — a row already on
+ * screen never changes format when a later page brings a sub-cent one. The
+ * figure is formatted here (unsigned: the sign comes from the row's direction)
+ * and handed to `Amount` as a string, as the USDC mode already did.
+ */
 function rowAmount(raw: string, money: SalesMoney) {
-  const fiat = salesFiatAmount(usdcOf(raw), money)
   // A row is never marked "≈" (the kinds table, #4963).
-  if (fiat !== null) return { value: '', fiat: { amount: fiat, currency: money.currency } }
-  return { value: salesAmountText(raw, money).replace(/ USDC$/, ''), asset: 'USDC' }
+  return { value: salesAmountText(raw.trim().replace(/^-/, ''), money) }
 }
 
 /**

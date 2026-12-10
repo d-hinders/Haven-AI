@@ -122,7 +122,8 @@ describe('the Products tab', () => {
     await renderTab(catalogue())
     const table = await screen.findByTestId('sales-products-table')
     expect(within(table).getAllByText('Chat completion').length).toBeGreaterThan(0)
-    // An exact price: a $0.018 call is not rounded to a cent here.
+    // An exact price: the product list prints every decimal the atomic amount
+    // has (0.018 USDC), where the ledger's rule stops at four ($0.0180).
     expect(within(table).getAllByText('0.018 USDC').length).toBeGreaterThan(0)
     expect(within(table).getAllByText('0.0001 USDC').length).toBeGreaterThan(0)
     expect(within(table).getAllByText('1.00 USDC').length).toBeGreaterThan(0)
@@ -268,7 +269,9 @@ describe('the By product card (#5137)', () => {
     await renderTab(value)
     const card = await screen.findByTestId('sales-by-product')
     // The period's lines, whatever the product list below says: name, id beneath, revenue and count.
-    for (const text of ['Chat completion', 'chat', 'Legacy model', '$1.00']) {
+    // #5193: the Revenue column is decided once — 0.216 needs four decimals,
+    // so the whole column shows four, 1.00 included.
+    for (const text of ['Chat completion', 'chat', 'Legacy model', '$0.2160', '$1.0000']) {
       expect(within(card).getAllByText(text).length).toBeGreaterThan(0)
     }
     expect(card.textContent).toContain('12 sales')

@@ -183,8 +183,29 @@ export function isSubCent(value: number): boolean {
  */
 export function formatFiatDisplay(value: number, currency: 'USD' | 'EUR' | 'SEK'): string {
   if (!isSubCent(value)) return formatFiat(value, currency)
+  return formatFiatAt(value, currency, 4)
+}
+
+/**
+ * `formatFiat` at an EXPLICIT decimal count (#5193, epic #5192): the one
+ * formatter behind `formatFiatDisplay` and the two-or-four rule, so a figure
+ * the rule decides is printed by the same Intl setup, the same locale and the
+ * same floor as every other fiat figure.
+ *
+ * A non-zero figure under `SUB_CENT_DISPLAY_FLOOR` reads `<0.0001` at either
+ * count: the rule never asks for two there (a figure that would print `0.00`
+ * is never printed), and the sign still comes from the input.
+ *
+ * `formatFiatDisplay`'s signature and threshold are unchanged: it is this
+ * function at four decimals for a sub-cent figure, and `formatFiat` otherwise.
+ */
+export function formatFiatAt(
+  value: number,
+  currency: 'USD' | 'EUR' | 'SEK',
+  fractionDigits: 2 | 4,
+): string {
   // The locale's own minus glyph (U+2212 in sv-SE, '-' in en-US and de-DE),
-  // so a negative sub-cent figure signs the same way `formatFiat` does.
+  // so a negative figure signs the same way `formatFiat` does.
   const minus =
     new Intl.NumberFormat(currencyLocale(currency))
       .formatToParts(-1)
@@ -193,8 +214,8 @@ export function formatFiatDisplay(value: number, currency: 'USD' | 'EUR' | 'SEK'
   const abs = Math.abs(value)
   // Still rounds to 0.0000 at 4 decimals: say "<" instead, against the
   // smallest figure the format can show. The sign still comes from the input.
-  if (abs < SUB_CENT_DISPLAY_FLOOR) return `${sign}<${fiatOf(0.0001, currency, 4)}`
-  return `${sign}${fiatOf(abs, currency, 4)}`
+  if (abs !== 0 && abs < SUB_CENT_DISPLAY_FLOOR) return `${sign}<${fiatOf(0.0001, currency, 4)}`
+  return `${sign}${fiatOf(abs, currency, fractionDigits)}`
 }
 
 /** Below this magnitude a sub-cent figure would still show 0.0000 at 4 decimals. */

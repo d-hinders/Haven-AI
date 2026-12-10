@@ -191,7 +191,7 @@ describe('the Not counted tile’s words', () => {
 
 describe('the By product lines the revenue side reuses', () => {
   it('names every product, folds the rest into Other, and lists No product last', () => {
-    const lines = productLines(SUMMARY, usd)
+    const lines = productLines(SUMMARY)
     expect(lines.map((line) => line.name)).toEqual([
       'Chat completion',
       'Embeddings',

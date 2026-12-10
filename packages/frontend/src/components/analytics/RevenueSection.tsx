@@ -72,6 +72,7 @@ import {
   salesChartFormat,
   salesRangeDays,
   salesRevenueTile,
+  salesSumText,
   salesTotalText,
   type SalesCurrency,
   type SalesDayRange,
@@ -147,7 +148,7 @@ export function RevenueSection({
   const days = salesRangeDays(range)
   const chart = salesChartFormat(money)
   const chartDays = revenueChartDays(data, range, chart.rate)
-  const lines = productLines(data, money)
+  const lines = productLines(data)
   const payers = payerCount(data)
   // The payer count is exact only when every payment has a payer on the
   // breakdown; a payment from several wallets at once has none to count.
@@ -181,7 +182,7 @@ export function RevenueSection({
             would move the grid under the reader. */}
         <StatTile
           label="Not counted"
-          value={salesTotalText(own.amount_raw, money)}
+          value={salesSumText(own.amount_raw, money)}
           footnote={ownMovesCaption(own.count)}
           hint={
             <Tooltip label={OWN_MOVES_HINT} side="bottom">
@@ -238,6 +239,7 @@ export function RevenueSection({
             countHeader="Sales"
             countNoun="sale"
             lines={lines}
+            money={money}
           />
         </div>
       )}

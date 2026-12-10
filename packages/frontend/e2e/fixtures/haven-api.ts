@@ -1366,6 +1366,47 @@ export const salesPaymentsSubCent = [
 ]
 
 /**
+ * #5193: a period whose By payer Revenue column is MIXED — 1.56, 0.065 and
+ * 0.005 USDC. The column rule decides ONCE for the whole column, so all three
+ * lines show four decimals (`$1.5600`, `$0.0650`, `$0.0050`) and the decimal
+ * points line up. The three payers are the total (1.625), and the three
+ * products are the same three amounts.
+ */
+export const salesSummaryMixedColumn = {
+  ...salesSummary,
+  revenue_raw: '1625000',
+  revenue_in_account_raw: '1625000',
+  sales: 3,
+  // 1625000 / 3 sales, rounded down.
+  average_sale_raw: '541666',
+  without_product: { count: 0, amount_raw: '0' },
+  own_moves: { count: 0, amount_raw: '0' },
+  by_product: [
+    { product_id: 'chat', label: 'Chat completion', sales: 1, amount_raw: '1560000' },
+    { product_id: 'embed', label: 'Embeddings', sales: 1, amount_raw: '65000' },
+    { product_id: 'rerank', label: 'Rerank', sales: 1, amount_raw: '5000' },
+  ],
+  by_payer: [
+    { payer: salesContact, payments: 1, amount_raw: '1560000', last_paid_at: '2026-11-16T14:05:00.000Z' },
+    { payer: salesWallet, payments: 1, amount_raw: '65000', last_paid_at: '2026-11-14T09:30:00.000Z' },
+    { payer: salesOwn, payments: 1, amount_raw: '5000', last_paid_at: '2026-11-12T09:00:00.000Z' },
+  ],
+  by_day: [
+    { day: '2026-11-12', payments: 1, sales: 1, revenue_raw: '5000', without_product_raw: '0', in_stripe_raw: '0', by_product: [{ product_id: 'rerank', amount_raw: '5000' }], other_products_raw: '0' },
+    { day: '2026-11-14', payments: 1, sales: 1, revenue_raw: '65000', without_product_raw: '0', in_stripe_raw: '0', by_product: [{ product_id: 'embed', amount_raw: '65000' }], other_products_raw: '0' },
+    { day: '2026-11-16', payments: 1, sales: 1, revenue_raw: '1560000', without_product_raw: '0', in_stripe_raw: '0', by_product: [{ product_id: 'chat', amount_raw: '1560000' }], other_products_raw: '0' },
+  ],
+  received_in_stripe: { count: 0, amount_raw: '0' },
+}
+
+/** #5193: the ledger behind {@link salesSummaryMixedColumn}: the same three sales. */
+export const salesPaymentsMixedColumn = [
+  { ...salesPayments[0], amount_raw: '1560000', payer: salesContact },
+  { ...salesPayments[3], amount_raw: '65000', product_id: 'embed', product_label: 'Embeddings', payer: salesWallet },
+  { ...salesPayments[4], amount_raw: '5000', product_id: 'rerank', product_label: 'Rerank', payer: salesOwn },
+]
+
+/**
  * #4954: the Stripe deposit addresses the owner registered (#4952,
  * `routes/merchant-deposit-addresses.ts`), newest first: one active and one
  * retired. Lower-case on the wire, `verified: false` always. #5028: the
@@ -1513,6 +1554,7 @@ export type SalesScenario =
   | 'products-none'
   | 'overview-stripe'
   | 'overview-subcent'
+  | 'payers-subcent'
 
 /**
  * Turn Sales ON and serve its reads for one scenario. Registered AFTER
@@ -1539,6 +1581,7 @@ export async function serveSales(
     scenario === 'overview' ||
     scenario === 'overview-stripe' ||
     scenario === 'overview-subcent' ||
+    scenario === 'payers-subcent' ||
     scenario === 'first-run-progressed'
       ? salesCatalogueOk
       : scenario === 'products-mismatch'
@@ -1549,9 +1592,22 @@ export async function serveSales(
   const paid = scenario !== 'first-run' && scenario !== 'first-run-progressed'
   const stripe = scenario === 'overview-stripe'
   const subCent = scenario === 'overview-subcent'
-  const summary = stripe ? salesSummaryWithStripe : subCent ? salesSummarySubCent : salesSummary
+  const mixed = scenario === 'payers-subcent'
+  const summary = stripe
+    ? salesSummaryWithStripe
+    : subCent
+      ? salesSummarySubCent
+      : mixed
+        ? salesSummaryMixedColumn
+        : salesSummary
   const previousSummary = subCent ? salesPreviousSummarySubCent : salesPreviousSummary
-  const payments = stripe ? salesPaymentsWithStripe : subCent ? salesPaymentsSubCent : salesPayments
+  const payments = stripe
+    ? salesPaymentsWithStripe
+    : subCent
+      ? salesPaymentsSubCent
+      : mixed
+        ? salesPaymentsMixedColumn
+        : salesPayments
   // #5105: the sub-cent scenario is rate-less on every read, so a SEK or EUR
   // user's page falls back to USDC mode (the page also reads the list's rate).
   const listRates = paid && !subCent ? salesUsdcRates : null

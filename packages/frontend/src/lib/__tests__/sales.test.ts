@@ -30,6 +30,8 @@ import {
   salesSumNeedsFourDecimals,
   salesRevenueTile,
   salesSumText,
+  amountDecimals,
+  salesColumnTexts,
   type SalesMoney,
   salesChartDays,
   salesDayRange,
@@ -121,9 +123,9 @@ describe('amounts', () => {
       expect(salesSumText('13500', usd)).toBe('$0.0135')
       expect(salesSumAmountText('11000', usd)).toBe('$0.0110')
       expect(salesSumAmountText('2500', usd)).toBe('$0.0025')
-      // Today's rule for the same figures, kept for a single amount.
-      expect(salesAmountText('13500', usd)).toBe('$0.01')
-      expect(salesAmountText('11000', usd)).toBe('$0.01')
+      // #5193: a single amount follows the same rule now.
+      expect(salesAmountText('13500', usd)).toBe('$0.0135')
+      expect(salesAmountText('11000', usd)).toBe('$0.0110')
     })
 
     it('shows the same sums with 4 decimals in USDC mode', () => {
@@ -143,9 +145,9 @@ describe('amounts', () => {
       expect(salesSumAmountText('7000', usd)).toBe('$0.0070')
       expect(salesSumText('16500', usd)).toBe('$0.0165')
       expect(salesSumAmountText('16500', token)).toBe('0.0165 USDC')
-      // The single-amount rule rounds the same figures.
-      expect(salesAmountText('6000', usd)).toBe('$0.01')
-      expect(salesAmountText('16500', usd)).toBe('$0.02')
+      // #5193: the single-amount rule is the same rule now.
+      expect(salesAmountText('6000', usd)).toBe('$0.0060')
+      expect(salesAmountText('16500', usd)).toBe('$0.0165')
     })
 
     it('an already sub-cent sum keeps the floor: <$0.0001, never $0.0000', () => {
@@ -167,8 +169,10 @@ describe('amounts', () => {
       expect(salesRevenueTile('12345678900', token)).toEqual({ value: '12,345.6789', unit: 'USDC', valueSize: 'compact' })
       expect(salesRevenueTile('1000000000', token)).toEqual({ value: '1,000.00', unit: 'USDC', valueSize: 'compact' })
       expect(salesRevenueTile('999990000', token)).toEqual({ value: '999.99', unit: 'USDC', valueSize: 'default' })
-      // The printed figure decides: 999.99995 prints as a four-digit 1,000.0000.
-      expect(salesRevenueTile('999999950', token)).toEqual({ value: '1,000.0000', unit: 'USDC', valueSize: 'compact' })
+      // The printed figure decides, and it rounds DOWN to four decimals
+      // (owner decision 2026-12-10): 999.99995 prints as 999.9999, three
+      // integer digits, so the default size.
+      expect(salesRevenueTile('999999950', token)).toEqual({ value: '999.9999', unit: 'USDC', valueSize: 'default' })
       expect(salesRevenueTile('-12345678900', token)).toEqual({ value: '-12,345.6789', unit: 'USDC', valueSize: 'compact' })
       expect(salesRevenueTile('13500', token)).toEqual({ value: '0.0135', unit: 'USDC', valueSize: 'default' })
     })
@@ -189,10 +193,15 @@ describe('amounts', () => {
     })
   })
 
-  it('follows the sub-cent rule in USD', () => {
-    expect(salesAmountText('18000', usd)).toBe('$0.02')
+  it('follows the one rule in USD (#5193)', () => {
+    expect(salesAmountText('18000', usd)).toBe('$0.0180')
     expect(salesAmountText('4500', usd)).toBe('$0.0045')
     expect(salesAmountText('2140000', usd)).toBe('$2.14')
+  })
+
+  it('the average sale keeps the 2026-10-22 rule: two decimals unless under a cent (#5193 item 6)', () => {
+    expect(salesTotalText('70500', usd)).toBe('$0.07')
+    expect(salesTotalText('3500', usd)).toBe('$0.0035')
   })
 
   it('strikes USD 1:1 from the registry peg, never reading rates.usd, and never marks it', () => {
@@ -223,6 +232,87 @@ describe('amounts', () => {
   it('does not treat an unknown chain as pegged: USD then needs its rate', () => {
     expect(salesRate({ currency: 'USD', chainId: null, rates: undefined })).toBeNull()
     expect(salesRate({ currency: 'USD', chainId: null, rates: RATES })).toBe(0.9998)
+  })
+})
+
+/**
+ * The one precision decision (epic #5192, #5193): two decimals by default,
+ * four when needed, never three or five. Every row below is mutation-proven —
+ * the comment names the mutation it catches.
+ */
+describe('the one precision decision (#5193)', () => {
+  const BASE = 8453
+  const RATES = { usd: 0.9998, eur: 0.92, sek: 10.5 }
+  const usd: SalesMoney = { currency: 'USD', chainId: BASE, rates: RATES }
+  const sek: SalesMoney = { currency: 'SEK', chainId: BASE, rates: RATES }
+  const eur: SalesMoney = { currency: 'EUR', chainId: BASE, rates: RATES }
+  const token: SalesMoney = { currency: 'SEK', chainId: BASE, rates: undefined }
+
+  /** The fraction digits a printed figure carries, whatever the currency's separators. */
+  function fractionDigits(text: string): number {
+    const body = text.replace(/[^\d.,]/g, '')
+    const separator = text.includes(' USDC') || text.includes('$') ? '.' : ','
+    const at = body.lastIndexOf(separator)
+    return at === -1 ? 0 : body.length - at - 1
+  }
+
+  it('answers two or four for one atomic amount', () => {
+    const rows: Array<[string, SalesMoney, 2 | 4, string]> = [
+      // A whole cent is two decimals. Mutation: a rule that always shows four.
+      ['500000', usd, 2, 'a whole cent'],
+      // Unconverted, the third or fourth decimal is not zero: four.
+      ['18000', usd, 4, '0.018'],
+      ['13500', usd, 4, '0.0135'],
+      ['1234500', usd, 4, '1.2345'],
+      // Judged on the amount ROUNDED to four decimals, so 1.00001 is a whole
+      // cent. Mutation: judging the raw remainder instead of the rounded amount.
+      ['1000010', usd, 2, '1.00001'],
+      // Judged on the MAGNITUDE. Mutation: a sign-sensitive comparison.
+      ['-13500', usd, 4, 'a negative sub-cent amount'],
+      // Converted, a remainder at or above half a cent is two: 0.001 USDC is
+      // 0.0105 kr, which rounds honestly to 0.01 kr. Mutation: dropping the
+      // converted branch, which would answer four.
+      ['11000', sek, 2, 'a converted remainder at half a cent'],
+      // Converted, a remainder under half a cent is four: 0.0001 USDC is
+      // 0.00105 kr, which two decimals would print as 0.00.
+      ['1110100', sek, 4, 'a converted remainder under half a cent'],
+    ]
+    for (const [raw, money, expected, label] of rows) {
+      expect(amountDecimals(raw, money), label).toBe(expected)
+    }
+    // Under the floor: the floor string, never $0.00.
+    expect(amountDecimals('40', usd)).toBe(4)
+    expect(salesAmountText('40', usd)).toBe('<$0.0001')
+  })
+
+  it('answers for a column: four for every value when any value needs four', () => {
+    // 1.56, 0.065 and 0.005: the column shows four, so the points line up.
+    expect(amountDecimals(['1560000', '65000', '5000'], usd)).toBe(4)
+    expect(salesColumnTexts(['1560000', '65000', '5000'], usd)).toEqual(['$1.5600', '$0.0650', '$0.0050'])
+    // 1.56 and 0.03: every value is a whole cent, so the column shows two.
+    expect(amountDecimals(['1560000', '30000'], usd)).toBe(2)
+    expect(salesColumnTexts(['1560000', '30000'], usd)).toEqual(['$1.56', '$0.03'])
+    // A converted column where one value needs four: four for all.
+    expect(amountDecimals(['11000', '1110100'], sek)).toBe(4)
+    // A value under the floor inside a four-decimal column still reads the floor.
+    expect(salesColumnTexts(['1560000', '40'], usd)).toEqual(['$1.5600', '<$0.0001'])
+  })
+
+  it('property: every output has two or four decimals, or is the floor string', () => {
+    const monies = [usd, sek, eur, token]
+    const amounts = [
+      '0', '1', '40', '49', '50', '99', '100', '4500', '5000', '6000', '9999', '10000',
+      '13500', '18000', '500000', '1000010', '1234500', '999999950', '12345678900',
+      '-13500', '-1234500', '-40',
+    ]
+    for (let i = 0; i < 400; i += 1) amounts.push(String(i * 137 + 3))
+    for (const money of monies) {
+      for (const raw of amounts) {
+        const text = salesAmountText(raw, money)
+        if (/<.*0[.,]0001/.test(text)) continue
+        expect([2, 4], `${raw} in ${money.currency}: ${text}`).toContain(fractionDigits(text))
+      }
+    }
   })
 })
 

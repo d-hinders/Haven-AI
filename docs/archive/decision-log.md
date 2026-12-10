@@ -35,6 +35,7 @@ named where they belong below.
 
 | Date | Decision | Refs |
 |---|---|---|
+| 2026-12-09 | Amounts show two decimals by default and four when needed, app-wide; tables decide per column | #5192, #5193 (supersedes the 2026-10-22 "under a cent" and 2026-11-25 "revenue sums" decisions) |
 | 2026-10-29 | Accounting enabled in production for every account; Accounted first, Fortnox later | #4497 (supersedes #2858's dev-only exposure, except Fortnox) |
 | 2026-10-29 | A superseded agent keeps its tint until it is archived, and a replacement is never recoloured — reverses the inheritance half of #4428 (a) | #4448 (supersedes #4428's inheritance half) |
 | 2026-10-26 | Agents carry a stored tint, unique among a user's first six; merchants and contacts keep the name hash | #4428 |
@@ -60,6 +61,53 @@ named where they belong below.
 | 2026-07-12 | Session rail retired outright; AllowanceModule import-only | #834 (AllowanceModule half superseded) |
 | — | Approval-queue history readability waived | #2021, #2055 |
 | — | Historical: POC scope and phased roadmap | — |
+
+---
+
+## 2026-12-09 — amounts show two decimals by default and four when needed (#5192, #5193)
+
+Owner decisions, 2026-12-04 in session and 2026-12-09 on scope. One rule for how
+many decimals an amount shows, everywhere in the dashboard: **two by default,
+four when needed, never three or five.** Haven's amounts are often under a cent,
+so two decimals alone hides money; always four makes every ordinary figure read
+like `$12.5000`.
+
+**The decisions, verbatim.** 2026-12-04, in session: *"It is true that we need
+to support more decimals, up to 4 makes sense. Can that be dynamic so we
+sometimes keep 2 but use 4 when needed."* 2026-12-09, asked whether the change
+was Sales-only or app-wide: *"App-wide"*. 2026-12-10, restating the rule: *"if
+the amount has non 0 in the decimals so that 4 is required to show the actual
+amount, then show 4. If decimal 3 and 4 are just 0s, then we can stick with 2.
+yes round down if needed on the 4 decimals."*
+
+**The rule.** Tables choose precision per **column** — two decimals unless any
+value in the column needs four, then every value shows four so the decimal
+points line up. Standalone figures (tiles, totals) decide on their own value.
+Feeds (lists that load in pages or update live) decide per value, so an amount
+already on screen never changes format when another row arrives. Averages show
+two decimals unless the average is under a cent. "Needs four", where the exact
+token amount is known (Sales and Analytics revenue, whose reads carry atomic
+`*_raw` amounts): the amount rounded down to four decimals is not a whole cent —
+unconverted that is the whole test, and in a converted currency only a remainder
+under half a cent after conversion counts, so a figure struck at today's rate
+never claims precision it lacks. The `<$0.0001` floor stays. "Needs four", where
+only a booked or converted figure is known (Transactions, the dashboard,
+Analytics spend, account pages), is **not settled** — owner question 4, #5194 —
+and those figures keep the 2026-10-22 output until it lands.
+
+**Supersession.** This supersedes two owner decisions this log never recorded:
+the 2026-10-22 "under a cent" rule (four decimals for a non-zero figure under
+half a cent, superseding #3897's "<$0.01") and the 2026-11-25 "revenue sums"
+exception (owner decision 3 on #5088, "Yes, make the exception"). Both are
+replaced by the one rule above. `formatFiatDisplay` keeps its signature and
+threshold, so the surfaces that know only a booked or converted figure keep the
+2026-10-22 output until #5194.
+
+**Where it lives.** `amountDecimals` in
+`packages/frontend/src/lib/sales.ts` is the one decision, and
+`docs/product/design-system.md` states the rule. #5193 is the first slice (the
+rule, the shared decision, and the Sales and Analytics revenue surfaces); #5194
+and #5195 build on it.
 
 ---
 

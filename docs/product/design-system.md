@@ -10,6 +10,7 @@ covers:
   - packages/frontend/src/context/MerchantServicesContext.tsx
   - packages/frontend/src/components/sales/SalesOverviewTab.tsx
   - packages/frontend/src/components/sales/SalesPayersTab.tsx
+  - packages/frontend/src/components/sales/SalesBreakdownCard.tsx
   - packages/frontend/src/lib/money-flow-tally.ts
   - packages/frontend/src/app/globals.css
   - packages/frontend/src/components/connect-agent/ConnectSteps.tsx
@@ -1427,42 +1428,66 @@ the component), and optionally `approx`. It formats through
 `Intl.NumberFormat` — so `9,09 kr`, `$0.96` and `0,88 €` are byte-for-byte
 the formatter's output, NBSPs included.
 
-**Under a cent (owner decision 2026-10-22, superseding #3897's "<$0.01"):** a
-non-zero figure with `|value| < 0.005` (`isSubCent`) renders with EXACTLY 4
-decimals in the currency's own format — `$0.0010`, `$0.0049`, `0,0010 kr`,
-`0,0010 €` — and one that would still show `0.0000` (`|value| < 0.00005`)
-renders `<$0.0001` (`<0,0001 kr`, `<0,0001 €`). The sign still comes from the
-caller (`-$0.0040` in activity, `≈0,0040 kr of 10,00 kr` in a SEK budget
-caption). Zero stays `$0.00`; everything from `0.005` up rounds at 2 decimals
-as before. The rule lives
-in `formatFiatDisplay`, not `formatFiat`, which also drives the balance
-count-up, the "since yesterday" line and /accounts and keeps plain rounding.
-`Amount`'s currency mode, the budget caption's fiat mode and the dashboard
-summary use it; the summary goes further and reads a week under a cent as a
-payment count rather than any figure. The sign comes only
-from `direction` (a negative magnitude cannot double-sign it); `symbol` is
-not allowed in this mode. `≈` (with `title="Converted at today's rate"`) goes
-before the sign: `≈ -9,09 kr`.
+**Two decimals by default, four when needed (epic #5192; owner decisions
+2026-12-04 and 2026-12-09).** One rule for how many decimals an amount shows,
+everywhere in the dashboard: **two by default, four when needed, never three or
+five.** Haven's amounts are often under a cent, so two decimals alone hides
+money; always four makes every ordinary figure read like `$12.5000`. The owner,
+2026-12-04, in session: *"It is true that we need to support more decimals, up
+to 4 makes sense. Can that be dynamic so we sometimes keep 2 but use 4 when
+needed."* Asked on 2026-12-09 whether this was Sales-only or app-wide, the owner
+answered: *"App-wide"*.
 
-**Exception — revenue sums on Sales and Analytics (owner decision 3 on #5088,
-2026-11-25, "Yes, make the exception"):** a revenue figure that is a SUM — the
-Revenue tile and its Haven/Stripe split, the Payments summary (stated only
-under a filter or a search, #5187; unfiltered the tile already says it), each By payer
-and By product row, the charts' spoken totals ("Revenue over N days: …"), and
-Analytics' Revenue tile — must not round its sub-cent
-part away ("$0.01" for 0.0135 USDC hid a quarter of the revenue while its
-parts read "$0.0035" and "$0.01"). Unconverted — `$` at the USDC peg, or USDC
-mode — a sum that is not a whole USDC cent shows 4 decimals, so `$` and USDC
-agree. In a converted currency ("≈") only a remainder under half a cent after
-conversion does (`isSubCent`), so a figure struck at today's rate never claims
-4 decimals of precision it lacks. A sum that is itself under a cent keeps the
-floor above (`<$0.0001`). So 0.0135 reads `$0.0135`, 0.011 reads `$0.0110`,
-six 0.001 payments read `$0.0060` (not `$0.01`), and 0.30 + 0.20 still reads
-`$0.50`. The
-rule is `salesSumText` / `salesSumAmountText` in `lib/sales.ts`;
-`formatFiatDisplay` and `SUB_CENT_THRESHOLD` are untouched, and a single
-payment's amount, the average sale, the By day bars and every figure outside
-these surfaces keep the rule above.
+- **Tables:** precision is chosen per **column**. Two decimals unless any value
+  in the column needs four; then every value in the column shows four, so the
+  decimal points line up (right-aligned, tabular digits).
+- **Standalone figures** (tiles, totals): two unless that value itself needs
+  four.
+- **Feeds** (lists that load in pages or update live, such as the Sales payments
+  list): per value, so an amount already on screen never changes format when
+  another row arrives.
+- **Averages:** two unless the average is under a cent.
+- **"Needs four", where the exact token amount is known** (Sales and Analytics
+  revenue, whose reads carry atomic `*_raw` amounts): the amount rounded DOWN to
+  four decimals is not a whole cent. Unconverted — `$` at the USDC peg, or USDC
+  mode — that is the whole test, so 0.018 reads `$0.0180`, 1.2345 reads
+  `$1.2345`, 1.00001 reads `$1.00` and 0.30 + 0.20 still reads `$0.50`. In a
+  converted currency ("≈") only a remainder under half a cent after conversion
+  does (`isSubCent`), so a figure struck at today's rate never claims precision
+  it lacks. The floor stays: a non-zero figure under `0.00005` reads `<$0.0001`
+  (`<0,0001 kr`, `<0,0001 €`), never `$0.00`.
+- **"Needs four", where only a booked or converted figure is known**
+  (Transactions, the dashboard, Analytics spend, account pages): **NOT settled**
+  — owner question 4, #5194. **Until #5194 lands those figures keep the
+  2026-10-22 rule unchanged:** a non-zero figure with `|value| < 0.005`
+  (`isSubCent`) renders with EXACTLY 4 decimals in the currency's own format —
+  `$0.0010`, `$0.0049`, `0,0010 kr`, `0,0010 €` — and one that would still show
+  `0.0000` renders `<$0.0001`. Zero stays `$0.00`; everything from `0.005` up
+  rounds at 2 decimals. That rule lives in `formatFiatDisplay`, not
+  `formatFiat`, which also drives the balance count-up, the "since yesterday"
+  line and /accounts and keeps plain rounding. `Amount`'s currency mode, the
+  budget caption's fiat mode and the dashboard summary use it; the summary goes
+  further and reads a week under a cent as a payment count rather than any
+  figure.
+
+Settled details (spec review, 2026-12-09; none changes the rule above): judged
+on the magnitude, so a negative figure follows the same rule; judged on the
+amount rounded down to four decimals, so 1.00001 reads `$1.00`, not `$1.0000`;
+in a column each value is judged by its own rule and the column shows four if
+any value needs it; a value under the floor inside a four-decimal column still
+reads `<$0.0001`; chart axis ticks keep their own step rule (whole steps show no
+decimals) and are exempt, while chart tooltips, By day bars and spoken totals
+are per value; a count-up animation decides once, on its end value.
+
+The decision is ONE function — `amountDecimals` in `lib/sales.ts`, which answers
+for one atomic amount and for a set of them (a column) — and `salesAmountText`,
+`salesSumAmountText`, `tokenText` and `SalesBreakdownCard`'s Revenue column all
+ask it. `formatFiatDisplay`'s signature and threshold are untouched, so every
+surface outside Sales and Analytics revenue keeps today's output.
+
+The sign still comes only from `direction` (a negative magnitude cannot
+double-sign it); `symbol` is not allowed in `Amount`'s currency mode. `≈` (with
+`title="Converted at today's rate"`) goes before the sign: `≈ -9,09 kr`.
 
 **The "≈" rule — one helper (#4165, owner decision 2026-10-20: "it is over
 complicating things").** `Amount` gets only a currency, not the token, so it

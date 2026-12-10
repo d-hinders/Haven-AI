@@ -302,7 +302,7 @@ function ByProduct({ summary, money }: { summary: UseSalesSummaryResult; money: 
       </Card>
     )
   }
-  const lines = productLines(summary.data, money)
+  const lines = productLines(summary.data)
   if (lines.length === 0) return null
   return (
     <SalesBreakdownCard
@@ -313,6 +313,7 @@ function ByProduct({ summary, money }: { summary: UseSalesSummaryResult; money: 
       countHeader="Sales"
       countNoun="sale"
       lines={lines}
+      money={money}
     />
   )
 }

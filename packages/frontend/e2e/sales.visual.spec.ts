@@ -9,8 +9,8 @@
  *
  * ── The capture matrix ───────────────────────────────────────────────────────
  *
- * Eleven scenarios × two viewports, light only (the spec is not in the dark
- * project's `testMatch`) = twenty-two baselines, `sales-<scenario>-<viewport>.png`
+ * Twelve scenarios × two viewports, light only (the spec is not in the dark
+ * project's `testMatch`) = twenty-four baselines, `sales-<scenario>-<viewport>.png`
  * under
  * `e2e/__screenshots__/sales.visual.spec.ts/`:
  *
@@ -53,6 +53,9 @@
  *     its sub-cent part in USDC mode, `8,230.4526 USDC`.
  *   - `payers` (#5137) — the Payers tab: the By payer card alone, with its
  *     description and, at desktop, its Last paid column.
+ *   - `payers-subcent` (#5193) — the Payers tab on a period whose payers are
+ *     1.56, 0.065 and 0.005 USDC: a MIXED Revenue column, so the column rule
+ *     shows four decimals on every line (`$1.5600`, `$0.0650`, `$0.0050`).
  *
  * Whole-page, as `analytics.visual.spec.ts` is: what is at risk is the
  * composition of the page, not one card.
@@ -118,6 +121,7 @@ interface Scenario {
     | 'products'
     | 'products-subcent'
     | 'payers'
+    | 'payers-subcent'
   serve: SalesScenario
   /** Serve the SEK user (the converted Overview, #4963). */
   sek?: boolean
@@ -273,7 +277,8 @@ const SCENARIOS: Scenario[] = [
       const tableBox = await table.boundingBox()
       expect(cardBox && tableBox && cardBox.y + cardBox.height <= tableBox.y, 'By product ends above the product list').toBe(true)
       await expect(page.getByTestId('sales-products-freshness')).toContainText('Read from inference.example.com · 4m ago')
-      // The exact price, a token surface: $0.018 is not rounded to a cent here.
+      // The exact price, a token surface: every decimal the atomic amount has
+      // (0.018 USDC), where the ledger's rule stops at four ($0.0180).
       await expect(table.getByText('0.018 USDC').filter({ visible: true })).toHaveCount(1)
       await expect(table.getByText('No longer offered').filter({ visible: true })).toHaveCount(1)
       void desktop(vp)
@@ -321,6 +326,23 @@ const SCENARIOS: Scenario[] = [
       await expect(page.getByTestId('sales-tiles')).toHaveCount(0)
       await expect(page.getByTestId('sales-by-product')).toHaveCount(0)
       await expect(page.getByTestId('sales-ledger')).toHaveCount(0)
+    },
+  },
+  {
+    // #5193: the Revenue column is decided ONCE for the whole column. This
+    // period's payers are 1.56, 0.065 and 0.005 USDC — a mixed column — so
+    // every line shows four decimals and the decimal points line up.
+    name: 'payers-subcent',
+    serve: 'payers-subcent',
+    path: '/sales?tab=payers',
+    async assert(page) {
+      const byPayer = page.getByTestId('sales-by-payer')
+      await expect(byPayer).toHaveCount(1)
+      for (const figure of ['$1.5600', '$0.0650', '$0.0050']) {
+        await expect(byPayer.getByText(figure).filter({ visible: true })).toHaveCount(1)
+      }
+      // The two-decimal form of the same figures is gone: one column, one rule.
+      await expect(byPayer.getByText('$1.56', { exact: true })).toHaveCount(0)
     },
   },
 ]

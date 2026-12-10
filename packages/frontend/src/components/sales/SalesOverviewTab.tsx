@@ -30,11 +30,11 @@ import {
   revenueCount,
   previousSalesRange,
   revenueChangePercent,
-  salesAmountText,
   salesChartDays,
   salesChartFormat,
   salesRangeDays,
   salesRevenueTile,
+  salesSumAmountText,
   salesSumText,
   salesTotalText,
   revenueSplitText,
@@ -359,7 +359,7 @@ function OverviewFigures({
       {own.count > 0 ? (
         <NoticeRow>
           <strong className="font-semibold text-[var(--v2-ink)]">Not counted:</strong>{' '}
-          {plural(own.count, 'payment')} of {salesAmountText(own.amount_raw, money)} from your own accounts or
+          {plural(own.count, 'payment')} of {salesSumAmountText(own.amount_raw, money)} from your own accounts or
           agents. Moves between your accounts are never revenue.
         </NoticeRow>
       ) : null}

@@ -82,6 +82,8 @@ export interface StartOverrides {
   log?: LogFn
   settleResolveMs?: number
   settlePollMs?: number
+  /** #5184: the check's own deadline. Tests shorten it. */
+  sellCheckTimeoutMs?: number
   /** Tests only: a holder deadline shorter than the config allows. */
   reservationDeadlineMs?: number
   /** Tests only: the deployed proxy uses the design's limits (§7). */
@@ -256,6 +258,7 @@ export async function startProxy(env: Readonly<Record<string, string | undefined
       ...(overrides.fetchImpl ? { fetchImpl: overrides.fetchImpl } : {}),
       ...(overrides.settleResolveMs !== undefined ? { settleResolveMs: overrides.settleResolveMs } : {}),
       ...(overrides.settlePollMs !== undefined ? { settlePollMs: overrides.settlePollMs } : {}),
+      ...(overrides.sellCheckTimeoutMs !== undefined ? { sellCheckTimeoutMs: overrides.sellCheckTimeoutMs } : {}),
       ...(overrides.reservationDeadlineMs !== undefined ? { reservationDeadlineMs: overrides.reservationDeadlineMs } : {}),
       ...(overrides.limits ? { limits: overrides.limits } : {}),
       ...(overrides.now ? { now: overrides.now } : {}),

@@ -34,6 +34,27 @@ export type PathParameterRule = { readonly allowed: readonly string[] } | { read
 /** #5155: the declarations of one route, by parameter name. */
 export type PathParameterDeclarations = Readonly<Record<string, PathParameterRule>>
 
+/**
+ * #5184: a route on the product's own upstream that the proxy calls before it
+ * asks for payment, with the request's path parameters and nothing else, and
+ * which answers `sell` or refuses. A `GET`: the proxy sends no body, and a
+ * check must not have a side effect.
+ *
+ * It is distinct from `UPSTREAM_CHECK_PATH` (#5154, the merchant's key probe)
+ * and from the `check` command (the pre-flight). It is the merchant's private
+ * wiring, like `upstream`, and is never served in the discovery document.
+ */
+export interface SellCheck {
+  /** `GET /path`, the products-file spelling, template included. */
+  route: string
+  method: HttpMethod
+  /** The path after the proxy's base path, as the products file wrote it. */
+  path: string
+  segments: readonly RouteSegment[]
+  /** The parameter names, in order. Each is one the product's own route has. */
+  paramNames: readonly string[]
+}
+
 export interface Product {
   id: string
   name?: string
@@ -60,6 +81,13 @@ export interface Product {
    * every value that decodes is forwarded, as before.
    */
   pathParameters?: PathParameterDeclarations
+  /**
+   * #5184: a route on this product's own upstream the proxy calls before it
+   * asks for payment, with the request's path parameters, and which answers
+   * `sell` or refuses. Absent: the proxy asks for payment without asking the
+   * merchant about the request.
+   */
+  sellCheck?: SellCheck
   /**
    * The upstream this product is forwarded to, by the name `UPSTREAMS` gave it
    * (#5126). Absent: the `default` upstream, the unprefixed `UPSTREAM_*`
@@ -131,6 +159,7 @@ const PRODUCT_FIELDS = new Set([
   'output_example',
   'output_schema',
   'path_parameters',
+  'sell_check',
   'upstream',
 ])
 const FREE_ROUTE_FIELDS = new Set(['route', 'upstream', 'rate_per_minute', 'path_parameters'])
@@ -410,6 +439,50 @@ function parsePathParameters(
   return declarations
 }
 
+/**
+ * #5184: read a product's `sell_check`, or the problems with it. The check is a
+ * `GET` route on the product's own upstream, and every parameter it names must
+ * be one the product's route has: the check is called with the request's path
+ * parameters and nothing else, so a parameter the request does not carry could
+ * never be filled.
+ */
+function parseSellCheck(
+  raw: unknown,
+  paramNames: readonly string[],
+  problem: (message: string) => void,
+): SellCheck | undefined {
+  if (raw === undefined) return undefined
+  const read = readRoute(raw)
+  if ('problem' in read) {
+    problem(read.problem.replaceAll('"route"', '"sell_check"'))
+    return undefined
+  }
+  if (read.method !== 'GET') {
+    problem(
+      `"sell_check" must be a GET route, not ${read.method}: the proxy sends the check no body, and a check must not have a side effect`,
+    )
+    return undefined
+  }
+  for (const name of read.paramNames) {
+    if (paramNames.includes(name)) continue
+    const known =
+      paramNames.length === 0
+        ? 'the route has no parameter'
+        : `the route's parameters are ${paramNames.map((one) => `"${one}"`).join(', ')}`
+    problem(
+      `"sell_check" names the parameter "{${name}}", which the product's route does not have: the check is called with the request's path parameters and nothing else, so ${known}`,
+    )
+    return undefined
+  }
+  return {
+    route: `${read.method} ${read.path}`,
+    method: read.method,
+    path: read.path,
+    segments: read.segments,
+    paramNames: read.paramNames,
+  }
+}
+
 /** #5130: the free routes the file lists, or the problems with them. */
 function parseFreeRoutes(raw: unknown, problems: string[]): FreeRoute[] {
   if (raw === undefined) return []
@@ -637,6 +710,9 @@ export function parseProductsFile(raw: unknown): ProductsFile {
     // #5155: what each path parameter's value may be.
     const pathParameters = parsePathParameters(entry.path_parameters, paramNames, problem)
 
+    // #5184: the check the proxy calls before it asks for payment.
+    const sellCheck = parseSellCheck(entry.sell_check, paramNames, problem)
+
     const product: Product = {
       id: typeof id === 'string' ? id : '',
       ...(typeof name === 'string' ? { name } : {}),
@@ -652,6 +728,7 @@ export function parseProductsFile(raw: unknown): ProductsFile {
       ...(entry.output_example !== undefined ? { outputExample: entry.output_example } : {}),
       ...(entry.output_schema !== undefined ? { outputSchema: entry.output_schema } : {}),
       ...(pathParameters !== undefined ? { pathParameters } : {}),
+      ...(sellCheck !== undefined ? { sellCheck } : {}),
       ...(typeof upstream === 'string' ? { upstream } : {}),
     }
 
@@ -699,6 +776,23 @@ export function parseProductsFile(raw: unknown): ProductsFile {
       problems.push(`route "${free.route}" is listed as a free route twice`)
     } else {
       group.free = free
+    }
+  }
+
+  // #5184: a check route that a sold or free route can match would be answered
+  // by the proxy as that route, so the check could never be called. "Also" is
+  // judged by the proxy's own route matching, parameters included, not by
+  // comparing the two strings: a check route a sold or free template can match
+  // is refused.
+  for (const { product, segments } of routes) {
+    const check = product.sellCheck
+    if (check === undefined) continue
+    for (const group of groups.values()) {
+      if (group.method !== check.method || !routesOverlap(check.segments, group.segments)) continue
+      problems.push(
+        `product "${product.id}": "sell_check" route "${check.route}" is also a route the proxy serves (${describeGroup(group)}): a check route must not be a sold or free route, because the proxy would answer it instead of calling it`,
+      )
+      break
     }
   }
 

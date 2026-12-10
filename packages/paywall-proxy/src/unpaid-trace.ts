@@ -24,7 +24,9 @@
  * - `method_not_allowed` — a 405;
  * - `rate_limited` — a 429, by the limit that answered it: `unpaid_per_address`
  *   (§7's per-address limit on unpaid and unverified requests),
- *   `free_per_address` and `free_per_route` (#5130's free-route limits).
+ *   `free_per_address` and `free_per_route` (#5130's free-route limits), and
+ *   `sell_check_per_address` (#5184's per-address allowance for an unpaid
+ *   request's check).
  *
  * It never records a request body, a payment header, a path the caller chose or
  * a client address. Every hosted Haven buyer reaches the merchant from one
@@ -34,7 +36,7 @@
 import type { LogFn } from './log.js'
 
 /** §7 and #5130: the limits that can answer an unpaid request with 429. */
-export type RateLimit = 'unpaid_per_address' | 'free_per_address' | 'free_per_route'
+export type RateLimit = 'unpaid_per_address' | 'free_per_address' | 'free_per_route' | 'sell_check_per_address'
 
 /** The deployment's window: one `unpaid_traffic` line a minute at most. */
 export const UNPAID_TRACE_WINDOW_MS = 60_000
@@ -64,14 +66,19 @@ export function createUnpaidTrace(deps: UnpaidTraceDeps): UnpaidTrace {
   let challenges = new Map<string, number>()
   let unknownRoute = 0
   let methodNotAllowed = 0
-  let rateLimited: Record<RateLimit, number> = { unpaid_per_address: 0, free_per_address: 0, free_per_route: 0 }
+  let rateLimited: Record<RateLimit, number> = {
+    unpaid_per_address: 0,
+    free_per_address: 0,
+    free_per_route: 0,
+    sell_check_per_address: 0,
+  }
 
   function reset(): void {
     windowStart = nowMs()
     challenges = new Map()
     unknownRoute = 0
     methodNotAllowed = 0
-    rateLimited = { unpaid_per_address: 0, free_per_address: 0, free_per_route: 0 }
+    rateLimited = { unpaid_per_address: 0, free_per_address: 0, free_per_route: 0, sell_check_per_address: 0 }
   }
 
   return {

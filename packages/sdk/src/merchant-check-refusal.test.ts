@@ -85,7 +85,7 @@ describe('what the agent is told before any payment (#5198)', () => {
         'This call created no payment and funded nothing, so it left nothing to recover. ' +
         'This is final for this target: do not retry the same request. Tell the user which code the merchant gave.',
       nextToolOmittedReason:
-        "the merchant's own check refused this target; nothing was created, and the same request would be refused again",
+        "the merchant's own check refused this target; this call created nothing, and the same request would be refused again",
       retryLater: false,
     })
     expect(merchantCheckRefusalBeforePayment('unavailable')).toEqual({
@@ -94,7 +94,7 @@ describe('what the agent is told before any payment (#5198)', () => {
         "the merchant's own check did not answer. " +
         'This call created no payment and funded nothing, so it left nothing to recover. ' +
         'Try again later; tell the user if it keeps happening.',
-      nextToolOmittedReason: "the merchant's own check did not answer; nothing was created, so re-quote later",
+      nextToolOmittedReason: "the merchant's own check did not answer; this call created nothing, so re-quote later",
       retryLater: true,
     })
     expect(merchantCheckRefusalMeaning('not_allowed')).toBe('the target of this request may not buy this product')

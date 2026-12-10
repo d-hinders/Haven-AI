@@ -1820,9 +1820,8 @@ only the products on it.
   request and the SDK's own paid retry. Its test input is the proxy's own
   output (`packages/paywall-proxy/src/__fixtures__/sell-check-refusals.json`),
   which a proxy test holds equal to what the proxy answers. A change to that
-  file runs the sdk, mcp and mcp-server suites as well as the proxy's
-  (`scripts/ci/change-classifier.mjs`), since none of them depends on the
-  proxy. The `429` of a used-up check allowance is not this shape and keeps the
+  file runs the sdk, mcp and mcp-server suites in CI as well as the proxy's,
+  since none of them depends on the proxy. The `429` of a used-up check allowance is not this shape and keeps the
   generic answer.
 
 ### Body size limits

@@ -271,8 +271,8 @@ export function merchantCheckRefusalBeforePayment(code: MerchantCheckRefusalCode
         ? 'Try again later; tell the user if it keeps happening.'
         : 'This is final for this target: do not retry the same request. Tell the user which code the merchant gave.'),
     nextToolOmittedReason: retryLater
-      ? "the merchant's own check did not answer; nothing was created, so re-quote later"
-      : "the merchant's own check refused this target; nothing was created, and the same request would be refused again",
+      ? "the merchant's own check did not answer; this call created nothing, so re-quote later"
+      : "the merchant's own check refused this target; this call created nothing, and the same request would be refused again",
     retryLater,
   }
 }

@@ -133,7 +133,8 @@ needs the resolution-time checks parked in #3742–#3744. Status-code and
 timing oracles on allowed hosts also remain: the hosted error mapping returns
 only the status code, with two narrow body shapes excepted. The
 `merchant_not_ready` 503 surfaces its `reason_code` (the merchant's own string,
-as sent) and its retry hint. The merchant kit's `sell_check_refused` 400
+as sent), its numeric `settlements_remaining` and `fail_floor`, and its retry
+hint. The merchant kit's `sell_check_refused` 400
 surfaces its `code`, and only when it is one of `not_found`, `not_allowed` or
 `unavailable` (#5198); nothing else of that body is returned. An allowed
 hostile host can still observe that it was contacted.

@@ -90,6 +90,7 @@ const merchant: Merchant = {
   networks: ['eip155:84532'],
   verified_payable: true,
   lowest_price_atomic: '1000',
+  listed_on: [],
 }
 
 function offer(overrides: Partial<CatalogEntry> = {}): CatalogEntry {
@@ -122,6 +123,7 @@ function offer(overrides: Partial<CatalogEntry> = {}): CatalogEntry {
     status: 'active',
     verified_at: new Date().toISOString(),
     source: 'operator',
+    listed_on: null,
     domain_verified: false,
     verified_payable: true,
     ...overrides,

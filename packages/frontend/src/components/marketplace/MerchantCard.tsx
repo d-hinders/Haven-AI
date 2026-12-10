@@ -4,7 +4,14 @@ import { Monogram } from '@/components/ui/Monogram'
 import { Icon } from '@/components/ui/Icon'
 import { StatusBadge } from '@/components/ui/StatusBadge'
 import { entityCardClassName } from '@/components/ui/entityCardStyles'
-import { categoryLabel, chainName, networkToChainId, verifiedMeaning } from '@/lib/marketplace'
+import {
+  categoryLabel,
+  chainName,
+  listingIndexNames,
+  merchantListingIndexes,
+  networkToChainId,
+  verifiedMeaning,
+} from '@/lib/marketplace'
 import type { Merchant } from '@/hooks/useCatalog'
 
 /** USDC is 6 decimals on every chain core registers (`packages/core/src/chains.ts`). */
@@ -85,6 +92,7 @@ export function MerchantCard({ merchant }: { merchant: Merchant }) {
   const networks = merchant.networks
     .map((n) => networkToChainId(n))
     .filter((id): id is number => id !== undefined)
+  const indexes = merchantListingIndexes(merchant)
 
   return (
     <Link
@@ -104,7 +112,7 @@ export function MerchantCard({ merchant }: { merchant: Merchant }) {
                 // opens. The sr-only text is SHORT — the whole sentence would
                 // become part of the card link's accessible name.
                 <span
-                  title={verifiedMeaning(merchant.name)}
+                  title={verifiedMeaning(merchant.name, merchant.listed_on ?? [])}
                   className="ml-1 inline-flex items-center align-[-2px] text-[var(--v2-success)]"
                 >
                   <Icon icon={Check} className="h-3.5 w-3.5" />
@@ -129,8 +137,8 @@ export function MerchantCard({ merchant }: { merchant: Merchant }) {
 
       <p className="line-clamp-2 text-xs text-[var(--v2-ink-3)]">{merchant.description}</p>
 
-      {networks.length > 0 && (
-        <div className="flex flex-wrap gap-1.5">
+      {(networks.length > 0 || indexes.length > 0) && (
+        <div className="flex flex-wrap items-center gap-1.5">
           {networks.map((id) => (
             <span
               key={id}
@@ -139,6 +147,14 @@ export function MerchantCard({ merchant }: { merchant: Merchant }) {
               {chainName(id)}
             </span>
           ))}
+          {/* Where a discovered merchant was listed: metadata in the chip row,
+              apart from the seller's description, and plain text rather than a
+              link (the whole card is already one). The merchant page links back. */}
+          {indexes.length > 0 && (
+            <span className="text-xs text-[var(--v2-ink-3)]" data-testid="card-listed-on">
+              Listed on {listingIndexNames(indexes)}
+            </span>
+          )}
         </div>
       )}
 

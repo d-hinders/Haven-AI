@@ -358,6 +358,16 @@ mirrors `.env.example` with dev-isolated values. Set these in the **dev Railway
 project** (backend / mcp-server) and the **dev Vercel project** (frontend) —
 never in code. **Every secret MUST differ from production.**
 
+**Catalog discovery indexes.** With `CATALOG_DISCOVERY_ENABLED=true`, the
+hourly catalog job reads the indexes named in `CATALOG_DISCOVERY_SOURCES`
+(`x402_bazaar` and/or `circle`; unset means the Bazaar only) and reads up to
+`CATALOG_DISCOVERY_MAX_ITEMS` resources (1 to 500, default 50) from each. Both
+are parsed at boot and refuse it on a value they do not know, like the flags
+below. `CATALOG_DISCOVERY_CIRCLE_URL` overrides Circle's index URL. What the
+indexes are and how a listing is checked is in
+[`catalog-ingestion.md`](catalog-ingestion.md) and
+[`marketplace.md`](../product/marketplace.md).
+
 **Boolean flags accept only lowercase `true` / `false` (#3015).** The
 boolean flags `config.ts` reads at boot — `CATALOG_DISCOVERY_ENABLED`,
 `HAVEN_FEE_ENABLED`, `HAVEN_LEGACY_BOOKKEEPING_ENABLED`, `HAVEN_HOSTED`,

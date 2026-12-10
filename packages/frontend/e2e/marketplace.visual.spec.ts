@@ -48,7 +48,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { VISUAL_SKIP_REASON, VISUAL_SPECS_ENABLED } from './support/visual-mode'
 import { hidePageBehindModal } from './support/hide-page-behind-modal'
 import { dismissMobileSidebar, mockHavenApi, seedAuthenticatedSession, serveAddFundsAccount, testAgent } from './fixtures/haven-api'
-import { ampersendDemoApi, bergetAi, havenDemoStore, havenDemoStoreOffers } from './fixtures/marketplace'
+import { ampersendDemoApi, bergetAi, exampleDataCo, havenDemoStore, havenDemoStoreOffers } from './fixtures/marketplace'
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore — plain .mjs; the SINGLE source of evidence viewports.
 import { VIEWPORTS as SHARED_VIEWPORTS } from '../scripts/evidence-viewports.mjs'
@@ -144,6 +144,12 @@ const SCENARIOS: Scenario[] = [
       await expect(ampersendCard.getByText('From 0.001 USDC', { exact: true })).toHaveCount(1)
       await expect(ampersendCard.getByText('· 3 offers', { exact: true })).toHaveCount(1)
       await expect(grid.getByText('From 0.05 USDC', { exact: true })).toHaveCount(1)
+      // Migration 136: an index-only merchant credits its index on the card,
+      // and the summary line carries the offer total and the hedge naming it.
+      const indexCard = grid.getByTestId(`merchant-card-${exampleDataCo.slug}`)
+      await expect(indexCard.getByTestId('card-listed-on')).toHaveText('Listed on Circle Agent Marketplace')
+      await expect(page.getByTestId('marketplace-offer-total')).toHaveText('6 offers')
+      await expect(page.getByTestId('marketplace-listed-on')).toContainText('Circle Agent Marketplace')
       const comingSoon = grid.getByTestId('marketplace-coming-soon')
       await expect(comingSoon.getByRole('heading', { level: 2, name: 'Coming soon' })).toHaveCount(1)
       const bergetRow = comingSoon.getByTestId(`merchant-row-${bergetAi.slug}`)

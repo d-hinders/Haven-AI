@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { ingestDiscoveredCatalog } from '../catalog-discovery.js'
 import type { CatalogRow } from '../merchant-catalog.js'
+import type { NewMerchantSeed } from '../../../infra/repositories/merchants.js'
 
 function b64(value: unknown): string {
   return Buffer.from(JSON.stringify(value), 'utf8').toString('base64')
@@ -89,7 +90,8 @@ describe('ingestDiscoveredCatalog', () => {
     expect(result).toMatchObject({ scanned: 1, candidates: 1, ingested: 1, failedProbe: 0 })
     expect(inserts).toHaveLength(1)
     // name, description, category='api', resource_url, price_display, price_atomic,
-    // asset, network, asset_transfer_methods, merchant_id, pay_to (#3331)
+    // asset, network, asset_transfer_methods, merchant_id, pay_to (#3331),
+    // listed_on (migration 136)
     expect(inserts[0]).toEqual([
       'Weather API',
       'Per-call forecast data.',
@@ -102,6 +104,7 @@ describe('ingestDiscoveredCatalog', () => {
       'eip3009',
       'merchant-1',
       '0x' + '11'.repeat(20),
+      'x402_bazaar',
     ])
   })
 
@@ -122,8 +125,8 @@ describe('ingestDiscoveredCatalog', () => {
 
     expect(result.ingested).toBe(1)
     expect(insertSql).toHaveLength(1)
-    expect(insertSql[0]).toMatch(/\bsource\)/)
-    expect(insertSql[0]).toMatch(/'bazaar'\)\s*ON CONFLICT/)
+    expect(insertSql[0]).toMatch(/\bsource, listed_on\)/)
+    expect(insertSql[0]).toMatch(/'bazaar', \$12\)\s*ON CONFLICT/)
   })
 
   it('keys the merchant by the host a client would fetch, so a crafted Bazaar URL cannot join a curated merchant (#3078 reviews)', async () => {
@@ -332,5 +335,229 @@ describe('ingestDiscoveredCatalog', () => {
     expect(inserts).toHaveLength(1)
     expect(inserts[0]?.[0]).toBe('Clean API')
     expect(inserts[0]?.[3]).toBe('https://api.clean.example/paid')
+  })
+})
+
+/**
+ * Circle Agent Marketplace as a second index (migration 136). Same pipeline,
+ * same probe; what differs is the URL and query, where the words come from
+ * (the endpoint description and the provider record), the merchant writer,
+ * and the `listed_on` value.
+ */
+describe('ingestDiscoveredCatalog — the Circle index', () => {
+  const BASE_USDC = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913'
+  const GATEWAY_ACCEPT = {
+    scheme: 'exact',
+    network: 'eip155:8453',
+    asset: BASE_USDC,
+    amount: '20000',
+    payTo: '0x' + '22'.repeat(20),
+    extra: {
+      name: 'GatewayWalletBatched',
+      version: '1',
+      verifyingContract: '0x77777777dcc4d5a8b6e418fd04d8997ef11000ee',
+    },
+  }
+
+  function circleItem(over: Record<string, unknown> = {}) {
+    return {
+      resource: 'https://aero.data.example/pool',
+      type: 'http',
+      accepts: X402_BODY.accepts,
+      metadata: {
+        description: 'Aerospace and aviation data',
+        provider: {
+          name: 'Data Example',
+          description: 'Real-economy risk data',
+          website: 'https://www.data.example',
+          category: 'FINANCIAL_ANALYSIS',
+          tags: ['x402', 'data'],
+        },
+      },
+      ...over,
+    }
+  }
+
+  function circleWriter() {
+    const byHost: Array<{ host: string; seed: NewMerchantSeed }> = []
+    const discovered: Array<{ host: string; seed: NewMerchantSeed }> = []
+    const merchants = {
+      findOrCreateMerchantByHost: async (host: string, seed: NewMerchantSeed) => {
+        byHost.push({ host, seed })
+        return { id: 'merchant-by-host' }
+      },
+      findOrCreateDiscoveredMerchant: async (host: string, seed: NewMerchantSeed) => {
+        discovered.push({ host, seed })
+        return { id: 'merchant-discovered' }
+      },
+    }
+    return { merchants, byHost, discovered }
+  }
+
+  it('asks Circle only for standard-x402 entries and records listed_on circle, source bazaar', async () => {
+    const { db, inserts, insertSql } = fakeDb()
+    const indexUrls: string[] = []
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input)
+      if (url.includes('/discovery/resources')) {
+        indexUrls.push(url)
+        return bazaarPage([circleItem()])
+      }
+      return paid402()
+    })
+    const { merchants, byHost, discovered } = circleWriter()
+
+    const result = await ingestDiscoveredCatalog(
+      db,
+      fetchMock as unknown as typeof fetch,
+      undefined,
+      merchants,
+      fetchMock as unknown as typeof fetch,
+      { index: 'circle' },
+    )
+
+    expect(result).toMatchObject({ scanned: 1, candidates: 1, ingested: 1 })
+    expect(indexUrls).toHaveLength(1)
+    expect(indexUrls[0]).toMatch(/^https:\/\/api\.circle\.com\/v2\/x402\/discovery\/resources\?/)
+    expect(indexUrls[0]).toContain('supportsVanillax402=true')
+    expect(insertSql[0]).toMatch(/'bazaar', \$12\)\s*ON CONFLICT/)
+    // The offer is named by the endpoint's description; the merchant by the
+    // provider's record, with its website and a mapped category.
+    expect(inserts[0][0]).toBe('Aerospace and aviation data')
+    expect(inserts[0][2]).toBe('data')
+    expect(inserts[0][9]).toBe('merchant-discovered')
+    expect(inserts[0][11]).toBe('circle')
+    expect(byHost).toHaveLength(0)
+    expect(discovered).toEqual([
+      {
+        host: 'aero.data.example',
+        seed: {
+          name: 'Data Example',
+          description: 'Real-economy risk data',
+          website: 'https://www.data.example/',
+          category: 'data',
+        },
+      },
+    ])
+  })
+
+  it('never probes an entry whose only Base option is Circle Gateway batched', async () => {
+    const { db, inserts } = fakeDb()
+    const probed: string[] = []
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input)
+      if (url.includes('/discovery/resources')) {
+        return bazaarPage([circleItem({ accepts: [GATEWAY_ACCEPT] })])
+      }
+      probed.push(url)
+      return paid402()
+    })
+
+    const result = await ingestDiscoveredCatalog(
+      db,
+      fetchMock as unknown as typeof fetch,
+      undefined,
+      circleWriter().merchants,
+      fetchMock as unknown as typeof fetch,
+      { index: 'circle' },
+    )
+
+    expect(result).toMatchObject({ scanned: 1, candidates: 0, skippedUnsupported: 1, ingested: 0 })
+    expect(probed).toHaveLength(0)
+    expect(inserts).toHaveLength(0)
+  })
+
+  it('does not list a seller whose live challenge offers only Gateway batched', async () => {
+    const { db, inserts } = fakeDb()
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input)
+      if (url.includes('/discovery/resources')) return bazaarPage([circleItem()])
+      // The index said standard x402; the live 402 says Gateway only.
+      return new Response(null, {
+        status: 402,
+        headers: { 'PAYMENT-REQUIRED': b64({ x402Version: 2, accepts: [GATEWAY_ACCEPT] }) },
+      })
+    })
+
+    const result = await ingestDiscoveredCatalog(
+      db,
+      fetchMock as unknown as typeof fetch,
+      undefined,
+      circleWriter().merchants,
+      fetchMock as unknown as typeof fetch,
+      { index: 'circle' },
+    )
+
+    expect(result).toMatchObject({ candidates: 1, failedProbe: 1, ingested: 0 })
+    expect(inserts).toHaveLength(0)
+  })
+
+  it('keeps the Bazaar on the host writer, with no website', async () => {
+    const { db } = fakeDb()
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input)
+      if (url.includes('/discovery/resources')) {
+        return bazaarPage([{ resource: 'https://api.weather.example/paid', type: 'http', accepts: X402_BODY.accepts, serviceName: 'Weather' }])
+      }
+      return paid402()
+    })
+    const { merchants, byHost, discovered } = circleWriter()
+
+    await ingestDiscoveredCatalog(db, fetchMock as unknown as typeof fetch, undefined, merchants, fetchMock as unknown as typeof fetch)
+
+    expect(discovered).toHaveLength(0)
+    expect(byHost).toHaveLength(1)
+    expect(byHost[0].seed).not.toHaveProperty('website')
+  })
+
+  it('drops a provider website that is not http(s), and falls back to the host for a nameless provider', async () => {
+    const { db, inserts } = fakeDb()
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input)
+      if (url.includes('/discovery/resources')) {
+        return bazaarPage([
+          circleItem({
+            metadata: { provider: { website: 'javascript:alert(1)', category: 'NOT_A_CATEGORY', tags: ['search'] } },
+          }),
+        ])
+      }
+      return paid402()
+    })
+    const { merchants, discovered } = circleWriter()
+
+    await ingestDiscoveredCatalog(db, fetchMock as unknown as typeof fetch, undefined, merchants, fetchMock as unknown as typeof fetch, { index: 'circle' })
+
+    expect(discovered[0].seed).toMatchObject({ name: 'aero.data.example', website: null, category: 'search' })
+    expect(inserts[0][0]).toBe('aero.data.example /pool')
+  })
+})
+
+describe('ingestConfiguredDiscoverySources', () => {
+  it('reads each configured index in turn, and one failing index does not stop the next', async () => {
+    const { config: readOnlyConfig } = await import('../../../config.js')
+    const { ingestConfiguredDiscoverySources } = await import('../catalog-discovery.js')
+    // The config object is frozen by type only; the test swaps one key and restores it.
+    const config = readOnlyConfig as { -readonly [K in keyof typeof readOnlyConfig]: (typeof readOnlyConfig)[K] }
+    const saved = config.catalogDiscoverySources
+    config.catalogDiscoverySources = ['x402_bazaar', 'circle']
+    try {
+      const { db } = fakeDb()
+      const seen: string[] = []
+      const fetchMock = vi.fn(async (input: string | URL | Request) => {
+        const url = String(input)
+        seen.push(url)
+        if (url.startsWith(config.catalogDiscoveryUrl)) return new Response('down', { status: 503 })
+        return bazaarPage([])
+      })
+
+      const reports = await ingestConfiguredDiscoverySources(db, fetchMock as unknown as typeof fetch)
+
+      expect(reports.map((r) => r.index)).toEqual(['x402_bazaar', 'circle'])
+      expect(reports[0].error).toMatch(/x402_bazaar.*503/)
+      expect(reports[1]).toMatchObject({ index: 'circle', result: { scanned: 0 } })
+      expect(seen[1]).toContain(config.catalogDiscoveryCircleUrl)
+    } finally {
+      config.catalogDiscoverySources = saved
+    }
   })
 })

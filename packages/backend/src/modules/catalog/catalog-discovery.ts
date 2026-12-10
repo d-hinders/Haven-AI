@@ -11,10 +11,27 @@
  *
  * Sourcing only; trust still comes from the probe. Network calls and inserts
  * are gated behind `config.catalogDiscoveryEnabled` by the caller.
+ *
+ * Two indexes, one pipeline. Circle's Agent Marketplace Discovery API
+ * (`/v2/x402/discovery/resources` on `api.circle.com`) answers the same
+ * `{ items, pagination }` shape as the Bazaar, with the provider's own record
+ * (name, description, website, category) under `metadata.provider`. Which
+ * indexes a run reads is `CATALOG_DISCOVERY_SOURCES` (default: the Bazaar
+ * only), and every row records the index it came from in `listed_on`
+ * (migration 136) so the marketplace can credit it. Both kinds of row are
+ * `source = 'bazaar'`: seller-asserted, never operator-curated (#4245).
+ * Circle's index is asked only for entries that take standard x402
+ * (`supportsVanillax402=true`): its Gateway-batched entries are not payable
+ * with Haven's EIP-3009 payload, and the SDK's selector refuses them anyway.
  */
 import { config } from '../../config.js'
 import type { Executor } from '../../infra/transaction.js'
-import { findOrCreateMerchantByHost, merchantHostOf } from '../../infra/repositories/merchants.js'
+import {
+  findOrCreateDiscoveredMerchant,
+  findOrCreateMerchantByHost,
+  merchantHostOf,
+  type NewMerchantSeed,
+} from '../../infra/repositories/merchants.js'
 import { SUPPORTED_CHAIN_IDS } from '../../domain/chains.js'
 import {
   CATALOG_DISCOVERY_PROBE_TIMEOUT_MS,
@@ -45,6 +62,24 @@ const TAG_CATEGORY_RULES: Array<{ category: string; keywords: string[] }> = [
   { category: 'data', keywords: ['data', 'weather', 'market', 'finance', 'crypto', 'enrichment', 'lookup'] },
 ]
 
+/**
+ * Circle's provider categories, mapped onto the same BAS-mapped catalog
+ * categories the tag rules use. An unknown category falls back to the tags.
+ */
+const CIRCLE_CATEGORY: Record<string, string> = {
+  INFERENCE: 'ai',
+  CREATIVE: 'media',
+  WEB_SEARCH_RESEARCH: 'search',
+  DATA_ENRICHMENT: 'data',
+  SOCIAL_INTELLIGENCE: 'data',
+  FINANCIAL_ANALYSIS: 'data',
+  PREDICTION_MARKETS: 'data',
+  MAPS_WEATHER: 'data',
+  INFRASTRUCTURE: 'compute',
+  COMMUNICATION: 'api',
+  TRAVEL_SHOPPING: 'api',
+}
+
 function categoryFromTags(tags: string[] | undefined): string {
   if (!tags?.length) return DEFAULT_DISCOVERY_CATEGORY
   const lower = tags.map((t) => t.toLowerCase())
@@ -54,7 +89,11 @@ function categoryFromTags(tags: string[] | undefined): string {
   return DEFAULT_DISCOVERY_CATEGORY
 }
 
-/** Safety cap so one run never probes thousands of endpoints. */
+/**
+ * Safety cap on the resources one run reads from an index, before the run
+ * budget below bounds the probes. `CATALOG_DISCOVERY_MAX_ITEMS` overrides it,
+ * up to what `DISCOVERY_INDEX_MAX_PAGES` pages hold.
+ */
 const DEFAULT_MAX_ITEMS = 50
 const PAGE_SIZE = 100
 /**
@@ -77,7 +116,19 @@ export const DISCOVERY_INDEX_MAX_PAGES = 5
  */
 export const DISCOVERY_RUN_BUDGET_MS = 2 * 60_000
 
+/** The public x402 indexes discovery can read; the value `listed_on` records. */
+export type DiscoveryIndex = 'x402_bazaar' | 'circle'
+
+export const DISCOVERY_INDEXES: readonly DiscoveryIndex[] = ['x402_bazaar', 'circle']
+
+/** The configured URL of an index. */
+export function discoveryIndexUrl(index: DiscoveryIndex): string {
+  return index === 'circle' ? config.catalogDiscoveryCircleUrl : config.catalogDiscoveryUrl
+}
+
 export interface DiscoveryOptions {
+  /** Which index to read. Defaults to the Bazaar. */
+  index?: DiscoveryIndex
   /** Wall-clock budget for the candidate probes. Defaults to `DISCOVERY_RUN_BUDGET_MS`. */
   runBudgetMs?: number
   /** The longest one candidate probe can take. Defaults to `CATALOG_DISCOVERY_PROBE_TIMEOUT_MS`. */
@@ -98,7 +149,7 @@ async function readCapped(res: Response, maxBytes: number): Promise<string> {
     bytes += value.byteLength
     if (bytes > maxBytes) {
       await reader.cancel()
-      throw new Error(`Bazaar discovery page exceeded ${maxBytes} bytes`)
+      throw new Error(`Discovery index page exceeded ${maxBytes} bytes`)
     }
     chunks.push(value)
   }
@@ -121,8 +172,21 @@ interface BazaarResource {
   serviceName?: string
   description?: string
   tags?: string[]
-  /** Older Bazaar shape — kept as a fallback. */
-  metadata?: { name?: string; description?: string }
+  /**
+   * Older Bazaar shape — kept as a fallback. Circle's shape: `description` is
+   * the endpoint's, `provider` is the seller's own record.
+   */
+  metadata?: {
+    name?: string
+    description?: string
+    provider?: {
+      name?: string
+      description?: string
+      website?: string
+      category?: string
+      tags?: string[]
+    }
+  }
   lastUpdated?: string
 }
 
@@ -170,20 +234,28 @@ function deriveName(resource: string): string {
   }
 }
 
-/** Fetch resources from the Bazaar, paginating up to `maxItems`. */
+/**
+ * Fetch resources from one index, paginating up to `maxItems`. The Bazaar is
+ * the default, so existing callers read what they always read.
+ */
 export async function fetchBazaarResources(
   fetchImpl: typeof fetch = fetch,
   maxItems = DEFAULT_MAX_ITEMS,
+  index: DiscoveryIndex = 'x402_bazaar',
 ): Promise<BazaarResource[]> {
   const out: BazaarResource[] = []
   let offset = 0
+  // Circle's index also lists Gateway-batched-only entries Haven cannot pay;
+  // ask it for the ones that take standard x402 so the page budget is spent
+  // on candidates. The selector below still judges every option.
+  const extra = index === 'circle' ? '&supportsVanillax402=true' : ''
 
   for (let pageNumber = 0; out.length < maxItems && pageNumber < DISCOVERY_INDEX_MAX_PAGES; pageNumber += 1) {
-    const url = `${config.catalogDiscoveryUrl}?type=http&limit=${PAGE_SIZE}&offset=${offset}`
+    const url = `${discoveryIndexUrl(index)}?type=http&limit=${PAGE_SIZE}&offset=${offset}${extra}`
     // The signal bounds the whole page, body read included.
     const signal = AbortSignal.timeout(DISCOVERY_INDEX_PAGE_TIMEOUT_MS)
     const res = await fetchImpl(url, { headers: { Accept: 'application/json' }, signal })
-    if (!res.ok) throw new Error(`Bazaar discovery error: ${res.status}`)
+    if (!res.ok) throw new Error(`Discovery index error (${index}): ${res.status}`)
 
     const page = JSON.parse(await readCapped(res, DISCOVERY_INDEX_PAGE_MAX_BYTES)) as BazaarPage
     const items = page.items ?? []
@@ -199,6 +271,86 @@ export async function fetchBazaarResources(
   return out.slice(0, maxItems)
 }
 
+/** What a listing becomes: the offer's own words, and the merchant seed. */
+interface ListingText {
+  name: string
+  description: string
+  category: string
+  merchant: NewMerchantSeed
+}
+
+/** Trim a seller-supplied string, or undefined when it is empty or not a string. */
+function text(value: unknown, max = 500): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  return trimmed ? trimmed.slice(0, max) : undefined
+}
+
+/** An http or https URL, or null — a provider's website is shown as a link. */
+function httpUrl(value: unknown): string | null {
+  const raw = text(value, 2048)
+  if (!raw) return null
+  try {
+    const url = new URL(raw)
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return null
+    // Credentials in a displayed link are never the provider's website.
+    if (url.username || url.password) return null
+    return url.toString()
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The Bazaar's words: the resource's own name and description, and a
+ * merchant named after the resource (the host rule decides which merchant).
+ */
+function bazaarListingText(item: BazaarResource, resourceUrl: string): ListingText {
+  const name = text(item.serviceName) ?? text(item.metadata?.name) ?? deriveName(resourceUrl)
+  const description =
+    text(item.description) ?? text(item.metadata?.description) ?? `x402 resource discovered via the Bazaar (${name}).`
+  const category = categoryFromTags(item.tags)
+  return { name, description, category, merchant: { name, description, category } }
+}
+
+/**
+ * Circle's words: the endpoint's description names the offer (Circle has no
+ * per-endpoint name), and the provider's record names the merchant, with its
+ * website so a provider spread over several hosts is one merchant
+ * (`findOrCreateDiscoveredMerchant`).
+ */
+function circleListingText(item: BazaarResource, resourceUrl: string): ListingText {
+  const provider = item.metadata?.provider ?? {}
+  const providerName = text(provider.name, 120) ?? deriveName(resourceUrl)
+  const endpointDescription = text(item.metadata?.description)
+  let path = ''
+  try {
+    path = new URL(resourceUrl).pathname
+  } catch {
+    path = ''
+  }
+  const name = endpointDescription
+    ? endpointDescription.length > 80
+      ? `${endpointDescription.slice(0, 79).trimEnd()}…`
+      : endpointDescription
+    : `${providerName} ${path}`.trim()
+  const description = endpointDescription ?? `${providerName} x402 endpoint listed on Circle Agent Marketplace.`
+  const category =
+    (typeof provider.category === 'string' ? CIRCLE_CATEGORY[provider.category] : undefined) ??
+    categoryFromTags(Array.isArray(provider.tags) ? provider.tags : undefined)
+  return {
+    name,
+    description,
+    category,
+    merchant: {
+      name: providerName,
+      description: text(provider.description) ?? null,
+      website: httpUrl(provider.website),
+      category,
+    },
+  }
+}
+
 /**
  * Discover x402 resources from the Bazaar and ingest the verified, payable,
  * not-yet-known ones into the catalog. Idempotent: existing resource URLs are
@@ -212,7 +364,17 @@ export async function fetchBazaarResources(
 export interface DiscoveryMerchantWriter {
   findOrCreateMerchantByHost: (
     host: string,
-    seed: { name: string; description?: string | null; category?: string },
+    seed: NewMerchantSeed,
+    db: QueryableLike,
+  ) => Promise<{ id: string }>
+  /**
+   * The Circle writer: host first, then a Circle-founded merchant with the
+   * same website. Optional so a test stub that predates it still works; an
+   * absent one falls back to the host rule.
+   */
+  findOrCreateDiscoveredMerchant?: (
+    host: string,
+    seed: NewMerchantSeed,
     db: QueryableLike,
   ) => Promise<{ id: string }>
 }
@@ -220,6 +382,8 @@ export interface DiscoveryMerchantWriter {
 const defaultMerchantWriter: DiscoveryMerchantWriter = {
   findOrCreateMerchantByHost: (host, seed, db) =>
     findOrCreateMerchantByHost(host, seed, db as unknown as Executor),
+  findOrCreateDiscoveredMerchant: (host, seed, db) =>
+    findOrCreateDiscoveredMerchant(host, seed, db as unknown as Executor),
 }
 
 export async function ingestDiscoveredCatalog(
@@ -233,6 +397,7 @@ export async function ingestDiscoveredCatalog(
   probeFetch: typeof fetch = guardedDiscoveryProbeFetch,
   options: DiscoveryOptions = {},
 ): Promise<DiscoveryResult> {
+  const index = options.index ?? 'x402_bazaar'
   const runBudgetMs = options.runBudgetMs ?? DISCOVERY_RUN_BUDGET_MS
   const probeBudgetMs = options.probeBudgetMs ?? CATALOG_DISCOVERY_PROBE_TIMEOUT_MS
   const now = options.now ?? Date.now
@@ -248,7 +413,7 @@ export async function ingestDiscoveredCatalog(
     deferred: 0,
   }
 
-  const resources = await fetchBazaarResources(fetchImpl, maxItems)
+  const resources = await fetchBazaarResources(fetchImpl, maxItems, index)
   result.scanned = resources.length
   if (resources.length === 0) return result
 
@@ -295,12 +460,8 @@ export async function ingestDiscoveredCatalog(
       continue
     }
 
-    const name = item.serviceName?.trim() || item.metadata?.name?.trim() || deriveName(resourceUrl)
-    const description =
-      item.description?.trim() ||
-      item.metadata?.description?.trim() ||
-      `x402 resource discovered via the Bazaar (${name}).`
-    const category = categoryFromTags(item.tags)
+    const listing = index === 'circle' ? circleListingText(item, resourceUrl) : bazaarListingText(item, resourceUrl)
+    const { name, description, category } = listing
 
     // #3078: every catalog writer sets the merchant — the column is NOT NULL.
     // The host is the find key, so a second resource on a host already in
@@ -317,17 +478,21 @@ export async function ingestDiscoveredCatalog(
     // the same candidate. Count it and go on; the next run considers it
     // again.
     try {
-      const merchant = await merchants.findOrCreateMerchantByHost(host, { name, description, category }, db)
+      const merchant =
+        index === 'circle' && merchants.findOrCreateDiscoveredMerchant
+          ? await merchants.findOrCreateDiscoveredMerchant(host, listing.merchant, db)
+          : await merchants.findOrCreateMerchantByHost(host, listing.merchant, db)
 
       await db.query(
         // #4245: `source = 'bazaar'` — the row's name and description are the
         // seller's own words, and the listing must not present them as an
         // operator's. Every other writer gets the column's `'operator'` default.
+        // Migration 136: `listed_on` names the index, whichever it was.
         `INSERT INTO merchant_catalog
            (name, description, category, resource_url, rail, protocol, tool_name,
             price_display, price_atomic, asset, network, asset_transfer_methods, status, verified_at, merchant_id,
-            pay_to, source)
-         VALUES ($1, $2, $3, $4, 'x402', 'http', NULL, $5, $6, $7, $8, $9, 'active', now(), $10, $11, 'bazaar')
+            pay_to, source, listed_on)
+         VALUES ($1, $2, $3, $4, 'x402', 'http', NULL, $5, $6, $7, $8, $9, 'active', now(), $10, $11, 'bazaar', $12)
          ON CONFLICT DO NOTHING`,
         [
           name,
@@ -342,6 +507,7 @@ export async function ingestDiscoveredCatalog(
           merchant.id,
           // #3331: the same probe's payTo the hourly refresh records.
           probe.payTo ?? null,
+          index,
         ],
       )
     } catch (err) {
@@ -356,4 +522,39 @@ export async function ingestDiscoveredCatalog(
   }
 
   return result
+}
+
+/** One index's outcome in a run of every configured index. */
+export interface DiscoveryRunReport {
+  index: DiscoveryIndex
+  result?: DiscoveryResult
+  error?: string
+}
+
+/**
+ * Read every configured index in turn (`CATALOG_DISCOVERY_SOURCES`, default
+ * the Bazaar only), each with its own run budget. One index failing — down,
+ * slow, a malformed page — never stops the next one.
+ */
+export async function ingestConfiguredDiscoverySources(
+  db: QueryableLike,
+  fetchImpl: typeof fetch = fetch,
+): Promise<DiscoveryRunReport[]> {
+  const reports: DiscoveryRunReport[] = []
+  for (const index of config.catalogDiscoverySources) {
+    try {
+      const result = await ingestDiscoveredCatalog(
+        db,
+        fetchImpl,
+        config.catalogDiscoveryMaxItems,
+        defaultMerchantWriter,
+        guardedDiscoveryProbeFetch,
+        { index },
+      )
+      reports.push({ index, result })
+    } catch (err) {
+      reports.push({ index, error: err instanceof Error ? err.message : String(err) })
+    }
+  }
+  return reports
 }

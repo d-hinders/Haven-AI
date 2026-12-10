@@ -498,9 +498,11 @@ export class HavenClient {
    * chain this agent is on.
    *
    * Deliberately a synchronous predicate rather than an async "narrow it for
-   * me" helper: `authorizeX402` must reach its in-flight registration without
-   * yielding, so two concurrent calls with one idempotency key still join
-   * instead of both minting a funding leg.
+   * me" helper: the decision itself must never yield. `authorizeX402` does
+   * await the agent read on a multi-chain challenge, but the cache lookup, the
+   * in-flight lookup and the `inFlightX402` registration are one uninterrupted
+   * run once that await returns — so two concurrent calls with one idempotency
+   * key still join instead of both minting a funding leg.
    */
   private chainDecisionNeeded(paymentRequired: X402PaymentRequired): boolean {
     return x402PayableChainIds(paymentRequired.accepts).length > 1

@@ -1247,7 +1247,7 @@ SDK's option selectors are positional and take no chain. Every surface — the
 hosted tools, the published local `@haven_ai/mcp` tools and the SDK client's
 own pay methods — therefore narrows `accepts` to the agent's chain before
 anything is selected, capped, stored or signed (`challengeOnAgentChain` /
-`quoteOnAgentChain` in `packages/sdk/src/x402-chain.ts`). This removes
+`quoteOnAgentChain`, the SDK's one copy of the decision). This removes
 candidates only: the amount, asset, recipient and network of the entry settled
 are the merchant's own values for that entry, unchanged, and the backend's
 network check, the signer's binding check and the caveat stack are untouched

@@ -561,3 +561,29 @@ describe('#5207 checkout details follow the agent chain', () => {
     expect(calls.some((c) => c.url.includes('/checkout-details'))).toBe(true)
   })
 })
+
+describe('#5207 concurrent authorizeX402 calls with one key still join', () => {
+  it('two concurrent multi-chain calls with one idempotency key mint one funding leg', async () => {
+    const calls = installFetch({
+      [`GET ${HAVEN}/machine-payments/agent`]: { status: 200, body: agentOn(84532) },
+      [`POST ${HAVEN}/x402`]: STOP_AFTER_AUTHORIZE,
+    })
+    const c = client()
+    const ch = challenge(MAINNET_FIRST)
+
+    // Both calls await the agent read before they register, so the join cannot
+    // come from the decision being synchronous. It comes from the cache lookup,
+    // the in-flight lookup and the registration being one uninterrupted run
+    // once that await returns: the second caller finds the first's promise.
+    const [first, second] = await Promise.allSettled([
+      c.authorizeX402(ch, { idempotencyKey: 'join-5207' }),
+      c.authorizeX402(ch, { idempotencyKey: 'join-5207' }),
+    ])
+
+    expect(first.status).toBe('rejected')
+    expect(second.status).toBe('rejected')
+    const posts = calls.filter((x) => x.method === 'POST' && new URL(x.url).pathname === '/x402')
+    expect(posts).toHaveLength(1)
+    expect(posts[0].body?.network).toBe('eip155:84532')
+  })
+})

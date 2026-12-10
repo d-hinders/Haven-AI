@@ -89,12 +89,12 @@ function decodeHeader(header: string): { accepted?: { network?: string; payTo?: 
 describe('#5205 the merchant header is built for the entry on the funded network', () => {
   it('mainnet listed first, funding leg on Base Sepolia: builds the Sepolia header instead of refusing', async () => {
     const { handlers, binding } = await signFundingLeg(SEPOLIA_ENTRY, 84532)
-    const result = ok<{ payment_header: string }>(
-      await handlers.haven_x402_sign_header({
-        payment_required: challenge([BASE_ENTRY, SEPOLIA_ENTRY]),
-        x402_binding: binding,
-      }),
-    )
+    const answer = await handlers.haven_x402_sign_header({
+      payment_required: challenge([BASE_ENTRY, SEPOLIA_ENTRY]),
+      x402_binding: binding,
+    })
+    expect(answer.success ? 'header built' : answer.message).toBe('header built')
+    const result = ok<{ payment_header: string }>(answer)
     const decoded = decodeHeader(result.data.payment_header)
     expect(decoded.accepted?.network).toBe('eip155:84532')
     expect(decoded.payload.authorization.to.toLowerCase()).toBe(SEPOLIA_ENTRY.payTo.toLowerCase())

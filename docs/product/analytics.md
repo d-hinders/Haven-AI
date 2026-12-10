@@ -100,10 +100,12 @@ money went; it renders at zero too, because "$0.00 / No transfers between your
 accounts" is a fact about the period and a tile that came and went would move
 the grid under the reader. A period whose only money moved between the owner's
 accounts is not empty: it renders the tiles, with Revenue at zero and the Not
-counted tile carrying the figure. The Revenue tile, the By product rows and the
-chart's spoken total are sums, so they keep a sub-cent part (#5088): in `$` or
-USDC a sum that is not a whole USDC cent reads with four decimals
-("$0.0135"); the full rule, converted currencies included, is in
+counted tile carrying the figure. Every figure here follows the one decimals
+rule (epic #5192, #5193): two decimals by default, four when the amount needs
+them — the Revenue tile, the Not counted tile, the chart's spoken total and the
+By product rows, whose Revenue column is decided once for the whole column so
+the decimal points line up. The average sale is the one exception: two decimals
+unless it is under a cent. The full rule, converted currencies included, is in
 [`design-system.md`](design-system.md). In USDC mode the Revenue tile carries "USDC" in its
 unit slot and, from 1,000 USDC, the compact value size, so a five-digit total
 stays on one line (#5105).

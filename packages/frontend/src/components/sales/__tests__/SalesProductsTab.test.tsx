@@ -127,7 +127,8 @@ describe('the Products tab', () => {
     await renderTab(catalogue())
     const table = await screen.findByTestId('sales-products-table')
     expect(within(table).getAllByText('Chat completion').length).toBeGreaterThan(0)
-    // An exact price: a $0.018 call is not rounded to a cent here.
+    // An exact price: the product list prints every decimal the atomic amount
+    // has (0.018 USDC), where the ledger's rule stops at four ($0.0180).
     expect(within(table).getAllByText('0.018 USDC').length).toBeGreaterThan(0)
     expect(within(table).getAllByText('0.0001 USDC').length).toBeGreaterThan(0)
     expect(within(table).getAllByText('1.00 USDC').length).toBeGreaterThan(0)
@@ -282,10 +283,12 @@ describe('the one Products table with Revenue (#5188)', () => {
     // Legacy ($1.00) outsells Chat ($0.22), so it leads; Embeddings, with no sales, is last.
     const rows = cells()
     expect(rows.map((row) => row[0])).toEqual(['Legacy modellegacy', 'Chat completionchat', 'Embeddingsembed'])
-    expect(rows[0]).toEqual(['Legacy modellegacy', '1.00 USDC', 'Base', '$1.00', '1', 'No longer offered'])
+    // #5193: the Revenue column is decided ONCE — 0.216 needs four decimals, so
+    // every row in the column shows four, the whole-cent ones included.
+    expect(rows[0]).toEqual(['Legacy modellegacy', '1.00 USDC', 'Base', '$1.0000', '1', 'No longer offered'])
     expect(rows[1][3]).toBe('$0.2160')
     expect(rows[1][4]).toBe('12')
-    expect(rows[2].slice(3)).toEqual(['$0.00', '0', 'Offered'])
+    expect(rows[2].slice(3)).toEqual(['$0.0000', '0', 'Offered'])
     expect(screen.queryByText('By product')).toBeNull()
     // One summary read feeds the whole table, unfiltered.
     expect(mockGet.mock.calls.map((c) => String(c[0]))).toEqual(['/merchant-sales/summary?from=2026-10-19&to=2026-11-17'])
@@ -297,7 +300,7 @@ describe('the one Products table with Revenue (#5188)', () => {
     expect(headers()).toEqual(['Product', 'Revenue', 'Sales, 30 days'])
     const rows = cells()
     expect(rows).toEqual([
-      ['Legacy modellegacy', '$1.00', '1'],
+      ['Legacy modellegacy', '$1.0000', '1'],
       ['Chat completionchat', '$0.2160', '12'],
     ])
     for (const header of ['Price', 'Network', 'Status']) {
@@ -350,7 +353,7 @@ describe('the one Products table with Revenue (#5188)', () => {
     expect(rows[1][1]).toContain('$0.2160')
     // Sold but never listed: the third status, beside a real list.
     expect(rows[0][1]).toContain('5 sales · ghost')
-    expect(rows[0][1]).toContain('$0.50')
+    expect(rows[0][1]).toContain('$0.5000')
     expect(rows[0][1]).toContain('Not in your list')
     // No product counts payments, not sales.
     expect(rows[2][1]).toContain('1 payment · Paid, but your seller sent no sale record')
@@ -375,7 +378,7 @@ describe('the one Products table with Revenue (#5188)', () => {
     await renderTab(catalogue())
     await screen.findByTestId('sales-products-table')
     const none = screen.getByTestId('sales-products-phone-row-none')
-    const figure = Array.from(none.querySelectorAll('span.v2-tabular')).find((span) => span.textContent === '$1.00')
+    const figure = Array.from(none.querySelectorAll('span.v2-tabular')).find((span) => span.textContent === '$1.0000')
     expect(figure?.className).toContain('text-[var(--v2-ink-3)]')
     expect(figure?.className).not.toContain('font-medium')
   })
@@ -410,14 +413,14 @@ describe('the one Products table with Revenue (#5188)', () => {
       'No productPaid, but your seller sent no sale record',
     ])
     // (c) a product the list never held: Price, Network "—", and the third Sales status.
-    expect(rows[0]).toEqual(['Ghost productghost', '—', '—', '$0.50', '5', 'Not in your list'])
+    expect(rows[0]).toEqual(['Ghost productghost', '—', '—', '$0.5000', '5', 'Not in your list'])
     // (b) folded into Other: no answer of its own, so "—" in Revenue and Sales.
     expect(rows[2].slice(3, 5)).toEqual(['—', '—'])
     // (d) and (e): last, muted, and "—" in Price, Network and Status.
     const tail = screen.getAllByTestId(/^sales-products-row-(other|none)$/)
     expect(tail.map((row) => row.getAttribute('data-testid'))).toEqual(['sales-products-row-other', 'sales-products-row-none'])
-    expect(rows[3]).toEqual(['Other1 product', '—', '—', '$0.09', '3', '—'])
-    expect(rows[4].slice(1)).toEqual(['—', '—', '$1.00', '1', '—'])
+    expect(rows[3]).toEqual(['Other1 product', '—', '—', '$0.0900', '3', '—'])
+    expect(rows[4].slice(1)).toEqual(['—', '—', '$1.0000', '1', '—'])
     // The tab's count is the seller's list, which the page owns; these rows do not add to it.
     expect(rows).toHaveLength(5)
   })

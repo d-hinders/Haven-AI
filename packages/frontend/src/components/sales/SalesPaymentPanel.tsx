@@ -29,6 +29,7 @@ import {
   isOnChainHash,
   isStripeHeld,
   salesApprox,
+  salesAmountText,
   salesFiatAmount,
   tokenText,
   usdcOf,
@@ -222,6 +223,11 @@ function OpenPanel({
   const money: SalesMoney = { currency, chainId, rates: detail.usdc_rates ?? undefined }
   const fiatAmount = salesFiatAmount(human, money)
   const tokenFigure = tokenText(human).replace(/ USDC$/, '')
+  // #5193: a single payment follows the one rule, per value — 0.018 USDC reads
+  // $0.0180 and 1.2345 reads $1.2345. The figure is formatted here and handed
+  // to `Amount` as a string, so the rule and the "≈" mark stay in one place.
+  const amountText = salesAmountText(detail.amount_raw, money)
+  const approx = salesApprox(money, 'detail')
   const direction = own ? undefined : ('in' as const)
   const payerRow = payerDetail(detail)
 
@@ -363,13 +369,10 @@ function OpenPanel({
             <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
               {fiatAmount !== null ? (
                 <>
-                  <Amount
-                    amount={fiatAmount}
-                    currency={currency}
-                    approx={salesApprox(money, 'detail')}
-                    direction={direction}
-                    size="lg"
-                  />
+                  {/* "≈" goes BEFORE the sign (design-system § The "≈" rule) and
+                      is drawn by `Amount` inside the figure span, so it inherits
+                      the figure's size and tone (#5193). */}
+                  <Amount value={amountText} direction={direction} size="lg" approx={approx} />
                   <Amount value={tokenFigure} symbol="USDC" />
                 </>
               ) : (

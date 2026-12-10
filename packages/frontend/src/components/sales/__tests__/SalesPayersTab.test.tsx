@@ -254,11 +254,51 @@ describe('the breakdown card action column', () => {
         nameHeader="Product"
         countHeader="Sales"
         countNoun="sale"
-        lines={[{ key: 'chat', name: 'Chat completion', revenue: '$2.16', count: 12 }]}
+        lines={[{ key: 'chat', name: 'Chat completion', revenueRaw: '2160000', count: 12 }]}
+        money={MONEY}
       />,
     )
     expect(screen.queryAllByTestId('breakdown-action-cell')).toHaveLength(0)
     expect(screen.queryByText('Actions')).toBeNull()
+  })
+})
+
+/**
+ * #5193: the Revenue column is decided ONCE for the whole column — four
+ * decimals for every line when any line needs them, two otherwise — so the
+ * decimal points line up down the table.
+ */
+describe('the Revenue column (#5193)', () => {
+  function payerSummary(amounts: string[]): SalesSummary {
+    return summary({
+      by_payer: amounts.map((amount_raw, index) => ({
+        payer: { kind: 'wallet' as const, name: null, address: `0x${String(index + 1).repeat(40)}` },
+        payments: 1,
+        amount_raw,
+        last_paid_at: '2026-11-10T10:00:00.000Z',
+      })),
+      by_payer_other: { payers: 0, payments: 0, amount_raw: '0' },
+      unattributed: { payments: 0, amount_raw: '0' },
+    })
+  }
+
+  it('shows four decimals for every payer when one payer needs them', async () => {
+    serve([payerSummary(['1560000', '65000', '5000'])])
+    await renderTab()
+    const card = await screen.findByTestId('sales-by-payer')
+    for (const figure of ['$1.5600', '$0.0650', '$0.0050']) {
+      expect(within(card).getAllByText(figure).length).toBeGreaterThan(0)
+    }
+  })
+
+  it('shows two decimals for every payer when every payer is a whole cent', async () => {
+    serve([payerSummary(['1560000', '30000'])])
+    await renderTab()
+    const card = await screen.findByTestId('sales-by-payer')
+    for (const figure of ['$1.56', '$0.03']) {
+      expect(within(card).getAllByText(figure).length).toBeGreaterThan(0)
+    }
+    expect(within(card).queryByText('$1.5600')).toBeNull()
   })
 })
 

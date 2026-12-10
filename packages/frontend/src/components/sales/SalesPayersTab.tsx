@@ -14,7 +14,6 @@ import {
   plural,
   SALES_FACET_KEYS,
   salesOverviewLinkTarget,
-  salesSumAmountText,
   type SalesCurrency,
   type SalesDayRange,
   type SalesMoney,
@@ -68,7 +67,7 @@ export function payerLines(
       key: payerKey(entry.payer),
       name: payerName(entry.payer),
       detail: payerKindLine(entry.payer),
-      revenue: salesSumAmountText(entry.amount_raw, money),
+      revenueRaw: entry.amount_raw,
       count: entry.payments,
       // An older backend sends no `last_paid_at`: the cell stays empty, never "Invalid Date".
       lastPaid: entry.last_paid_at ? lastPaidText(entry.last_paid_at, now) : undefined,
@@ -105,7 +104,7 @@ export function payerLines(
       key: 'payer:other',
       name: 'Other payers',
       detail: plural(other.payers, 'payer'),
-      revenue: salesSumAmountText(other.amount_raw, money),
+      revenueRaw: other.amount_raw,
       count: other.payments,
     })
   }
@@ -114,7 +113,7 @@ export function payerLines(
       key: 'payer:several',
       name: 'Several payers',
       detail: 'Paid by more than one wallet at once',
-      revenue: salesSumAmountText(summary.unattributed.amount_raw, money),
+      revenueRaw: summary.unattributed.amount_raw,
       count: summary.unattributed.payments,
     })
   }
@@ -287,6 +286,7 @@ export function SalesPayersTab({
         countHeader="Payments"
         countNoun="payment"
         lines={lines}
+        money={money}
         lastPaidHeader="Last paid"
       />
       {addTarget && (

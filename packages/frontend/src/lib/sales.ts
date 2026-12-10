@@ -14,7 +14,7 @@
 
 import { shouldMarkApprox, tokenPeg, type ApiSchema } from '@haven_ai/core'
 import { formatAnalyticsDay, formatAnalyticsTick, unknownRecipientShortAddress } from '@/lib/analytics-format'
-import { currencyLocale, formatClockTime, formatFiatDisplay, isSubCent } from '@/lib/format'
+import { currencyLocale, formatClockTime, formatFiatAt, formatFiatDisplay, isSubCent } from '@/lib/format'
 import { samePeriod, type ListState, type PeriodValue } from '@/components/ui/list-url-codec'
 import type { StackedBarDay } from '@/components/ui/StackedBarChart'
 import type { BreakdownLine } from '@/components/sales/SalesBreakdownCard'
@@ -165,20 +165,18 @@ export function salesApprox(money: SalesMoney, kind: 'total' | 'detail' | 'row')
   )
 }
 
-/** USDC in words: two decimals, four under a cent (the same sub-cent rule as fiat). */
+/** USDC in words: two decimals, four when the amount needs them (the one rule, #5193). */
 export function usdcText(raw: string): string {
   return tokenText(usdcOf(raw))
 }
 
 /**
- * A figure in USDC as text: two decimals, four under a cent, and
- * "<0.0001 USDC" under the smallest figure four decimals can show (the same
- * floor `formatFiatDisplay` states in dollars).
+ * A figure in USDC as text: two decimals, or four when the amount needs them
+ * (the one rule, #5193), and "<0.0001 USDC" under the smallest figure four
+ * decimals can show (the same floor `formatFiatDisplay` states in dollars).
  */
 export function tokenText(human: number): string {
-  if (human !== 0 && Math.abs(human) < 0.00005) return `${human < 0 ? '-' : ''}<0.0001 USDC`
-  const digits = human !== 0 && Math.abs(human) < 0.01 ? 4 : 2
-  return `${new Intl.NumberFormat('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(human)} USDC`
+  return tokenTextAt(human, atomicNeedsFourDecimals(atomicOfHuman(human), null) ? 4 : 2)
 }
 
 /** A figure in USDC, converted to the display currency when there is a rate. */
@@ -187,16 +185,22 @@ export function salesFiatAmount(human: number, money: SalesMoney): number | null
   return rate === null ? null : human * rate
 }
 
-/** A figure in USDC as text, in the display currency's mode. */
+/** A figure in USDC as text, in the display currency's mode, by the one rule (#5193). */
 export function salesNumberText(human: number, money: SalesMoney): string {
-  const fiat = salesFiatAmount(human, money)
-  return fiat === null ? tokenText(human) : formatFiatDisplay(fiat, money.currency)
+  const raw = atomicOfHuman(human)
+  return amountTextAt(raw, money, amountDecimals(raw, money))
 }
 
 /**
  * #4963: the chart's formatters. The chart's amounts are already struck in the
  * display currency (`salesChartDays` with the rate), so its values and its
  * axis ticks format those numbers as they are; in token mode both read USDC.
+ *
+ * In token mode the figure is an exact atomic amount, so it takes the one
+ * rule (#5193) per value. In a converted currency the chart holds a float
+ * struck at today's rate, not the atomic amount behind it, so it keeps
+ * `formatFiatDisplay` — the rule for a figure with no exact amount behind it
+ * (#5194's scope).
  */
 export function salesChartFormat(money: SalesMoney): {
   rate: number | null
@@ -212,56 +216,153 @@ export function salesChartFormat(money: SalesMoney): {
   }
 }
 
-/** One atomic amount as text, in the display currency's mode. */
+/** One atomic amount as text, in the display currency's mode, by the one rule (#5193). */
 export function salesAmountText(raw: string, money: SalesMoney): string {
-  return salesNumberText(usdcOf(raw), money)
+  return amountTextAt(raw, money, amountDecimals(raw, money))
 }
 
 /**
  * A total or detail figure as text: "≈" prefixed where the conversion changes
  * the number, as the budget caption prints it (`lib/budget-caption.ts`).
+ *
+ * This is the 2026-10-22 rule — two decimals, four under half a cent
+ * (`formatFiatDisplay`) — NOT the one rule: it is what the average sale reads
+ * (#5193 item 6, the one named exception to the single-payment rule) and what
+ * every figure with no exact amount behind it keeps until #5194.
  */
 export function salesTotalText(raw: string, money: SalesMoney, kind: 'total' | 'detail' = 'total'): string {
-  return `${salesApprox(money, kind) ? '≈' : ''}${salesAmountText(raw, money)}`
+  return `${salesApprox(money, kind) ? '≈' : ''}${displayAmountText(raw, money)}`
 }
+
+// ── The one precision decision (epic #5192, #5193) ──────────────────────────
+
+/** The two decimal counts the one rule allows: two by default, four when needed. */
+export type AmountDecimals = 2 | 4
 
 /** One cent of USDC in atomic units. */
 const USDC_CENT_ATOMIC = 10n ** BigInt(USDC_DECIMALS - 2)
 
+/** Four decimals of USDC in atomic units — the finest figure the rule prints. */
+const USDC_FOURTH_ATOMIC = 10n ** BigInt(USDC_DECIMALS - 4)
+
+/** Half of `USDC_FOURTH_ATOMIC` — 0.00005 USDC, the floor below which a figure reads "<0.0001". */
+const USDC_FLOOR_ATOMIC = USDC_FOURTH_ATOMIC / 2n
+
+/** An atomic amount as a bigint; a malformed string reads as zero. */
+function atomicOf(raw: string): bigint {
+  try {
+    return BigInt(raw || '0')
+  } catch {
+    return 0n
+  }
+}
+
+/** A human USDC figure back to its atomic string, for the one decision. */
+function atomicOfHuman(human: number): string {
+  return String(Math.round(human * 10 ** USDC_DECIMALS))
+}
+
 /**
- * #5088 (owner decision 3, 2026-11-25): a revenue SUM must not round its
- * sub-cent part away. "$0.01" for 0.0135 USDC hid a quarter of the revenue
- * while its parts read "$0.0035" and "$0.01". The reads carry sums, not their
- * payments, so the sum's remainder below a whole USDC cent is the signal:
- * - unconverted ($ at the USDC peg, or USDC mode): any remainder shows 4
- *   decimals, so $ and USDC agree and 6 x 0.001 reads $0.0060, not $0.01;
- * - a converted currency ("≈"): only a remainder under half a cent there
- *   (`isSubCent`), so a figure struck at today's rate does not claim 4
- *   decimals of precision it does not have.
- * `formatFiatDisplay` and its threshold are untouched: a single amount and
- * every figure outside these Sales and Analytics revenue sums keep the
- * 2026-10-22 rule (`docs/product/design-system.md`).
+ * The ONE precision decision (epic #5192, #5193): does this atomic amount need
+ * four decimals, or two?
+ *
+ * - judged on the MAGNITUDE, so a negative figure follows the same rule;
+ * - judged on the amount ROUNDED DOWN TO FOUR DECIMALS (settled detail
+ *   2026-12-09, direction fixed by the owner on 2026-12-10: "yes round down if
+ *   needed on the 4 decimals"), so 1.00001 reads `$1.00`, not `$1.0000`;
+ * - unconverted (`$` at the USDC peg, or USDC mode): four when that rounded
+ *   amount is not a whole USDC cent — 0.018, 0.0135 and 1.2345 do, 1.56 and
+ *   0.03 do not;
+ * - converted ("≈"): four only when the sub-cent remainder, converted, is
+ *   under half a cent (`isSubCent`), so a figure struck at today's rate never
+ *   claims precision it lacks (#5088's rule, kept);
+ * - a non-zero amount under 0.00005 needs four: it reads the floor string,
+ *   never `$0.00`.
+ *
+ * `rate` is the display rate (`salesRate`): null or 1 means the figure is
+ * struck in USDC itself.
  */
-export function salesSumNeedsFourDecimals(raw: string, money: SalesMoney): boolean {
-  const remainder = BigInt(raw || '0') % USDC_CENT_ATOMIC
+function atomicNeedsFourDecimals(raw: string, rate: number | null): boolean {
+  const value = atomicOf(raw)
+  const magnitude = value < 0n ? -value : value
+  if (magnitude === 0n) return false
+  if (magnitude < USDC_FLOOR_ATOMIC) return true
+  // Round DOWN to four decimals, on the magnitude.
+  const rounded = (magnitude / USDC_FOURTH_ATOMIC) * USDC_FOURTH_ATOMIC
+  const remainder = rounded % USDC_CENT_ATOMIC
   if (remainder === 0n) return false
-  const rate = salesRate(money)
   if (rate === null || rate === 1) return true
   return isSubCent((Number(remainder) / 10 ** USDC_DECIMALS) * rate)
 }
 
-/** A revenue sum as text (#5088): `salesAmountText`, with 4 decimals when its sub-cent part needs them. */
-export function salesSumAmountText(raw: string, money: SalesMoney): string {
+/**
+ * The one precision decision, for ONE atomic amount or for a SET of them (a
+ * table's column): four when any of them needs four, so the column's decimal
+ * points line up; two otherwise. Every surface that knows the exact amount
+ * asks this — `salesAmountText`, `salesSumAmountText`, `tokenText` and the
+ * breakdown card's Revenue column.
+ */
+export function amountDecimals(raw: string | readonly string[], money: SalesMoney): AmountDecimals {
+  const raws = typeof raw === 'string' ? [raw] : raw
+  const rate = salesRate(money)
+  return raws.some((value) => atomicNeedsFourDecimals(value, rate)) ? 4 : 2
+}
+
+/** A figure in USDC at an explicit decimal count, with the "<0.0001" floor. */
+function tokenTextAt(human: number, digits: AmountDecimals): string {
+  if (human !== 0 && Math.abs(human) < 0.00005) return `${human < 0 ? '-' : ''}<0.0001 USDC`
+  return `${new Intl.NumberFormat('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(human)} USDC`
+}
+
+/** A figure at an explicit decimal count, in the display currency's mode. */
+function amountTextAt(raw: string, money: SalesMoney, digits: AmountDecimals): string {
+  const value = atomicOf(raw)
+  const magnitude = value < 0n ? -value : value
+  // Round DOWN to four decimals (owner decision 2026-12-10): a figure never
+  // reads higher than it is, and the decision above judged this same amount.
+  // A figure under the floor keeps its own magnitude, so it still reads the
+  // floor string rather than 0.00.
+  const shown = magnitude < USDC_FLOOR_ATOMIC ? magnitude : (magnitude / USDC_FOURTH_ATOMIC) * USDC_FOURTH_ATOMIC
+  const human = Number(shown) / 10 ** USDC_DECIMALS
+  const signed = value < 0n ? -human : human
+  const fiat = salesFiatAmount(signed, money)
+  return fiat === null ? tokenTextAt(signed, digits) : formatFiatAt(fiat, money.currency, digits)
+}
+
+/** The 2026-10-22 rule: two decimals, four under half a cent (`formatFiatDisplay`). */
+function displayAmountText(raw: string, money: SalesMoney): string {
   const human = usdcOf(raw)
   const fiat = salesFiatAmount(human, money)
-  // Already a sub-cent figure (or a whole-cent sum): the ordinary rule shows it,
-  // with its "<0.0001" floor.
-  if (!salesSumNeedsFourDecimals(raw, money) || (fiat === null ? Math.abs(human) < 0.01 : isSubCent(fiat))) {
-    return salesAmountText(raw, money)
-  }
-  const digits = { minimumFractionDigits: 4, maximumFractionDigits: 4 }
-  if (fiat === null) return `${new Intl.NumberFormat('en-US', digits).format(human)} USDC`
-  return new Intl.NumberFormat(currencyLocale(money.currency), { style: 'currency', currency: money.currency, ...digits }).format(fiat)
+  if (fiat !== null) return formatFiatDisplay(fiat, money.currency)
+  // USDC mode: four decimals under a cent, as `tokenText` read before #5193.
+  return tokenTextAt(human, human !== 0 && Math.abs(human) < 0.01 ? 4 : 2)
+}
+
+/**
+ * A Revenue column's figures (#5193): ONE decision for the column, then each
+ * value at it — four decimals for every line when any line needs them, so the
+ * decimal points line up; a value under the floor still reads "<$0.0001".
+ */
+export function salesColumnTexts(raws: readonly string[], money: SalesMoney): string[] {
+  const digits = amountDecimals(raws, money)
+  return raws.map((raw) => amountTextAt(raw, money, digits))
+}
+
+/**
+ * Whether a revenue sum needs four decimals (#5088): the one decision, asked
+ * of one amount. Kept as the name the sums read by.
+ */
+export function salesSumNeedsFourDecimals(raw: string, money: SalesMoney): boolean {
+  return amountDecimals(raw, money) === 4
+}
+
+/**
+ * A revenue sum as text (#5088, #5193): the same rule as a single amount — a
+ * sum is judged on its own atomic amount, so 0.0135 reads `$0.0135`, six
+ * 0.001 payments read `$0.0060`, and 0.30 + 0.20 still reads `$0.50`.
+ */
+export function salesSumAmountText(raw: string, money: SalesMoney): string {
+  return salesAmountText(raw, money)
 }
 
 /** A revenue sum as a total (#5088): `salesTotalText`'s "≈" with `salesSumAmountText`'s decimals. */
@@ -420,13 +521,15 @@ export function plural(count: number, noun: string): string {
  * Analytics Revenue side's By product card (#4901) and, through
  * `productTableRows`, the Sales Products table's Revenue and Sales cells
  * (#5188) — so the two pages cannot disagree about what a product line says.
+ * Each line carries its atomic revenue; the card decides the column's decimals
+ * (#5193).
  */
-export function productLines(summary: SalesSummary, money: SalesMoney): BreakdownLine[] {
+export function productLines(summary: SalesSummary): BreakdownLine[] {
   const lines: BreakdownLine[] = summary.by_product.map((product) => ({
     key: `product:${product.product_id}`,
     name: product.label,
     detail: product.product_id !== product.label ? product.product_id : undefined,
-    revenue: salesSumAmountText(product.amount_raw, money),
+    revenueRaw: product.amount_raw,
     count: product.sales,
   }))
   const other = summary.by_product_other
@@ -435,7 +538,7 @@ export function productLines(summary: SalesSummary, money: SalesMoney): Breakdow
       key: 'product:other',
       name: 'Other',
       detail: plural(other.products, 'product'),
-      revenue: salesSumAmountText(other.amount_raw, money),
+      revenueRaw: other.amount_raw,
       count: other.sales,
     })
   }
@@ -444,7 +547,7 @@ export function productLines(summary: SalesSummary, money: SalesMoney): Breakdow
       key: 'product:none',
       name: 'No product',
       detail: 'Paid, but your seller sent no sale record',
-      revenue: salesSumAmountText(summary.without_product.amount_raw, money),
+      revenueRaw: summary.without_product.amount_raw,
       count: summary.without_product.count,
       muted: true,
       countNoun: 'payment',
@@ -467,7 +570,7 @@ export interface ProductTableRow {
   productId?: string
   /** Its place in the seller's list: a table that keeps list order sorts by it. */
   listIndex?: number
-  /** Revenue as `productLines` formats it; null reads "—" (no answer, or folded into "Other"). */
+  /** Revenue, formatted by the Revenue column's ONE decision (#5193); null reads "—" (no answer, or folded into "Other"). */
   revenue: string | null
   /** Sales (payments on the "No product" line); null reads "—". */
   count: number | null
@@ -511,14 +614,17 @@ export function productTableRows(
       muted: false,
     }))
   }
-  const lines = new Map(productLines(summary, money).map((line) => [line.key, line]))
+  const lines = new Map(productLines(summary).map((line) => [line.key, line]))
   const sold = new Map(summary.by_product.map((line) => [line.product_id, line]))
   const folded = summary.by_product_other.products > 0
   const listedIds = new Set(listed.map((product) => product.product_id))
 
-  const withSales: Array<{ row: ProductTableRow; amount: bigint }> = []
-  const foldedIntoOther: ProductTableRow[] = []
-  const withoutSales: ProductTableRow[] = []
+  // The rows carry their ATOMIC revenue until the column's decimals are
+  // decided below (#5193).
+  type RawRow = Omit<ProductTableRow, 'revenue'> & { revenueRaw: string | null }
+  const withSales: Array<{ row: RawRow; amount: bigint }> = []
+  const foldedIntoOther: RawRow[] = []
+  const withoutSales: RawRow[] = []
   listed.forEach((product, listIndex) => {
     const base = {
       key: `listed:${product.product_id}`,
@@ -534,11 +640,11 @@ export function productTableRows(
     const line = lines.get(`product:${product.product_id}`)
     const entry = sold.get(product.product_id)
     if (line && entry) {
-      withSales.push({ row: { ...base, revenue: line.revenue, count: line.count }, amount: BigInt(entry.amount_raw || '0') })
+      withSales.push({ row: { ...base, revenueRaw: line.revenueRaw, count: line.count }, amount: BigInt(entry.amount_raw || '0') })
     } else if (folded) {
-      foldedIntoOther.push({ ...base, revenue: null, count: null })
+      foldedIntoOther.push({ ...base, revenueRaw: null, count: null })
     } else {
-      withoutSales.push({ ...base, revenue: salesSumAmountText('0', money), count: 0 })
+      withoutSales.push({ ...base, revenueRaw: '0', count: 0 })
     }
   })
   for (const entry of summary.by_product) {
@@ -552,7 +658,7 @@ export function productTableRows(
         name: line.name,
         detail: typeof line.detail === 'string' ? line.detail : undefined,
         productId: entry.product_id,
-        revenue: line.revenue,
+        revenueRaw: line.revenueRaw,
         count: line.count,
         countNoun: 'sale',
         muted: false,
@@ -562,7 +668,7 @@ export function productTableRows(
   }
   withSales.sort((a, b) => (a.amount === b.amount ? 0 : a.amount > b.amount ? -1 : 1))
 
-  const tail: ProductTableRow[] = []
+  const tail: RawRow[] = []
   for (const key of ['product:other', 'product:none']) {
     const line = lines.get(key)
     if (!line) continue
@@ -571,13 +677,25 @@ export function productTableRows(
       kind: key === 'product:other' ? 'other' : 'none',
       name: line.name,
       detail: typeof line.detail === 'string' ? line.detail : undefined,
-      revenue: line.revenue,
+      revenueRaw: line.revenueRaw,
       count: line.count,
       countNoun: line.countNoun === 'payment' ? 'payment' : 'sale',
       muted: true,
     })
   }
-  return [...withSales.map((entry) => entry.row), ...foldedIntoOther, ...withoutSales, ...tail]
+  const rows = [...withSales.map((entry) => entry.row), ...foldedIntoOther, ...withoutSales, ...tail]
+  // #5193: ONE precision decision for the Revenue column — four decimals for
+  // every row when any row needs them, so the decimal points line up. A row
+  // with no answer ("—") takes no part in the decision.
+  const texts = salesColumnTexts(
+    rows.map((row) => row.revenueRaw).filter((value): value is string => value !== null),
+    money,
+  )
+  let next = 0
+  return rows.map(({ revenueRaw, ...row }) => ({
+    ...row,
+    revenue: revenueRaw === null ? null : texts[next++],
+  }))
 }
 
 /**
@@ -835,8 +953,8 @@ export type SalesKey = ApiSchema<'MerchantKey'>
 /**
  * A product's price in USDC, exact: every decimal the atomic amount has (at
  * most six), trailing zeros dropped, never fewer than two. Products is a token
- * surface — the ledger rounds a $0.018 call to $0.02, and this is where the
- * exact figure is.
+ * surface — the ledger's two-or-four rule stops at four decimals ($0.0180),
+ * and this is where the exact figure is.
  */
 export function usdcExactText(atomic: string): string {
   let raw: bigint

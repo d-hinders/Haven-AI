@@ -86,6 +86,26 @@ describe('Amount (#853)', () => {
     const el = renderAmount({ value: '1.5', direction: 'out' })
     expect(el.textContent).toBe('-1.5')
   })
+
+  // #5193: a caller that formats the figure itself (the Sales payment panel)
+  // still needs the mark, and it must be a CHILD of the figure span so it
+  // inherits the figure's size and tone. A bare sibling span renders at the
+  // inherited body size in default ink — the regression this pins.
+  it('draws ≈ inside the figure span in token mode, before the sign (#5193)', () => {
+    const el = renderAmount({ value: '4.20', direction: 'in', size: 'lg', approx: true })
+    expect(el.textContent).toBe('\u2248 +4.20')
+    const mark = el.querySelector('span')!
+    expect(mark.getAttribute('title')).toBe("Converted at today's rate")
+    // The mark's parent IS the figure span — the one carrying size and tone.
+    expect(mark.parentElement).toBe(el)
+    expect(el.className).toContain('text-2xl')
+    expect(el.className).toContain('text-[var(--v2-success)]')
+  })
+
+  it('omits the mark in token mode unless approx is passed', () => {
+    expect(renderAmount({ value: '4.20', direction: 'in' }).textContent).toBe('+4.20')
+    expect(renderAmount({ value: '4.20', direction: 'in' }).querySelector('span')).toBeNull()
+  })
 })
 
 /**
@@ -136,6 +156,8 @@ describe('Amount — currency mode (#3805)', () => {
     expect(el.className).toContain('text-[var(--v2-ink-3)]')
     // No sign on an unknown: the state is "no valuation", not a signed zero.
     expect(el.textContent).not.toContain('-')
+    // Nor a mark: "≈ —" would claim a conversion that did not happen (#5193).
+    expect(renderAmount({ amount: null, currency: 'SEK', approx: true }).textContent).toBe('\u2014')
   })
 
   it('renders — for a non-finite value too', () => {

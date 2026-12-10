@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { X402PaymentOption, X402PaymentRequired, X402Quote } from './types.js'
 import { buildX402Quote } from './x402-protocol.js'
 import {
@@ -110,14 +110,16 @@ describe('#5205 x402 options on the agent chain', () => {
     expect(pr.accepts).toHaveLength(2)
   })
 
-  it('a narrowed quote keeps a key the caller supplied and re-derives a derived one', () => {
-    const accepts = [option('eip155:8453'), option('eip155:84532')]
-    const request = { url: 'https://merchant.test/paid', method: 'GET', headers: [] as [string, string][] }
-    const supplied = buildX402Quote(challenge(accepts), request, 'caller-key-5205')
-    expect(x402QuoteForChain(supplied, 84532)?.idempotencyKey).toBe('caller-key-5205')
-    const derived = quote(accepts)
-    const narrowed = x402QuoteForChain(derived, 84532)
-    expect(narrowed?.idempotencyKey).not.toBe(derived.idempotencyKey)
-    expect(narrowed?.idempotencyKey).toBe(quote([option('eip155:84532')]).idempotencyKey)
+  it('a narrowed quote keeps a key only when the caller passes it; otherwise the key is derived from the narrowed challenge', () => {
+    vi.useFakeTimers({ now: new Date('2026-12-10T10:02:00.000Z') })
+    try {
+      const derived = quote([option('eip155:8453'), option('eip155:84532')])
+      expect(x402QuoteForChain(derived, 84532, 'caller-key-5205')?.idempotencyKey).toBe('caller-key-5205')
+      const narrowed = x402QuoteForChain(derived, 84532)
+      expect(narrowed?.idempotencyKey).not.toBe(derived.idempotencyKey)
+      expect(narrowed?.idempotencyKey).toBe(quote([option('eip155:84532')]).idempotencyKey)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

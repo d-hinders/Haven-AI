@@ -123,4 +123,14 @@ describe('#5205 the merchant header is built for the entry on the funded network
     if (refused.success) throw new Error('expected a failure payload')
     expect(refused.message).toMatch(/does not match the funded intent/)
   })
+
+  it('a challenge with no accepts array is refused cleanly, not thrown', async () => {
+    const { handlers, binding } = await signFundingLeg(SEPOLIA_ENTRY, 84532)
+    const refused = await handlers.haven_x402_sign_header({
+      payment_required: { x402Version: 2, resource: { url: 'https://merchant.test/paid' } },
+      x402_binding: binding,
+    })
+    if (refused.success) throw new Error('expected a failure payload')
+    expect(refused.message).toMatch(/No compatible payment option/)
+  })
 })

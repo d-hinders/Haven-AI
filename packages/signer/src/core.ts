@@ -468,12 +468,15 @@ export function createEdgeSigner(
       // then refused, after the funding leg had already moved funds on the
       // decomposed path. When no entry names the funded network the whole list
       // is selected from as before, so the refusals below keep their meaning.
-      const onFundedNetwork = paymentRequired.accepts.filter(
+      // `accepts` is read defensively: the tool schema admits any object, and a
+      // challenge without the array must reach the refusal below, not throw.
+      const offered = Array.isArray(paymentRequired.accepts) ? paymentRequired.accepts : []
+      const onFundedNetwork = offered.filter(
         (candidate) =>
           candidate !== null && typeof candidate === 'object' && candidate.network === expected.network,
       )
       const option = selectStandardPaymentOption(
-        onFundedNetwork.length > 0 ? onFundedNetwork : paymentRequired.accepts,
+        onFundedNetwork.length > 0 ? onFundedNetwork : offered,
       )
       if (!option) {
         throw new HavenApiError(

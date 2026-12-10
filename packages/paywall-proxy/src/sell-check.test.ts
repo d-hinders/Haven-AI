@@ -447,6 +447,30 @@ describe('the check\'s bounds (#5184)', () => {
     expect(checks(h)).toHaveLength(1)
   })
 
+  it('counts one refused unpaid request once in unpaid_traffic, never twice', async () => {
+    // A window that never closes on its own: the line is written when the proxy
+    // stops, so the whole test's answers land in one line.
+    const harness = await startHarness({
+      products: [CREDITS],
+      upstreamRoutes: { [checkPath('acme')]: SELL },
+      overrides: {
+        limits: { sellCheckPerMinute: 1, sellCheckBurst: 1 },
+        unpaidTraceWindowMs: 3_600_000,
+      },
+    })
+    try {
+      expect((await post(harness.base, soldPath('acme'))).status).toBe(402)
+      expect((await post(harness.base, soldPath('acme'))).status).toBe(429)
+    } finally {
+      await harness.stop()
+    }
+    const traces = harness.logs.filter((line) => line.event === 'unpaid_traffic')
+    expect(traces).toHaveLength(1)
+    // One 429, counted once: the merchant's counter is the rate the proxy
+    // actually answered, and the README and §12 both document it as that.
+    expect(traces[0]).toMatchObject({ rate_limited: { sell_check_per_address: 1 } })
+  })
+
   it('draws a paid request\'s check from its own allowance, counted per payment and never per address', async () => {
     h = await startHarness({
       products: [CREDITS],

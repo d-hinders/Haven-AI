@@ -512,13 +512,14 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
     const limiter = paid ? sellCheckPaidLimiter : sellCheckUnpaidLimiter
     const wait = limiter.take(allowanceKey)
     if (wait !== null) {
-      if (!paid) trace.rateLimited('sell_check_per_address')
+      // The 429 is counted once, by `sellCheckLimited`, which is the single
+      // place that writes the answer: counting here as well would report twice
+      // the rate the merchant actually answered.
       return { kind: 'limited', retryAfter: wait }
     }
     const permit = (paid ? sellCheckPaidGate : sellCheckUnpaidGate).tryAcquire()
     if (!permit) {
       // At capacity is "ask again later", never "the merchant cannot answer".
-      if (!paid) trace.rateLimited('sell_check_per_address')
       return { kind: 'limited', retryAfter: 1 }
     }
     const controller = new AbortController()

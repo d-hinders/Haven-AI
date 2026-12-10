@@ -1228,7 +1228,8 @@ export function createPlainHttpX402Handlers(
       // #3739: the mode is selected by whether payment_required is present.
       // Absent → REQUEST MODE: this handler probes the request itself and
       // builds the payment from the 402 it fetched. Present → today's
-      // payment_required mode, byte-for-byte below.
+      // payment_required mode below (narrowed to the agent's chain since
+      // #5205, like request mode).
       const requestMode = args.payment_required === undefined
       let payReq: X402PaymentRequired | null = null
       if (!requestMode) {

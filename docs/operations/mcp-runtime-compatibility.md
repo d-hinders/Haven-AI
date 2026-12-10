@@ -23,6 +23,7 @@ covers:
   - packages/sdk/src/account-reads.ts
   - packages/sdk/src/agent-guidance.ts
   - packages/sdk/src/client.ts
+  - packages/sdk/src/x402-chain.ts
   - packages/sdk/src/node-version.ts
   - packages/sdk/src/connector-channel.ts
   - packages/sdk/src/mcp-merchant-transport.ts
@@ -809,11 +810,13 @@ shape: two new failure `code`s on the standard envelope,
 failed and the challenge spans two payable chains). `haven_quote_x402` answers
 both as a quote stop instead (`safe_to_continue: false`, no next tool, no
 prefilled cap), with the code in a new `quote_stop_cause` field and no
-`payment_required`. The challenge stored with a hosted payment carries only
-entries on the agent's chain. No tool argument changed, no capability
+`payment_required`. When the agent was read, the challenge sent to
+`POST /x402` and stored with a hosted payment carries only entries on the
+agent's chain; when the read failed and the merchant's payable entries are all
+on one chain, it is passed on unchanged, as before. No tool argument changed, no capability
 handshake, and the Supported Runtime Manifest table is untouched. A signer
-from before #5205 builds the right header for a hosted payment because of the
-narrowed stored challenge; a signer with #5205 also selects the entry on the
+from before #5205 builds the right header for a hosted payment because its
+positional selection lands on the agent-chain entry of the stored challenge; a signer with #5205 also selects the entry on the
 funded network itself. **Local skew:** the published local `@haven_ai/mcp`
 tools and the SDK client's own pay methods still select the first payable
 entry by position, so on a multi-network challenge whose first entry is on the

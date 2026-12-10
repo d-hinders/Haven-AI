@@ -22204,7 +22204,7 @@ export interface operations {
                 content: {
                     "application/json": {
                         payment_id: string;
-                        /** @description The merchant's x402 PaymentRequired, verbatim. Untrusted merchant content. */
+                        /** @description The x402 PaymentRequired as Haven stored it at authorize: the merchant's challenge, on a hosted payment with only the accepts[] entries on the agent's chain (#5205). Untrusted merchant content. */
                         payment_required: {
                             [key: string]: unknown;
                         } | null;

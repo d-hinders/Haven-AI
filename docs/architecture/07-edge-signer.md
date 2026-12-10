@@ -121,7 +121,8 @@ The edge signer ships as **`@haven_ai/signer`** in two layers:
      authorization's nonce is not the library's random draw: the signer
      overwrites it with `deriveX402PaymentNonce(expected.paymentId)` on the
      unsigned payload `preparePaymentHeader` built, then lets the library's
-     signPaymentHeader` sign it (`packages/signer/src/core.ts:496-503`). That
+     signPaymentHeader` sign it (the `deriveX402PaymentNonce(expected.paymentId)`
+     overwrite in `buildX402PaymentHeader`, `packages/signer/src/core.ts`). That
      ties the merchant's on-chain `AuthorizationUsed(delegate, nonce)` to the
      Haven payment, so the backend's settlement sweeper can attribute a
      settlement the agent never reported

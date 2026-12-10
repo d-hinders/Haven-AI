@@ -428,7 +428,9 @@ for example, an invoice carrying an \`x402_payment_url\` to POST with its
   When it returns \`safe_to_continue: false\` — the amount exceeds the budget, the
   price does not match what you expected, or the price could not be compared at
   all (\`price_comparison_made: false\`; follow its \`next_action\` — re-quote once
-  when the agent read failed, otherwise stop) — it prefills no cap and names no
+  when the agent read failed, otherwise stop), or the merchant offers no payment
+  option on your account's network (\`quote_stop_cause\`; re-quote once when it is
+  \`X402_AGENT_CHAIN_UNKNOWN\`, otherwise stop) — it prefills no cap and names no
   next tool: stop and tell the user. If the x402 challenge itself is wrong (a
   price wildly off the invoice) and NOTHING has been paid via x402, the
   invoice's own deposit address MAY be an alternative, but only with the

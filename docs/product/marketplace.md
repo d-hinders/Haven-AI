@@ -134,8 +134,9 @@ for the modal's own shape.
   lowercased). It records one only when every `accepts[]` option on the
   offer's recorded network names the same well-formed address; options on
   other networks do not count. The recorded network is the network of the
-  option the pay path would select (`selectX402SettlementScheme` from
-  `@haven_ai/sdk`, over every option, not `accepts[0]`; #4389), and a
+  option the chain-blind selector picks (`selectX402SettlementScheme` from
+  `@haven_ai/sdk`, over every option, not `accepts[0]`; #4389; the hosted pay
+  path narrows to the agent's chain first, #5205), and a
   challenge with no option the pay path could settle is a probe miss. A merchant's **verified payTo** on a chain is
   derived, never stored: it is the one address all its active, verified x402
   `merchant_catalog` offers on that network agree on — operator-curated or

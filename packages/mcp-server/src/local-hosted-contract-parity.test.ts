@@ -170,10 +170,10 @@ const PARITY_MANIFEST: Record<string, PairManifest> = {
     },
     legacyRefused: { idempotencyKey: LEGACY_IDEMPOTENCY_KEY },
     description: {
-      local: '4bdcbaf93f4d',
+      local: '71ef42467602',
       hosted: '86b932e45565',
       reason:
-        'Each text names its own follow-up: the local quote is the input to haven_pay_x402_quote, the hosted one returns a next step restating the request with a cap. Both now say Haven is read for the agent (and, hosted, its budget) rather than "not contacted" (#4830).',
+        'Each text names its own follow-up: the local quote is the input to haven_pay_x402_quote, the hosted one returns a next step restating the request with a cap. Both now say Haven is read for the agent (and, hosted, its budget) rather than "not contacted" (#4830). #5207: the local text also says the agent is read when the merchant offers options on more than one network, because the local quote now narrows to the agent\'s chain; the hosted text already carried that rule from #5205.',
     },
   },
   'haven_pay_x402_quote↔haven_pay_x402_quote': {

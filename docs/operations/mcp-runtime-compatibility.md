@@ -817,10 +817,22 @@ on one chain, it is passed on unchanged, as before. No tool argument changed, no
 handshake, and the Supported Runtime Manifest table is untouched. A signer
 from before #5205 builds the right header for a hosted payment because its
 positional selection lands on the agent-chain entry of the stored challenge; a signer with #5205 also selects the entry on the
-funded network itself. **Local skew:** the published local `@haven_ai/mcp`
-tools and the SDK client's own pay methods still select the first payable
-entry by position, so on a multi-network challenge whose first entry is on the
-other chain they still end in the backend's network refusal.
+funded network itself.
+
+Since #5207 there is no local skew left on this rule. The published local
+`@haven_ai/mcp` tools and the SDK client's own pay methods (`fetch`,
+`payX402Quote`, `authorizeX402`, `createX402Intent`, `prepareX402Erc7710`,
+`settleX402Erc7710`, `resumeAuthorizedX402`, `resumeX402Payment`) narrow the
+same way, and the decision — the narrowing helpers, the two refusal codes and
+the refusal text — lives once in `packages/sdk/src/x402-chain.ts`, which all
+three surfaces import; the hosted `cap-price.ts` functions are thin wrappers
+that re-shape the typed refusal into a `HostedToolError`. The local
+`haven_quote_x402` answers the two codes on the standard envelope rather than
+as a quote stop, and reads the agent for the chain decision only when the
+challenge spans more than one payable chain (a single-network challenge makes
+no read, exactly as before). A resume narrows by the FUNDED payment's chain,
+never by an agent read: the money has already moved, so the payment's own
+`chainId` is the only authority on which entry its header may be built from.
 
 Another deliberate local/hosted skew, same shape as the one above: this is
 response shaping specific to the hosted capability modules

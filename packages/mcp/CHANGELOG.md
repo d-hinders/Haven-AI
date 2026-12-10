@@ -15,6 +15,10 @@ required") is refused — reword to "no update needed", or quote it in a code sp
 
 ## Unreleased
 
+### Fixed
+
+- **The local quote and pay tools select the merchant's option on the agent's chain (#5207).** `haven_quote_x402` and the pay tools used to select the first payable `accepts` entry by position, so a merchant offering Base and Base Sepolia with the other chain's entry first was quoted and paid on the wrong network and refused by the backend at authorize. `haven_quote_x402` now narrows the quote to the agent's chain, reusing the agent read it already makes for a stated `expected_amount` so the price comparison and the chain decision can never disagree; the pay tools inherit the narrowing through the SDK's `payX402Quote`. The agent is read only when the challenge spans more than one payable chain, so a single-network challenge makes no new request and is quoted exactly as before. Two new failure codes on the standard envelope, the SDK's own: `X402_NO_OPTION_ON_AGENT_CHAIN` (400, `stop_and_tell_user`, no next tool) and `X402_AGENT_CHAIN_UNKNOWN` (503, one re-call of the same tool with the same arguments, no next tool). The `haven_quote_x402` description now says Haven is read for the agent when `expected_amount` is stated **or** when the merchant offers payment options on more than one network. No input, tool name or signer surface changes. **This ships with the next `@haven_ai/mcp` release**; `@haven_ai/mcp` pins the SDK exactly, so local users get the fix with that release. No update needed.
+
 ## 0.15.0-alpha.0 — 2026-11-26
 
 ### Added

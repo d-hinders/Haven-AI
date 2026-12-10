@@ -2295,21 +2295,28 @@ Read this before the mechanism below, because the table describes how a client
 > bridge otherwise.
 
 **The rule is decided among the merchant's options on the agent's chain
-(#5205).** A 402 can offer more than one network; the SDK selectors are
-positional and take no chain, so the hosted quote and pay tools narrow
-`accepts` to the agent's chain before anything is selected, capped, stored or
-passed on (`challengeOnAgentChain` / `quoteOnAgentChain` in
-`packages/mcp-server/src/tools/support/cap-price.ts`, over
-`packages/sdk/src/x402-chain.ts`). When the agent was read, the challenge sent
-to `POST /x402` and stored with the payment carries only entries on the
-agent's chain, which is what a signer re-selecting by position reads. When the
-read failed and the merchant's payable entries are all on one chain, the
-challenge is passed on unchanged, as before #5205: the backend's network check
-still decides, and a positional selection still lands on that chain's entry.
-A merchant with no payable option on the agent's chain is a stop or a refusal
-at the quote and a refusal at pay, before any intent;
-another chain's erc7710 entry is never preferred over a standard entry on the
-agent's own chain.
+(#5205, #5207).** A 402 can offer more than one network; the SDK selectors are
+positional and take no chain, so every surface narrows `accepts` to the agent's
+chain before anything is selected, capped, stored or passed on
+(`challengeOnAgentChain` / `quoteOnAgentChain` in
+`packages/sdk/src/x402-chain.ts`). #5205 narrowed the hosted quote and pay
+tools; #5207 moved the decision itself into the SDK and narrowed the published
+local `@haven_ai/mcp` tools and the SDK client's own pay methods (`fetch`,
+`payX402Quote`, `authorizeX402`, `createX402Intent`, `prepareX402Erc7710`,
+`settleX402Erc7710`, `resumeAuthorizedX402`, `resumeX402Payment`) the same way,
+so the hosted `cap-price.ts` functions are now thin wrappers over the one copy.
+When the agent was read, the challenge sent to `POST /x402` and stored with the
+payment carries only entries on the agent's chain, which is what a signer
+re-selecting by position reads. When the read failed and the merchant's payable
+entries are all on one chain, the challenge is passed on unchanged, as before
+#5205: the backend's network check still decides, and a positional selection
+still lands on that chain's entry. A merchant with no payable option on the
+agent's chain is a stop or a refusal at the quote and a refusal at pay, before
+any intent; another chain's erc7710 entry is never preferred over a standard
+entry on the agent's own chain. A resume narrows by the FUNDED payment's chain
+(`status.chainId`), never by an agent read — the money has already moved, so
+the payment's own chain is the only authority on which entry its header may be
+built from.
 
 The reason is structural: erc7710 has no funding leg, so the stranded-delegate-
 funds class ([#713](https://github.com/d-hinders/Haven-AI/issues/713) — hot

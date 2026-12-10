@@ -12,9 +12,11 @@ import type {
   X402PaymentRequired,
 } from './types.js'
 import {
+  selectErc7710PaymentOption,
   selectX402SettlementScheme,
   x402AuthorizationAmount,
 } from './x402.js'
+import { challengeOnAgentChain, x402PayableChainIds } from './x402-chain.js'
 import { chainIdForNetwork, type SettlementChildExpectation } from './settlement-child.js'
 
 /**
@@ -53,7 +55,7 @@ export type DataSigner = (
   signData: SignData,
   settlementExpectation?: SettlementChildExpectation,
 ) => Promise<string>
-export type RailReader = () => Promise<{ executionRail?: string }>
+export type RailReader = () => Promise<{ executionRail?: string; chainId?: number }>
 
 export interface X402Erc7710Options {
   /** Required only by `settle()`, which signs in-process. */
@@ -75,6 +77,22 @@ export class X402Erc7710 {
     this.post = options.post
     this.signForData = options.signForData
     this.getAgent = options.getAgent
+  }
+
+  /**
+   * #5207: the account record, or `undefined` when the read failed.
+   *
+   * The chain decision treats "not read" and "read, but no numeric chain" (an
+   * older backend) as the same unknown case, so a failed read here is not an
+   * error to propagate — it is the input that makes the decision refuse rather
+   * than guess.
+   */
+  private async readAgentForChain(): Promise<{ executionRail?: string; chainId?: number } | undefined> {
+    try {
+      return await this.getAgent()
+    } catch {
+      return undefined
+    }
   }
 
   /**
@@ -200,8 +218,23 @@ export class X402Erc7710 {
     // response — it is a property of the ACCOUNT, so read it rather than let a
     // caller assert it. #1453's selector takes it as input for exactly this
     // reason, and this is the one place that input is sourced from truth.
-    const delegationRail =
-      options.delegationRail ?? (await this.getAgent()).executionRail === 'delegation'
+    //
+    // #5207: the challenge is narrowed to the agent's chain BEFORE the scheme
+    // is selected, so another chain's erc7710 entry is never preferred over a
+    // standard entry the agent can actually pay, and the challenge stored with
+    // the payment carries agent-chain entries only. The chain comes from the
+    // SAME read as the rail when the rail was not asserted; when it was, a
+    // multi-chain challenge still needs the chain, and a failed read there is
+    // the unknown case that refuses rather than guesses.
+    const multiChain = x402PayableChainIds(paymentRequired.accepts).length > 1
+    let agent: { executionRail?: string; chainId?: number } | undefined
+    if (options.delegationRail === undefined) {
+      agent = await this.getAgent()
+    } else if (multiChain) {
+      agent = await this.readAgentForChain()
+    }
+    const delegationRail = options.delegationRail ?? agent?.executionRail === 'delegation'
+    const challenge = multiChain ? challengeOnAgentChain(paymentRequired, agent) : paymentRequired
 
     // Rail first, and BEFORE selection — the two failures have different
     // remedies and the caller needs the one that applies. Checking selection
@@ -216,15 +249,27 @@ export class X402Erc7710 {
       )
     }
 
-    const selection = selectX402SettlementScheme(paymentRequired.accepts, { delegationRail })
+    const selection = selectX402SettlementScheme(challenge.accepts, { delegationRail })
 
     if (!selection || selection.scheme !== 'erc7710') {
       // Never silently reroute to the other scheme (#1454 AC). On a delegation
       // rail the only remaining reason is the merchant, so name that.
+      //
+      // #5207: when the merchant DOES advertise erc7710 but only on another
+      // chain, the narrowing above dropped it — saying "does not advertise an
+      // erc7710 settlement option" would be false, so say what actually
+      // happened.
+      const erc7710OnAnotherChain =
+        multiChain && selectErc7710PaymentOption(paymentRequired.accepts) !== null
       throw new HavenApiError(
-        'This merchant does not advertise an erc7710 settlement option ' +
-          "(no accepts[] entry carries extra.assetTransferMethod: 'erc7710'). " +
-          'Use authorizeX402() for the standard EIP-3009 path.',
+        erc7710OnAnotherChain
+          ? 'This merchant advertises an erc7710 settlement option, but none on the account\'s ' +
+            'network: the only erc7710 entry is on another chain, and an agent pays only on the ' +
+            'network its account is on. No payment intent was created and no funds moved. ' +
+            'Use authorizeX402() for the standard EIP-3009 path.'
+          : 'This merchant does not advertise an erc7710 settlement option ' +
+            "(no accepts[] entry carries extra.assetTransferMethod: 'erc7710'). " +
+            'Use authorizeX402() for the standard EIP-3009 path.',
         400,
       )
     }
@@ -244,8 +289,11 @@ export class X402Erc7710 {
       // spec's extensions-echo MUST. Same ≤64KB guard and omission behaviour
       // as the 3009 path (client.ts): an oversized challenge omits the field
       // rather than failing the payment, and the settle echo then omits too.
-      ...(new TextEncoder().encode(JSON.stringify(paymentRequired)).length <= 65536
-        ? { paymentRequired }
+      // #5207: the NARROWED challenge is what is stored, so the settle handoff
+      // echoes agent-chain entries only and a signer re-selecting by position
+      // lands on the entry this method authorized.
+      ...(new TextEncoder().encode(JSON.stringify(challenge)).length <= 65536
+        ? { paymentRequired: challenge }
         : {}),
       // payTo = the MERCHANT is what selects direct settlement server-side.
       // The explicit settlementScheme must AGREE with that shape (#1360) —

@@ -9,7 +9,7 @@ import { useMerchantCatalogue } from '@/hooks/useMerchantCatalogue'
 import { usePreferences } from '@/hooks/usePreferences'
 import { useSalesPayments } from '@/hooks/useSalesPayments'
 import { resolveChainOrNull } from '@/lib/chains'
-import { SALES_FACET_KEYS, SALES_KINDS, catalogueNeedsAttention, salesDayRange } from '@/lib/sales'
+import { SALES_DEFAULT_PERIOD, SALES_FACET_KEYS, SALES_KINDS, catalogueNeedsAttention, salesDayRange } from '@/lib/sales'
 import { Button } from '@/components/ui/Button'
 import { EmptyState } from '@/components/ui/EmptyState'
 import { PageHeader } from '@/components/ui/PageHeader'
@@ -50,13 +50,16 @@ import { SalesSetupTab } from '@/components/sales/SalesSetupTab'
 const TABS = ['overview', 'products', 'payers', 'setup'] as const
 type SalesTab = (typeof TABS)[number]
 
-const DEFAULT_PERIOD: PeriodValue = { preset: '30d' }
+/**
+ * The page's default period (#5189): presets and custom days, no All time —
+ * the reads take days and the Revenue tile compares against the period before
+ * this one, so the period must be bounded. The value lives in `lib/sales.ts`
+ * because the row links carry it and must omit it exactly when the codec does.
+ */
+const DEFAULT_PERIOD: PeriodValue = SALES_DEFAULT_PERIOD
 
 /**
- * Presets and custom days; no All time — the reads take days and the
- * Revenue tile compares against the period before this one, so the period
- * must be bounded. A module constant: `useListUrlState` re-parses on a new
- * schema identity.
+ * A module constant: `useListUrlState` re-parses on a new schema identity.
  */
 const SALES_URL_SCHEMA: ListUrlSchema = {
   period: { allowAllTime: false, allowCustom: true, defaultValue: DEFAULT_PERIOD },
@@ -234,6 +237,7 @@ function SalesPage({ account }: { account: NonNullable<ReturnType<typeof useMerc
         <SalesProductsTab
           catalogue={catalogue}
           range={range}
+          period={period}
           currency={currency}
           chainId={account.chain_id}
           byProduct={!ever.loading && !firstRun}
@@ -248,6 +252,7 @@ function SalesPage({ account }: { account: NonNullable<ReturnType<typeof useMerc
         ) : (
           <SalesPayersTab
             range={range}
+            period={period}
             currency={currency}
             chainId={account.chain_id}
             firstRun={firstRun}

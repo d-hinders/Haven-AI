@@ -296,6 +296,14 @@ export {
 } from './account-reads.js'
 
 export type { X402PaymentHeaderContext, X402SchemeSelection } from './x402.js'
+// #5205: narrow a challenge or a quote to the paying agent's chain before
+// anything is selected, stored or passed on.
+export {
+  narrowX402PaymentRequiredToChain,
+  x402OptionsOnChain,
+  x402PayableChainIds,
+  x402QuoteForChain,
+} from './x402-chain.js'
 export type { X402Erc7710Settlement } from './types.js'
 
 // #2292: the plain-HTTP merchant-outcome report (HavenClient.reportX402MerchantOutcome).

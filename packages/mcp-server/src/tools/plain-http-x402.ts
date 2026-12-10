@@ -85,9 +85,12 @@ import type { HostedToolHandlers, HostedToolName } from './contracts.js'
 import { parseStrict } from './parsing.js'
 import { delegationAllowanceBlock } from './support/allowance-block.js'
 import {
+  AGENT_CHAIN_REFUSAL_CODES,
   CAP_WARNING_TEXT,
   humanToAtomic,
+  challengeOnAgentChain,
   priceSelectedOption,
+  quoteOnAgentChain,
   quoteWarnings,
   readMaxAmountCap,
 } from './support/cap-price.js'
@@ -934,8 +937,47 @@ export function createPlainHttpX402Handlers(
         (error: unknown) => ({ agent: undefined as HavenAgent | undefined, error }),
       )
       try {
-        const quote: X402Quote = await haven.quoteX402(args.url, init)
+        const fetchedQuote: X402Quote = await haven.quoteX402(args.url, init)
         const { agent, error: agentError } = await agentRead
+        // #5205: the quote is re-described for the AGENT'S chain before any
+        // field is read from it. A merchant that offers Base and Base Sepolia
+        // in one 402 used to be quoted at its FIRST entry whichever chain the
+        // agent is on; the budget pre-check then skipped on the chain
+        // mismatch and the result named the pay tool for a payment the
+        // backend refuses.
+        //
+        // No entry on the agent's chain, or a multi-chain challenge with the
+        // agent unread, is a STOP in this tool's own shape: a quote result
+        // with `safe_to_continue: false`, no next tool and no prefilled cap,
+        // like the over-budget and price-mismatch stops below. The challenge
+        // itself is left out — nothing in it is payable by this agent, and
+        // handing it back would invite a payment_required-mode pay call that
+        // can only be refused.
+        let quote: X402Quote
+        try {
+          quote = quoteOnAgentChain(fetchedQuote, agent)
+        } catch (err) {
+          if (
+            err instanceof HostedToolError &&
+            err.nextStep &&
+            (err.code === AGENT_CHAIN_REFUSAL_CODES.noOptionOnAgentChain ||
+              err.code === AGENT_CHAIN_REFUSAL_CODES.agentChainUnknown)
+          ) {
+            return {
+              success: true,
+              data: {
+                rail: fetchedQuote.rail,
+                resource_url: fetchedQuote.resourceUrl,
+                request_url: fetchedQuote.request.url,
+                quote_stop_cause: err.code,
+                ...(agent ? { agent_chain_id: agent.chainId } : {}),
+                ...err.nextStep,
+                reason: err.message,
+              },
+            }
+          }
+          throw err
+        }
         // #2999: the same #2991 prediction the two MCP quote tools carry,
         // built from the identical selector via the shared support helper —
         // never derived here, so this can never disagree with what
@@ -1186,7 +1228,8 @@ export function createPlainHttpX402Handlers(
       // #3739: the mode is selected by whether payment_required is present.
       // Absent → REQUEST MODE: this handler probes the request itself and
       // builds the payment from the 402 it fetched. Present → today's
-      // payment_required mode, byte-for-byte below.
+      // payment_required mode below (narrowed to the agent's chain since
+      // #5205, like request mode).
       const requestMode = args.payment_required === undefined
       let payReq: X402PaymentRequired | null = null
       if (!requestMode) {
@@ -1365,6 +1408,13 @@ export function createPlainHttpX402Handlers(
             (a) => a,
             () => undefined,
           )
+          // #5205: narrowed to the agent's chain BEFORE the scheme is
+          // selected, the cap is asserted, and the challenge is handed to
+          // createX402Intent / prepareX402Erc7710 — both of which re-select by
+          // position from what they are given and store it for the signer,
+          // which re-selects by position again. From here on `payReq` carries
+          // only entries on the agent's chain.
+          payReq = challengeOnAgentChain(payReq, prefetchedAgent)
           const selection = selectX402SettlementScheme(payReq.accepts, {
             delegationRail: prefetchedAgent?.executionRail === 'delegation',
           })

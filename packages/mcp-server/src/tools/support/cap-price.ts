@@ -18,9 +18,16 @@ import {
   resolveTokenFromAddress,
   selectErc7710PaymentOption,
   selectX402SettlementScheme,
+  narrowX402PaymentRequiredToChain,
   x402AuthorizationAmount,
+  x402OptionsOnChain,
+  x402PayableChainIds,
+  x402QuoteForChain,
   type AgentPaymentWarning,
+  type HavenAgent,
   type X402PaymentOption,
+  type X402PaymentRequired,
+  type X402Quote,
 } from '@haven_ai/sdk'
 import { HostedToolError } from './errors.js'
 import { refusalNextStep } from './guidance.js'
@@ -472,4 +479,151 @@ export function quoteWarnings(args: {
     })
   }
   return warnings
+}
+
+// ── #5205: the option on the AGENT'S chain ──────────────────────────────────
+
+/** Haven's own names for the chains it settles on. Nothing else is ever echoed. */
+const HAVEN_CHAIN_NAMES: Readonly<Record<number, string>> = {
+  8453: 'Base (eip155:8453)',
+  84532: 'Base Sepolia (eip155:84532)',
+}
+
+/**
+ * What the merchant offers, in Haven's vocabulary only. A network string in a
+ * 402 is merchant-controlled text and the refusal is read by an agent, so a
+ * network Haven does not recognise is COUNTED, never quoted.
+ */
+function offeredNetworksPhrase(accepts: X402PaymentOption[]): string {
+  const entries = Array.isArray(accepts) ? accepts : []
+  const known = x402PayableChainIds(entries).filter((id) => HAVEN_CHAIN_NAMES[id] !== undefined)
+  const onKnown = known.reduce((n, id) => n + x402OptionsOnChain(entries, id).length, 0)
+  const other = entries.filter((opt) => opt !== null && typeof opt === 'object').length - onKnown
+  const parts = [
+    ...(known.length > 0 ? [known.map((id) => HAVEN_CHAIN_NAMES[id]).join(' and ')] : []),
+    ...(other > 0 ? [`${other} other option${other === 1 ? '' : 's'} Haven cannot pay`] : []),
+  ]
+  return parts.length > 0 ? parts.join(', plus ') : 'no network Haven can pay on'
+}
+
+/**
+ * The two refusal codes {@link challengeOnAgentChain} and
+ * {@link quoteOnAgentChain} raise. Exported so `haven_quote_x402`, whose
+ * result is a quote and whose stops are `safe_to_continue: false` answers
+ * rather than tool failures, can recognise them and answer in its own shape.
+ */
+export const AGENT_CHAIN_REFUSAL_CODES = {
+  noOptionOnAgentChain: 'X402_NO_OPTION_ON_AGENT_CHAIN',
+  agentChainUnknown: 'X402_AGENT_CHAIN_UNKNOWN',
+} as const
+
+function noOptionOnAgentChain(accepts: X402PaymentOption[], agentChainId: number): HostedToolError {
+  const agentChain = HAVEN_CHAIN_NAMES[agentChainId] ?? `chain ${agentChainId}`
+  return new HostedToolError({
+    code: AGENT_CHAIN_REFUSAL_CODES.noOptionOnAgentChain,
+    message:
+      `This merchant offers no payment option on the agent's network. The agent's account is on ` +
+      `${agentChain}; the merchant offers ${offeredNetworksPhrase(accepts)}. ` +
+      'An agent pays only on the network its account is on, so this purchase cannot be made by ' +
+      'this agent. No payment intent was created and no funds moved. Tell the user; do not ' +
+      're-quote or pay.',
+    statusCode: 400,
+    nextStep: refusalNextStep({
+      nextAction: AgentPaymentNextAction.StopAndTellUser,
+      nextTool: null,
+      nextToolOmittedReason:
+        "no Haven tool follows: the merchant offers no payment option on the agent's network, " +
+        'so no call can pay it — tell the user',
+    }),
+  })
+}
+
+function agentChainUnknown(): HostedToolError {
+  return new HostedToolError({
+    code: AGENT_CHAIN_REFUSAL_CODES.agentChainUnknown,
+    message:
+      'This merchant offers payment options on more than one network, and the agent could not ' +
+      'be read from Haven, so the network this agent pays on is unknown. Haven refuses rather ' +
+      'than pick an option on a guess. No payment intent was created and no funds moved. ' +
+      'Re-call this tool once with the same arguments; if it fails again, tell the user.',
+    statusCode: 503,
+    nextStep: refusalNextStep({
+      nextAction: AgentPaymentNextAction.RetryWithExplicitContext,
+      nextTool: null,
+      nextToolOmittedReason:
+        'no other Haven tool follows: the agent read failed, so the option on the agent\'s ' +
+        'network could not be chosen — re-call this same tool once with the same arguments ' +
+        'before telling the user',
+    }),
+  })
+}
+
+/**
+ * #5205 — the challenge narrowed to the AGENT'S chain, before anything is
+ * selected, capped, stored or passed to the SDK.
+ *
+ * The SDK selectors are positional and chain-blind, and so are
+ * `createX402Intent`, `prepareX402Erc7710` and the edge signer, each of which
+ * re-selects from the challenge it is handed. Narrowing here is the one place
+ * that makes all of them land on the same entry: a challenge that carries
+ * only entries on the agent's chain cannot be mis-selected by position, by
+ * this server or by a signer that was installed before the fix.
+ *
+ * - Agent known: entries on other chains are dropped. No payable entry left
+ *   is a refusal that names the cause (`X402_NO_OPTION_ON_AGENT_CHAIN`) —
+ *   never the generic "no compatible payment option", which blames the asset.
+ * - Agent unknown (the read failed): a single-chain challenge passes through
+ *   unchanged, as before. A challenge spanning more than one payable chain is
+ *   refused (`X402_AGENT_CHAIN_UNKNOWN`) with one retry, never guessed — the
+ *   first entry is right for one of the two networks only.
+ */
+export function challengeOnAgentChain(
+  paymentRequired: X402PaymentRequired,
+  agent: HavenAgent | undefined,
+): X402PaymentRequired {
+  const payableChainIds = x402PayableChainIds(paymentRequired.accepts)
+  const agentChainId = knownAgentChainId(agent)
+  if (agentChainId === undefined) {
+    if (payableChainIds.length > 1) throw agentChainUnknown()
+    return paymentRequired
+  }
+  // Nothing payable on ANY chain is not a chain question: leave the challenge
+  // as it is so the caller's own no-compatible-option refusal names the cause.
+  if (payableChainIds.length === 0) return paymentRequired
+  if (!payableChainIds.includes(agentChainId)) {
+    throw noOptionOnAgentChain(paymentRequired.accepts, agentChainId)
+  }
+  return narrowX402PaymentRequiredToChain(paymentRequired, agentChainId)
+}
+
+/**
+ * The agent's chain when Haven actually knows it. An agent that was not read,
+ * or one whose record carries no numeric chain (an older backend), is the
+ * same case: the chain is unknown, and it is never compared as `undefined`.
+ */
+function knownAgentChainId(agent: HavenAgent | undefined): number | undefined {
+  const chainId: unknown = agent?.chainId
+  return typeof chainId === 'number' && Number.isInteger(chainId) ? chainId : undefined
+}
+
+/**
+ * #5205 — the quote re-described for the AGENT'S chain: `accepted`, the
+ * amounts, `network`, `chainId` and `paymentRequired.accepts` describe entries
+ * on that chain only. Same two refusals as {@link challengeOnAgentChain}; the
+ * quote-time budget pre-check, the prefilled cap and the settlement prediction
+ * all read the quote this returns, which is why a chain mismatch can no
+ * longer reach them as a silent skip.
+ */
+export function quoteOnAgentChain(quote: X402Quote, agent: HavenAgent | undefined): X402Quote {
+  const payableChainIds = x402PayableChainIds(quote.paymentRequired.accepts)
+  const agentChainId = knownAgentChainId(agent)
+  if (agentChainId === undefined) {
+    if (payableChainIds.length > 1) throw agentChainUnknown()
+    return quote
+  }
+  // Nothing payable on ANY chain is not a chain question (see above).
+  if (payableChainIds.length === 0) return quote
+  const onChain = x402QuoteForChain(quote, agentChainId)
+  if (!onChain) throw noOptionOnAgentChain(quote.paymentRequired.accepts, agentChainId)
+  return onChain
 }

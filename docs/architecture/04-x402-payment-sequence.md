@@ -28,6 +28,7 @@ covers:
   - packages/sdk/src/x402-protocol.ts
   - packages/sdk/src/x402-funding-leg.ts
   - packages/sdk/src/x402-erc7710.ts
+  - packages/sdk/src/x402-chain.ts
   - packages/sdk/src/merchant-answer.ts
   - packages/sdk/src/merchant-completion.ts
   - packages/sdk/src/mcp-merchant-transport.ts
@@ -275,10 +276,15 @@ over-budget or mismatched quote stops the agent — `safe_to_continue: false`,
 no prefilled cap, no next tool — but the quote data
 itself is still returned, an unavailable pre-check fails OPEN with a warning
 (the on-chain policy remains the actual gate), and nothing about the payment
-path's own checks changes.
+path's own checks changes. Since #5205 a merchant with no payable option on
+the agent's chain, or a two-network challenge with the agent unread, is also a
+stop: on `haven_quote_x402` a `quote_stop_cause` result that carries no quote
+data, and on the MCP and catalog quotes the refusal
+`X402_NO_OPTION_ON_AGENT_CHAIN` / `X402_AGENT_CHAIN_UNKNOWN`.
 
 Since #4830 a stated `expected_amount` is never silently skipped. The agent
-read only chooses BETWEEN the merchant's erc7710 and standard options, so the
+read chooses the network (#5205) and then BETWEEN the merchant's erc7710 and
+standard options on it, so the
 comparison is decided without it whenever that choice cannot change the answer
 (one option, equal authorization amounts, or a stated price equal to neither);
 a stated price finer than the token's scale is a decided mismatch on both
@@ -2287,6 +2293,23 @@ Read this before the mechanism below, because the table describes how a client
 > Prefer erc7710 whenever the account is on the delegation rail and the merchant
 > advertises `extra.assetTransferMethod: "erc7710"`; fall back to the EIP-3009
 > bridge otherwise.
+
+**The rule is decided among the merchant's options on the agent's chain
+(#5205).** A 402 can offer more than one network; the SDK selectors are
+positional and take no chain, so the hosted quote and pay tools narrow
+`accepts` to the agent's chain before anything is selected, capped, stored or
+passed on (`challengeOnAgentChain` / `quoteOnAgentChain` in
+`packages/mcp-server/src/tools/support/cap-price.ts`, over
+`packages/sdk/src/x402-chain.ts`). When the agent was read, the challenge sent
+to `POST /x402` and stored with the payment carries only entries on the
+agent's chain, which is what a signer re-selecting by position reads. When the
+read failed and the merchant's payable entries are all on one chain, the
+challenge is passed on unchanged, as before #5205: the backend's network check
+still decides, and a positional selection still lands on that chain's entry.
+A merchant with no payable option on the agent's chain is a stop or a refusal
+at the quote and a refusal at pay, before any intent;
+another chain's erc7710 entry is never preferred over a standard entry on the
+agent's own chain.
 
 The reason is structural: erc7710 has no funding leg, so the stranded-delegate-
 funds class ([#713](https://github.com/d-hinders/Haven-AI/issues/713) — hot

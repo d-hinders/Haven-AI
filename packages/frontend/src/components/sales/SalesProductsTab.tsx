@@ -106,6 +106,9 @@ function RowStatus({ row }: { row: ProductTableRow }) {
 type RevenueState = 'off' | 'loading' | 'failed' | 'ready'
 
 const DASH = '—'
+
+/** A numeric header or cell keeps to one line (#4400): the Product column absorbs a narrow table. */
+const nowrap = (text: string) => <span className="whitespace-nowrap">{text}</span>
 const SKELETON_FALLBACK_ROWS = 3
 
 function rowNameInk(row: ProductTableRow): string {
@@ -122,9 +125,9 @@ function networkText(product: SalesCatalogueProduct): string {
  * The summary read failed: the list stays in its own order with "—" for revenue
  * and sales, and this one line says why, with the retry (#5188).
  */
-function SummaryFailedNotice({ onRetry }: { onRetry: () => void }) {
+function SummaryFailedNotice({ onRetry, withList }: { onRetry: () => void; withList: boolean }) {
   return (
-    <div className="px-5 pt-4" data-testid="sales-products-summary-failed">
+    <div className="px-5 py-4" data-testid="sales-products-summary-failed">
       <NoticeRow
         action={
           <Button variant="ghost" size="sm" onClick={onRetry}>
@@ -132,7 +135,11 @@ function SummaryFailedNotice({ onRetry }: { onRetry: () => void }) {
           </Button>
         }
       >
-        <strong className="font-semibold text-[var(--v2-ink)]">Sales by product could not load.</strong> Your payments are unchanged.
+        <strong className="font-semibold text-[var(--v2-ink)]">
+          {/* Beside a list, what is missing is two columns; no heading on screen says "Sales by product". */}
+          {withList ? 'Revenue and sales could not load.' : 'Sales by product could not load.'}
+        </strong>{' '}
+        Your payments are unchanged.
       </NoticeRow>
     </div>
   )
@@ -169,7 +176,7 @@ function ProductsTable({
         ? 'failed'
         : 'ready'
   // Nothing sold and nothing to list: no table, and no card around one.
-  if (!withList && state === 'failed') return <SummaryFailedNotice onRetry={summary.refetch} />
+  if (!withList && state === 'failed') return <SummaryFailedNotice onRetry={summary.refetch} withList={false} />
 
   const showRevenue = state !== 'off'
   const all = productTableRows(products, state === 'ready' || state === 'off' ? summary.data : null, money)
@@ -185,7 +192,7 @@ function ProductsTable({
 
   return (
     <>
-      {state === 'failed' ? <SummaryFailedNotice onRetry={summary.refetch} /> : null}
+      {state === 'failed' ? <SummaryFailedNotice onRetry={summary.refetch} withList={withList} /> : null}
       <div
         className={dimmed ? 'opacity-75' : undefined}
         data-testid="sales-products-table"
@@ -196,10 +203,10 @@ function ProductsTable({
             <Table.Head collapseWhenNarrow={false}>
               <tr>
                 <Table.HeaderCell align="left">Product</Table.HeaderCell>
-                {withList ? <Table.HeaderCell align="right">Price</Table.HeaderCell> : null}
+                {withList ? <Table.HeaderCell align="right">{nowrap('Price')}</Table.HeaderCell> : null}
                 {withList ? <Table.HeaderCell align="left">Network</Table.HeaderCell> : null}
-                {showRevenue ? <Table.HeaderCell align="right">Revenue</Table.HeaderCell> : null}
-                <Table.HeaderCell align="right">{`Sales, ${days} days`}</Table.HeaderCell>
+                {showRevenue ? <Table.HeaderCell align="right">{nowrap('Revenue')}</Table.HeaderCell> : null}
+                <Table.HeaderCell align="right">{nowrap(`Sales, ${days} days`)}</Table.HeaderCell>
                 {withList ? <Table.HeaderCell align="left">Status</Table.HeaderCell> : null}
               </tr>
             </Table.Head>
@@ -235,7 +242,7 @@ function ProductsTable({
                         {withList ? (
                           <td className={`${CELL} text-right`}>
                             {row.product ? (
-                              <span className="v2-tabular text-sm font-medium text-[var(--v2-ink)]">{usdcExactText(row.product.price_atomic)}</span>
+                              <span className="v2-tabular whitespace-nowrap text-sm font-medium text-[var(--v2-ink)]">{usdcExactText(row.product.price_atomic)}</span>
                             ) : (
                               dash
                             )}
@@ -256,15 +263,23 @@ function ProductsTable({
                         ) : null}
                         {showRevenue ? (
                           <td className={`${CELL} text-right`}>
-                            <span className={`v2-tabular text-sm ${row.muted ? 'text-[var(--v2-ink-3)]' : 'font-medium text-[var(--v2-ink)]'}`}>
-                              {row.revenue ?? DASH}
-                            </span>
+                            {row.revenue === null ? (
+                              dash
+                            ) : (
+                              <span className={`v2-tabular whitespace-nowrap text-sm ${row.muted ? 'text-[var(--v2-ink-3)]' : 'font-medium text-[var(--v2-ink)]'}`}>
+                                {row.revenue}
+                              </span>
+                            )}
                           </td>
                         ) : null}
                         <td className={`${CELL} text-right`}>
-                          <span className={`v2-tabular text-sm ${row.muted ? 'text-[var(--v2-ink-3)]' : 'text-[var(--v2-ink-2)]'}`}>
-                            {row.count ?? DASH}
-                          </span>
+                          {row.count === null ? (
+                            dash
+                          ) : (
+                            <span className={`v2-tabular whitespace-nowrap text-sm ${row.muted ? 'text-[var(--v2-ink-3)]' : 'text-[var(--v2-ink-2)]'}`}>
+                              {row.count}
+                            </span>
+                          )}
                         </td>
                         {withList ? (
                           <td className={CELL}>
@@ -288,7 +303,8 @@ function ProductsTable({
               ))
             : rows.map((row) => {
                 const count = row.count === null ? null : `${row.count} ${row.count === 1 ? row.countNoun : `${row.countNoun}s`}`
-                const countText = count ?? `${DASH} ${row.countNoun}s`
+                // No answer for the row (folded into Other, or the period could not load): a plain dash.
+                const countText = count ?? DASH
                 // With revenue the count leads: the line truncates, and the id is
                 // the part a phone can lose. First run keeps its line: id, then count.
                 const detail = (
@@ -310,9 +326,10 @@ function ProductsTable({
                       subtitle={
                         <span className="v2-tabular">
                           {detail.map((part, index) => (
-                            <span key={index} className={index === idIndex ? 'font-mono' : undefined}>
+                            // The separator stays outside the mono span, or it renders with wide gaps.
+                            <span key={index}>
                               {index > 0 ? ' · ' : null}
-                              {part}
+                              <span className={index === idIndex ? 'font-mono' : undefined}>{part}</span>
                             </span>
                           ))}
                         </span>
@@ -320,9 +337,15 @@ function ProductsTable({
                       trailing={
                         // The badge sits under the figure, never in the truncating subtitle.
                         <span className="flex flex-col items-end gap-1">
-                          <span className="v2-tabular text-sm font-medium text-[var(--v2-ink)]">
-                            {showRevenue ? (row.revenue ?? DASH) : row.product ? usdcExactText(row.product.price_atomic) : DASH}
-                          </span>
+                          {(() => {
+                            const figure = showRevenue ? row.revenue : row.product ? usdcExactText(row.product.price_atomic) : null
+                            if (figure === null) return dash
+                            return (
+                              <span className={`v2-tabular whitespace-nowrap text-sm ${row.muted ? 'text-[var(--v2-ink-3)]' : 'font-medium text-[var(--v2-ink)]'}`}>
+                                {figure}
+                              </span>
+                            )
+                          })()}
                           {row.product?.offered === false ? (
                             <StatusBadge tone={SALES_STATUS.no_longer_offered.tone}>{SALES_STATUS.no_longer_offered.label}</StatusBadge>
                           ) : row.kind === 'unlisted' && withList ? (

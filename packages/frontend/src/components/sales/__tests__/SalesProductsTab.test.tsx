@@ -354,6 +354,28 @@ describe('the one Products table with Revenue (#5188)', () => {
     expect(rows[2][1]).not.toContain('sales')
   })
 
+  it('keeps every money figure and numeric header on one line (#4400)', async () => {
+    await renderTab(catalogue())
+    const table = await screen.findByTestId('sales-products-table')
+    for (const name of ['Price', 'Revenue', 'Sales, 30 days']) {
+      expect(within(table).getByRole('columnheader', { name }).querySelector('.whitespace-nowrap')).not.toBeNull()
+    }
+    const first = within(table).getAllByRole('row')[1]
+    // Price, Revenue and Sales: cells 2, 4 and 5 of a listed row.
+    const tds = Array.from(first.querySelectorAll('td'))
+    for (const index of [1, 3, 4]) expect(tds[index].querySelector('.whitespace-nowrap')).not.toBeNull()
+  })
+
+  it('on a phone: the No product revenue is muted, as on the desktop table', async () => {
+    mockGet.mockResolvedValue({ ...SUMMARY, without_product: { count: 1, amount_raw: '1000000' } })
+    await renderTab(catalogue())
+    await screen.findByTestId('sales-products-table')
+    const none = screen.getByTestId('sales-products-phone-row-none')
+    const figure = Array.from(none.querySelectorAll('span.v2-tabular')).find((span) => span.textContent === '$1.00')
+    expect(figure?.className).toContain('text-[var(--v2-ink-3)]')
+    expect(figure?.className).not.toContain('font-medium')
+  })
+
   it('on a phone with no list: no status badge on a sold row', async () => {
     await renderTab(catalogue({ data: NONE }))
     await screen.findByTestId('sales-products-table')
@@ -447,11 +469,16 @@ describe('the one Products table with Revenue (#5188)', () => {
     mockGet.mockReset().mockRejectedValueOnce(new Error('down')).mockResolvedValue(SUMMARY)
     await renderTab(catalogue())
     const notice = await screen.findByTestId('sales-products-summary-failed')
-    expect(notice.textContent).toContain('Sales by product could not load.')
+    // Beside a list the notice names what is missing on screen: the two columns.
+    expect(notice.textContent).toContain('Revenue and sales could not load.')
     expect(notice.compareDocumentPosition(screen.getByTestId('sales-products-table')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     const rows = cells()
     expect(rows.map((row) => row[0])).toEqual(['Chat completionchat', 'Embeddingsembed', 'Legacy modellegacy'])
     for (const row of rows) expect(row.slice(3, 5)).toEqual(['—', '—'])
+    // On a phone a row with no answer leads with a plain dash, never "— sales".
+    const phone = screen.getAllByTestId(/^sales-products-phone-row-/).map((row) => row.textContent ?? '')
+    expect(phone[0]).toContain('— · 0.018 USDC · Base · chat')
+    for (const text of phone) expect(text).not.toContain('— sale')
     await userEvent.click(within(notice).getByRole('button', { name: 'Try again' }))
     await waitFor(() => expect(screen.queryByTestId('sales-products-summary-failed')).toBeNull())
     expect(mockGet).toHaveBeenCalledTimes(2)
@@ -461,7 +488,9 @@ describe('the one Products table with Revenue (#5188)', () => {
   it('says a failed period read with no list is a notice, not a table', async () => {
     mockGet.mockReset().mockRejectedValue(new Error('down'))
     await renderTab(catalogue({ data: NONE }))
-    expect(await screen.findByTestId('sales-products-summary-failed')).toBeTruthy()
+    const notice = await screen.findByTestId('sales-products-summary-failed')
+    // With no list there are no columns to name: the notice says what the card would have shown.
+    expect(notice.textContent).toContain('Sales by product could not load.')
     expect(screen.queryByTestId('sales-products-table')).toBeNull()
   })
 

@@ -120,7 +120,31 @@ cells from the same `productLines` and the same summary (#5188), so the two
 pages cannot disagree about what a product line says. The card can carry
 a per-line action — the Sales Payers tab's *Add to contacts* is its only
 consumer — and this side passes none, so the Analytics card renders no action
-column (#5190).
+column (#5190). It can also carry a per-line link (#5189), and this side passes
+none of those either: a row here is a figure, not a way into another page.
+
+**A row on Sales opens its payments** (#5189). On the Sales page's Payers tab
+and in its Products table the row's NAME is a link — the row itself is not, so
+a row action is never nested inside one — and it opens the Overview filtered to
+that one facet, keeping the page's period: a payer row goes to
+`/sales?payer=<address, lowercased>` (the value the Overview's Payer facet
+writes), a product row to `/sales?product=<productFacetValue(product_id)>`, and
+"No product" to `/sales?recorded=no_product`, which selects exactly the
+payments the summary counts as `without_product` (both read `kind =
+'no_product'` from the same relation). The URL is built by one helper in
+`lib/sales.ts` with `URLSearchParams`, the way this page's
+`merchantsLinkTarget` builds its Transactions link: no `tab` (the Overview is
+the default and is written without one), the period as the codec writes it (a
+rolling preset stays a preset, the default 30 days is omitted, a custom range
+carries `from` and `to`), and no search or other facet. "Other payers",
+"Several payers", "Other" and a row with no sales in the period carry no link:
+none of them has a filter value.
+
+**A payer's total can be larger after the click.** The Payer filter also
+matches a payment made by several payers at once in which that payer had a
+part, while the By payer row leaves those under "Several payers". The Overview
+then shows more than the row did. That is what the filter means, and it is
+stated here rather than changed.
 
 The revenue side hides the Agent facet: the Sales reads are the merchant
 account's, not an agent's, so an agent filter there would name a control that

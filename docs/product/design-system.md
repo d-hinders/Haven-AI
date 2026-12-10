@@ -10,6 +10,8 @@ covers:
   - packages/frontend/src/context/MerchantServicesContext.tsx
   - packages/frontend/src/components/sales/SalesOverviewTab.tsx
   - packages/frontend/src/components/sales/SalesPayersTab.tsx
+  - packages/frontend/src/components/sales/SalesBreakdownCard.tsx
+  - packages/frontend/src/components/sales/SalesProductsTab.tsx
   - packages/frontend/src/lib/money-flow-tally.ts
   - packages/frontend/src/app/globals.css
   - packages/frontend/src/components/connect-agent/ConnectSteps.tsx
@@ -2432,6 +2434,29 @@ failed read is the caller's own `InlineAlert` below the header, not this line.
 Precedents for an ink-3 time in a trailing slot: the compact `Row` specimen
 ("12m ago") and BudgetMeter's "Last paid …" caption on `/design-system`. Shown on `/design-system` →
 *Sales patterns*.
+
+### A row's name is the link ([#5189](https://github.com/d-hinders/Haven-AI/issues/5189))
+
+A table row that stands for one entity opens that entity's payments, and the
+**name** is the link — never the row. The row stays a row so a row action (the
+Sales Payers tab's *Add to contacts*, #5190) is never nested inside a link, and
+the name keeps its own ink: the link adds only the standard focus ring
+(`rounded focus-visible:outline-none focus-visible:ring-2
+focus-visible:ring-brand/80`), exactly as Analytics' Merchants table has it
+(`MerchantsTable.tsx`, documented in [`analytics.md`](analytics.md)). It is a
+tab stop in both layouts — the `lg` table and the phone `Row` list — and the
+phone link is inline rather than `inline-flex`, so the row's truncating title
+still ellipsises a long name.
+
+The Sales page's Payers tab and Products table are the consumers (#5189): a
+payer row opens `/sales?payer=<address, lowercased>`, a product row
+`/sales?product=<productFacetValue(product_id)>`, and "No product"
+`/sales?recorded=no_product`, each carrying the page's period as the list codec
+writes it (the default 30 days omitted, a preset kept a preset, a custom range
+as `from`/`to`). A line with no filter value — "Other payers", "Several
+payers", "Other", a product with no sales in the period — renders the plain
+name it rendered before. Analytics' By product card passes no href, so it is
+unchanged. Shown on `/design-system` → *Sales patterns*.
 
 ### StackedBarChart ([#4908](https://github.com/d-hinders/Haven-AI/issues/4908))
 

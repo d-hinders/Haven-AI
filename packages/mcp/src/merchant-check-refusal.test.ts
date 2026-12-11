@@ -47,7 +47,7 @@ for (const tool of ['haven_quote_x402', 'haven_pay_x402'] as const) {
     for (const code of ['not_found', 'not_allowed', 'unavailable'] as const) {
       it(`reports ${code} as MERCHANT_CHECK_REFUSED, with the hosted runtime's wording and no payment`, async () => {
         const calls = merchantAnswers(KIT[code])
-        const result = (await handlers()[tool]({ url: URL_PAID, method: 'POST' })) as Record<string, unknown>
+        const result = (await handlers()[tool]({ url: URL_PAID, method: 'POST' })) as unknown as Record<string, unknown>
         expect(result.success).toBe(false)
         expect(result.code).toBe('MERCHANT_CHECK_REFUSED')
         expect(result.statusCode).toBe(400)
@@ -75,7 +75,7 @@ for (const tool of ['haven_quote_x402', 'haven_pay_x402'] as const) {
     ] as const) {
       it(`control: ${label} keeps its previous answer`, async () => {
         merchantAnswers(answer)
-        const result = (await handlers()[tool]({ url: URL_PAID, method: 'POST' })) as Record<string, any>
+        const result = (await handlers()[tool]({ url: URL_PAID, method: 'POST' })) as unknown as Record<string, any>
         if (tool === 'haven_quote_x402') {
           expect(result.success).toBe(false)
           expect(result.code).toBe('API_ERROR')

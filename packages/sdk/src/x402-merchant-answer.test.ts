@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { HavenClient } from './client.js'
 import { MCP_X402_PAYMENT_RESPONSE_META_KEY } from './mcp-merchant-transport.js'
@@ -521,6 +522,53 @@ describe('#4120 characterization — local retryRequest', () => {
       body: expect.objectContaining({ marker: 'x402_retry_rejected_after_funding', merchant_status: 500 }),
     })
     expect(backendCalls(fetchMock, '/machine-payments/reconciliation-events')).toHaveLength(1)
+  })
+
+  it('#5198: a merchant kit check refusal after funding carries the merchant code, and the recovery guidance is unchanged', async () => {
+    // The proxy's own answer, read from the file the proxy's tests hold equal to its output.
+    const kit = JSON.parse(
+      readFileSync(new URL('../../paywall-proxy/src/__fixtures__/sell-check-refusals.json', import.meta.url), 'utf8'),
+    ) as { not_allowed: { status: number; body: Record<string, unknown> } }
+    const fetchMock = localPaidRoutes(() => json(kit.not_allowed.body, { status: kit.not_allowed.status }))
+    const attempt = newClient().fetch(localPaidUrl)
+    await expect(attempt).rejects.toMatchObject({
+      statusCode: 400,
+      body: expect.objectContaining({
+        marker: 'x402_retry_rejected_after_funding',
+        merchant_status: 400,
+        merchant_check_refusal: 'not_allowed',
+      }),
+    })
+    const message = await attempt.then(
+      () => '',
+      (err: Error) => err.message,
+    )
+    expect(message).toContain("pre-payment check refused this request (code: not_allowed)")
+    // What a kit does, stated as unverified: never that nothing settled.
+    expect(message).toContain('A merchant kit answers this before it verifies or settles a payment; Haven has not verified that.')
+    expect(message).not.toContain('did not settle')
+    // The existing guidance is kept, word for word.
+    expect(message).toContain('x402 retry failed after Haven funded the delegate wallet; reconciliation may be required.')
+    expect(message).toContain('check the payment status before sweeping the delegate')
+    // The merchant's own sentence is not repeated in Haven's MESSAGE. The error's body still carries
+    // the captured merchant answer (`merchant_body`), as every after-funding refusal has.
+    expect(message).not.toContain('so nothing was sold')
+    expect(backendCalls(fetchMock, '/machine-payments/reconciliation-events')).toHaveLength(1)
+  })
+
+  it('#5198: every other refusal after funding keeps its message and carries no merchant_check_refusal', async () => {
+    localPaidRoutes(() => json({ error: 'invalid_request', code: 'not_found' }, { status: 400 }))
+    const err = await newClient()
+      .fetch(localPaidUrl)
+      .then(
+        () => undefined,
+        (thrown: { message: string; body: Record<string, unknown> }) => thrown,
+      )
+    expect(err?.message).toBe(
+      'x402 retry failed after Haven funded the delegate wallet; reconciliation may be required. ' +
+        'The merchant may still settle late: check the payment status before sweeping the delegate.',
+    )
+    expect(err?.body).not.toHaveProperty('merchant_check_refusal')
   })
 
   // ── D1 ────────────────────────────────────────────────────────────────────

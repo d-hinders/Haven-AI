@@ -7,6 +7,7 @@
  * run the proxy in front of the harness's mock upstream, with a per-path answer
  * for the check route so the check and the route it guards can differ.
  */
+import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it } from 'vitest'
 import { callSellCheck, SELL_CHECK_MAX_BYTES } from './forward.js'
 import { parseProductsFile, type Product } from './products.js'
@@ -548,6 +549,45 @@ describe('the check\'s bounds (#5184)', () => {
     // The slow unpaid request still gets its challenge once its check answers.
     const slowAnswer = await slow
     expect(slowAnswer?.status).toBe(402)
+  })
+})
+
+describe('what a Haven buyer reads (#5198)', () => {
+  /**
+   * The refusal bodies Haven's buyer tools classify. The fixture is the test
+   * input of `packages/sdk`, `packages/mcp-server` and `packages/mcp`; this
+   * test is what keeps it equal to what the proxy really answers.
+   */
+  const fixture = JSON.parse(
+    readFileSync(new URL('./__fixtures__/sell-check-refusals.json', import.meta.url), 'utf8'),
+  ) as Record<'not_found' | 'not_allowed' | 'unavailable' | 'rate_limited', { status: number; body: Record<string, unknown> }>
+
+  it('answers an unpaid refusal with exactly the status and body in the shared fixture', async () => {
+    h = await startHarness({
+      products: [CREDITS],
+      upstreamRoutes: {
+        [checkPath('gone')]: { status: 404 },
+        [checkPath('barred')]: { status: 200, body: 'refuse' },
+        [checkPath('down')]: { status: 500 },
+      },
+      // Three checks, then the allowance is used up and the fourth is a rate limit.
+      overrides: { limits: { sellCheckPerMinute: 3, sellCheckBurst: 3 } },
+    })
+    for (const [account, code] of [
+      ['gone', 'not_found'],
+      ['barred', 'not_allowed'],
+      ['down', 'unavailable'],
+    ] as const) {
+      const answer = await post(h.base, soldPath(account))
+      expect(answer.status).toBe(fixture[code].status)
+      expect(await answer.json()).toEqual(fixture[code].body)
+    }
+    // The rate limit: the same status, error and message; the wait is the clock's.
+    const limited = await post(h.base, soldPath('gone'))
+    expect(limited.status).toBe(fixture.rate_limited.status)
+    const body = (await limited.json()) as Record<string, unknown>
+    expect(Object.keys(body).sort()).toEqual(Object.keys(fixture.rate_limited.body).sort())
+    expect({ ...body, retry_after_seconds: 0 }).toEqual({ ...fixture.rate_limited.body, retry_after_seconds: 0 })
   })
 })
 

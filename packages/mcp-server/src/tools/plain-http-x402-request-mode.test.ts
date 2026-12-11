@@ -14,6 +14,7 @@
  * refuses as a reserved name: the suite admits it through the explicit seam
  * (`MERCHANT_TEST_PROBE`), never by weakening the policy.
  */
+import { readFileSync } from 'node:fs'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { AgentPaymentNextAction } from '@haven_ai/sdk'
 import {
@@ -263,6 +264,50 @@ describe('#3739 request mode: a probe that is not a payable x402 402 refuses bef
       expect(agentFetches()).toBe(0)
     })
   }
+
+  // #5198 — the kit's pre-payment check refusal (#5184) at the pay tool's own
+  // probe. RED before the mapping: `X402_PROBE_NOT_PAYMENT_REQUIRED`, whose
+  // message tells the agent to check the url, method, headers and body.
+  // The proxy's own answers: packages/paywall-proxy/src/__fixtures__/sell-check-refusals.json,
+  // which the proxy's sell-check.test.ts holds equal to its real output.
+  const KIT = JSON.parse(
+    readFileSync(new URL('../../../paywall-proxy/src/__fixtures__/sell-check-refusals.json', import.meta.url), 'utf8'),
+  ) as Record<'not_found' | 'not_allowed' | 'unavailable' | 'rate_limited', { status: number; body: Record<string, unknown> }>
+
+  for (const code of ['not_found', 'not_allowed', 'unavailable'] as const) {
+    it(`reports a kit check refusal (${code}) as MERCHANT_CHECK_REFUSED, before any intent (#5198)`, async () => {
+      stubFetch({ 'GET /paid': KIT[code], 'GET /machine-payments/agent': { status: 200, body: AGENT_RESPONSE } })
+      const res = fail(await pay({ url: MERCHANT_URL, max_amount_human: '2' }))
+      expect(res.code).toBe('MERCHANT_CHECK_REFUSED')
+      expect(res.message).toContain(`code: ${code}`)
+      expect(res.message).toContain('This call created no payment and funded nothing')
+      // Not the malformed-request advice, and not the merchant's own sentence.
+      expect(res.message).not.toContain('Check the url, method, headers and body')
+      expect(JSON.stringify(res)).not.toContain(String(KIT[code].body.message))
+      expect(res.next_action).toBe(AgentPaymentNextAction.StopAndTellUser)
+      expect(res.retry_with_new_quote).toBe(code === 'unavailable' ? true : undefined)
+      expect(authorizeCalls()).toEqual([])
+      expect(agentFetches()).toBe(0)
+    })
+  }
+
+  it('does not report a rate-limited check as a check refusal (#5198)', async () => {
+    stubFetch({ 'GET /paid': KIT.rate_limited, 'GET /machine-payments/agent': { status: 200, body: AGENT_RESPONSE } })
+    const res = fail(await pay({ url: MERCHANT_URL, max_amount_human: '2' }))
+    expect(res.code).toBe('X402_PROBE_NOT_PAYMENT_REQUIRED')
+    expect(authorizeCalls()).toEqual([])
+  })
+
+  it('control: an unrelated 400 keeps today\'s probe refusal (#5198)', async () => {
+    stubFetch({
+      'GET /paid': { status: 400, body: { error: 'invalid_request', code: 'not_found' } },
+      'GET /machine-payments/agent': { status: 200, body: AGENT_RESPONSE },
+    })
+    const res = fail(await pay({ url: MERCHANT_URL, max_amount_human: '2' }))
+    expect(res.code).toBe('X402_PROBE_NOT_PAYMENT_REQUIRED')
+    expect(res.message).toContain('Check the url, method, headers and body')
+    expect(authorizeCalls()).toEqual([])
+  })
 
   it('refuses a 402 offering only `upto`, with the missing body / Content-Type hint (field case 1)', async () => {
     const upto = { ...CHALLENGE, accepts: [{ ...PAYMENT_REQUIRED.accepts[0], scheme: 'upto' }] }

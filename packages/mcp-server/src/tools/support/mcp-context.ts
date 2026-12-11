@@ -24,6 +24,8 @@ import {
   MerchantEgressRefusedError,
   discoverMerchantMcpUrl,
   isSecureX402RetryTarget,
+  merchantCheckRefusalBeforePayment,
+  merchantCheckRefusalFor,
   sameUrl,
   type X402McpTransport,
   type X402Quote,
@@ -189,6 +191,45 @@ export function merchantNotReadyErrorFor(err: unknown): HostedToolError | null {
     // Genuinely retryable — unlike a rejection, nothing about THIS call was
     // wrong; the merchant's own wallet needs to recover first.
     retryWithNewQuote: true,
+  })
+}
+
+/**
+ * #5198: a merchant kit proxy refused the unpaid request because the product's
+ * pre-payment check (#5184) did not say "sell": `400 { error:
+ * 'sell_check_refused', code }`, with one code from a closed set. Reported as
+ * itself, under `MERCHANT_CHECK_REFUSED`, instead of as a wrong request.
+ *
+ * It takes a status and a body, not an error, so the plain-HTTP quote (which
+ * holds the SDK's `X402UnexpectedStatusError`) and the pay tool's own probe
+ * (which holds the raw answer) share it. The decision is the SDK's
+ * `merchantCheckRefusalFor`, the same function the SDK's paid retry and the
+ * outcome report use; this only builds the hosted refusal around it. It
+ * returns null for every other answer, so nothing else changes: a rate-limited
+ * check is a 429 and keeps today's reporting.
+ *
+ * The message is built from the closed-set code alone. The merchant's own
+ * `message` is never repeated (docs/security/hosted-egress.md).
+ *
+ * Nothing was funded: both callers are before `POST /x402`. `unavailable` is
+ * "try again later", so it alone sets `retry_with_new_quote`; `not_found` and
+ * `not_allowed` are final for this target.
+ */
+export function merchantCheckRefusedErrorFor(status: number, body: unknown): HostedToolError | null {
+  const code = merchantCheckRefusalFor(status, body)
+  if (code === null) return null
+  // The wording is the SDK's, shared with the local runtime (`packages/mcp`).
+  const answer = merchantCheckRefusalBeforePayment(code)
+  return new HostedToolError({
+    code: AgentPaymentFailureCode.MerchantCheckRefused,
+    message: answer.message,
+    statusCode: 400,
+    nextStep: refusalNextStep({
+      nextAction: AgentPaymentNextAction.StopAndTellUser,
+      nextTool: null,
+      nextToolOmittedReason: answer.nextToolOmittedReason,
+    }),
+    ...(answer.retryLater ? { retryWithNewQuote: true } : {}),
   })
 }
 

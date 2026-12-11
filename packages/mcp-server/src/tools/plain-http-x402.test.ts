@@ -17,6 +17,7 @@
  *
  * Fixtures come from the #2808 shared module, never re-declared here.
  */
+import { readFileSync } from 'node:fs'
 import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest'
 import {
   AgentPaymentFailureCode,
@@ -552,6 +553,72 @@ describe('haven_quote_x402', () => {
     expect(payload.code).toBe('API_ERROR')
     expect(payload.statusCode).toBe(503)
     expect(payload.next_action).toBe(AgentPaymentNextAction.RetryWithExplicitContext)
+    expect(payload.retry_with_new_quote).toBeUndefined()
+  })
+
+  // #5198 — the kit's pre-payment check refusal (#5184) at the quote.
+  //
+  // RED before the mapping (the mapping disabled, this fixture run): the answer
+  // was the generic 4xx — `API_ERROR`, statusCode 400, "Expected an x402 quote
+  // response with HTTP 402, got HTTP 400." — with the merchant's code dropped.
+  // The proxy's own answers: packages/paywall-proxy/src/__fixtures__/sell-check-refusals.json,
+  // which the proxy's sell-check.test.ts holds equal to its real output.
+  const KIT = JSON.parse(
+    readFileSync(new URL('../../../paywall-proxy/src/__fixtures__/sell-check-refusals.json', import.meta.url), 'utf8'),
+  ) as Record<'not_found' | 'not_allowed' | 'unavailable' | 'rate_limited', { status: number; body: Record<string, unknown> }>
+
+  for (const code of ['not_found', 'not_allowed', 'unavailable'] as const) {
+    it(`a kit check refusal (${code}) at the quote is MERCHANT_CHECK_REFUSED with the merchant code and nothing else from its body (#5198)`, async () => {
+      stubFetch({
+        'GET /paid': KIT[code],
+        'GET /machine-payments/agent': { status: 200, body: AGENT_RESPONSE },
+      })
+      const payload = await handlers().haven_quote_x402({ url: 'http://merchant.test/paid' })
+      expect(payload.success).toBe(false)
+      if (payload.success) throw new Error('expected failure')
+      expect(payload.code).toBe('MERCHANT_CHECK_REFUSED')
+      expect(payload.statusCode).toBe(400)
+      expect(payload.message).toContain(`code: ${code}`)
+      expect(payload.message).toContain('This call created no payment and funded nothing')
+      // The merchant's own sentence never reaches the agent.
+      expect(JSON.stringify(payload)).not.toContain(String(KIT[code].body.message))
+      expect(payload.next_action).toBe(AgentPaymentNextAction.StopAndTellUser)
+      expect(payload.next_tool).toBeUndefined()
+      if (code === 'unavailable') {
+        // "Try again later": the only code worth a new quote.
+        expect(payload.message).toContain('Try again later')
+        expect(payload.retry_with_new_quote).toBe(true)
+      } else {
+        expect(payload.message).toContain('final for this target')
+        expect(payload.retry_with_new_quote).toBeUndefined()
+      }
+      // No payment was created: the quote path never reaches POST /x402.
+      expect(recordedCalls().some((c) => c.method === 'POST' && c.url.includes('/x402'))).toBe(false)
+    })
+  }
+
+  it('a rate-limited check at the quote is not reported as a check refusal (#5198)', async () => {
+    stubFetch({
+      'GET /paid': KIT.rate_limited,
+      'GET /machine-payments/agent': { status: 200, body: AGENT_RESPONSE },
+    })
+    const payload = await handlers().haven_quote_x402({ url: 'http://merchant.test/paid' })
+    expect(payload.success).toBe(false)
+    if (payload.success) throw new Error('expected failure')
+    expect(payload.code).not.toBe('MERCHANT_CHECK_REFUSED')
+    expect(payload.statusCode).toBe(429)
+  })
+
+  it('control: an unrelated 400 at the quote keeps today\'s answer — API_ERROR (#5198)', async () => {
+    stubFetch({
+      'GET /paid': { status: 400, body: { error: 'invalid_request', code: 'not_found' } },
+      'GET /machine-payments/agent': { status: 200, body: AGENT_RESPONSE },
+    })
+    const payload = await handlers().haven_quote_x402({ url: 'http://merchant.test/paid' })
+    expect(payload.success).toBe(false)
+    if (payload.success) throw new Error('expected failure')
+    expect(payload.code).toBe('API_ERROR')
+    expect(payload.statusCode).toBe(400)
     expect(payload.retry_with_new_quote).toBeUndefined()
   })
 

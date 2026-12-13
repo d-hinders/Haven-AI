@@ -538,6 +538,20 @@ the runtime list once #4892 deploys it with a harness address.
 
 - `packages/paywall-proxy/src/**`
 
+### The merchant kit's test buyer
+
+#5159. A repository script, outside the image and the proxy, that signs and
+sends one payment with a key the merchant supplies. The network (Base Sepolia)
+and the asset (Circle's test USDC) are constants in it, and a challenge that
+names any other is refused before anything is signed. A change to the script
+could remove those constants or print the key.
+
+Control, not runtime: no QA scenario runs it. It is not under
+`packages/paywall-proxy/src/**`, so without its own entry a change to the script
+alone would carry no label.
+
+- `packages/paywall-proxy/test-buyer/**`
+
 ### The merchant inbound index
 
 #4903. This slice makes the chain the truth for merchant sales.

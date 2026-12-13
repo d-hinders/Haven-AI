@@ -111,6 +111,7 @@ covers:
   - packages/demo-merchant-mcp/src/**
   - packages/merchant-payments/src/**
   - packages/paywall-proxy/src/**
+  - packages/paywall-proxy/test-buyer/**
   - scripts/release-bump.mjs
   - scripts/release-version-order.mjs
   - scripts/release-version-constants.mjs

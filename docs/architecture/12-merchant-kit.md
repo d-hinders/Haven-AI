@@ -1708,12 +1708,20 @@ funds from a faucet.
 - **One network and one asset, as constants.** `eip155:84532` and Circle's test
   USDC are fixed in the script. Every option of the challenge must name both, or
   the script stops before it signs; the x402 client is registered for that
-  network alone and is handed the one option that passed. A setting chooses the
-  RPC endpoint for the balance read, and the script refuses an endpoint whose
-  chain id is not 84532.
+  network alone and is handed the one option that passed, without the
+  challenge's extensions. A setting chooses the RPC endpoint for the balance
+  read, and the script refuses an endpoint whose chain id is not 84532.
+- **One way to sign.** The x402 client picks its signing method from the
+  challenge. The script refuses any method other than the EIP-3009
+  authorization, which names one payee and one amount and needs no approval, and
+  a validity window above an hour.
+- **No redirect, and a sale only on the proxy's word.** Neither request follows
+  a redirect, so the signed header goes to the address the merchant gave. A sale
+  is printed only when the answer's payment response reports success on Base
+  Sepolia with a transaction hash.
 - **The key.** Read from `TEST_BUYER_KEY`. The script has no call that creates
-  one, validates the value without repeating it, and removes it from every line
-  it prints.
+  one, answers a malformed or invalid value with a fixed message, and removes
+  the key from every line it prints.
 - **The same path as any buyer.** The proxy has no branch for this payment. The
   script's test pays the kit's own harness and counts one verify, one settle and
   one forward.

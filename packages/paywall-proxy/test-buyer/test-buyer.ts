@@ -37,6 +37,7 @@ import { registerExactEvmScheme } from '@x402/evm/exact/client'
 import { createPublicClient, erc20Abi, formatUnits, http, parseUnits } from 'viem'
 import type { Address, Hex } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
+import { realpathSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 
 /** Base Sepolia, and nothing else. Not a setting. */
@@ -48,7 +49,11 @@ const USDC_DECIMALS = 6
 /** The most one run pays unless `--max-usdc` says otherwise: 1 test USDC. */
 export const DEFAULT_MAX_ATOMIC = 1_000_000n
 const DEFAULT_RPC_URL = 'https://sepolia.base.org'
+/** The longest validity window this script signs for, in seconds. */
+export const MAX_TIMEOUT_SECONDS = 3600
 const KEY_RE = /^0x[0-9a-fA-F]{64}$/
+const TX_RE = /^0x[0-9a-fA-F]{64}$/
+const KEY_FORMAT = 'TEST_BUYER_KEY must be 0x followed by 64 hexadecimal characters.'
 const FAUCET_STEP =
   "Fund it by hand from a public Base Sepolia faucet, for example Circle's at https://faucet.circle.com " +
   '(choose USDC and Base Sepolia, and paste the address above). Haven funds nothing.'
@@ -164,6 +169,26 @@ export function selectOption(challenge: PaymentRequired, maxAtomic: bigint): Pay
   if (!/^\d+$/.test(String(option.amount)) || BigInt(option.amount) <= 0n) {
     throw new TestBuyerError("The proxy's challenge carries no readable amount.")
   }
+  // The x402 client picks how to sign from this field. Only the EIP-3009
+  // authorization is signed here: it names one payee and one amount, and needs
+  // no approval and no ETH.
+  const method = (option.extra as Record<string, unknown> | undefined)?.assetTransferMethod
+  if (method !== undefined && method !== 'eip3009') {
+    throw new TestBuyerError(
+      `Refused: the proxy's challenge asks for the transfer method ${String(method)}. ` +
+        'This script signs an EIP-3009 authorization only.',
+    )
+  }
+  if (
+    !Number.isInteger(option.maxTimeoutSeconds) ||
+    option.maxTimeoutSeconds <= 0 ||
+    option.maxTimeoutSeconds > MAX_TIMEOUT_SECONDS
+  ) {
+    throw new TestBuyerError(
+      `Refused: the proxy's challenge asks for a payment valid for ${String(option.maxTimeoutSeconds)} seconds. ` +
+        `This script signs for at most ${MAX_TIMEOUT_SECONDS} seconds.`,
+    )
+  }
   const amount = BigInt(option.amount)
   if (amount > maxAtomic) {
     throw new TestBuyerError(
@@ -176,18 +201,24 @@ export function selectOption(challenge: PaymentRequired, maxAtomic: bigint): Pay
 
 async function readChallenge(res: Response): Promise<PaymentRequired> {
   const header = res.headers.get('payment-required')
+  let challenge: unknown
   try {
-    if (header) return decodePaymentRequiredHeader(header)
-    return (await res.json()) as PaymentRequired
+    challenge = header ? decodePaymentRequiredHeader(header) : await res.json()
   } catch {
+    challenge = null
+  }
+  if (challenge === null || typeof challenge !== 'object' || Array.isArray(challenge)) {
     throw new TestBuyerError('The proxy answered 402, but not with an x402 challenge this script can read.')
   }
+  return challenge as PaymentRequired
 }
 
 function requestInit(args: TestBuyerArgs, extra: Record<string, string> = {}): RequestInit {
   const headers: Record<string, string> = { ...extra }
   if (args.data !== undefined) headers['content-type'] = 'application/json'
-  return { method: args.method, headers, body: args.data }
+  // Never follow a redirect: the challenge must come from the address given,
+  // and the signed header goes to that address and no other.
+  return { method: args.method, headers, body: args.data, redirect: 'manual' }
 }
 
 /** Pay one product once. Throws `TestBuyerError` for every refusal before or after the payment. */
@@ -201,9 +232,15 @@ export async function runTestBuyer(args: TestBuyerArgs, deps: TestBuyerDeps): Pr
   }
   if (!KEY_RE.test(deps.key)) {
     // Never echo the value: a mistyped key is still a key.
-    throw new TestBuyerError('TEST_BUYER_KEY must be 0x followed by 64 hexadecimal characters.')
+    throw new TestBuyerError(KEY_FORMAT)
   }
-  const account = privateKeyToAccount(deps.key as Hex)
+  let account: ReturnType<typeof privateKeyToAccount>
+  try {
+    account = privateKeyToAccount(deps.key as Hex)
+  } catch {
+    // The library's own message repeats the value as a number.
+    throw new TestBuyerError(`${KEY_FORMAT} This value is not a valid key.`)
+  }
 
   let unpaid: Response
   try {
@@ -251,8 +288,13 @@ export async function runTestBuyer(args: TestBuyerArgs, deps: TestBuyerDeps): Pr
 
   const client = new x402Client()
   registerExactEvmScheme(client, { signer: account, networks: [TEST_NETWORK] })
-  // The client sees the one option that passed the checks above, and no other.
-  const payload = await client.createPaymentPayload({ ...challenge, accepts: [option] })
+  // The client sees the one option that passed the checks above, and none of
+  // the challenge's extensions.
+  const payload = await client.createPaymentPayload({
+    x402Version: challenge.x402Version,
+    resource: challenge.resource,
+    accepts: [option],
+  })
 
   let paid: Response
   try {
@@ -264,13 +306,23 @@ export async function runTestBuyer(args: TestBuyerArgs, deps: TestBuyerDeps): Pr
     )
   }
 
+  // A settlement counts only when the answer says so itself: success, on Base
+  // Sepolia, with a transaction hash.
   let transaction: string | null = null
-  const responseHeader = paid.headers.get('payment-response')
+  let unsettled = ''
+  // A redirect is never a settled answer, whatever headers it carries.
+  const redirected = paid.status >= 300 && paid.status < 400
+  const responseHeader = redirected ? null : paid.headers.get('payment-response')
   if (responseHeader) {
     try {
-      transaction = decodePaymentResponseHeader(responseHeader).transaction || null
+      const settled = decodePaymentResponseHeader(responseHeader)
+      if (settled.success === true && settled.network === TEST_NETWORK && TX_RE.test(String(settled.transaction))) {
+        transaction = settled.transaction
+      } else {
+        unsettled = ' Its payment response does not report a successful settlement on Base Sepolia.'
+      }
     } catch {
-      transaction = null
+      unsettled = ' Its payment response could not be read.'
     }
   }
   const text = await paid.text().catch(() => '')
@@ -285,11 +337,14 @@ export async function runTestBuyer(args: TestBuyerArgs, deps: TestBuyerDeps): Pr
   if (transaction === null) {
     const error = typeof answer.error === 'string' ? answer.error : 'no error code'
     const message = typeof answer.message === 'string' ? ` ${answer.message}` : ''
-    throw new TestBuyerError(
-      `The proxy answered ${paid.status} (${error}) and named no settlement transaction.${message} ` +
-        (paid.status === 503
+    const outcome =
+      redirected
+        ? `It answered with a redirect, which this script does not follow. Check the proxy's log and the balance of ${account.address} before running again.`
+        : paid.status >= 500 || unsettled !== ''
           ? `It may not know yet whether the payment settled: check the proxy's log and the balance of ${account.address} before running again.`
-          : 'No sale was made.'),
+          : 'No sale was made.'
+    throw new TestBuyerError(
+      `The proxy answered ${paid.status} (${error}) and named no settlement transaction.${unsettled}${message} ${outcome}`,
     )
   }
 
@@ -298,8 +353,9 @@ export async function runTestBuyer(args: TestBuyerArgs, deps: TestBuyerDeps): Pr
   out(`Transaction:  ${transaction}`)
   out(`              https://sepolia.basescan.org/tx/${transaction}`)
   out(`Answer:       HTTP ${paid.status}`)
-  if (answer.error === 'upstream_failed_after_settlement') {
-    out('              The payment settled, but your API did not answer the forwarded call. The proxy log says why.')
+  if (typeof answer.error === 'string') {
+    out(`              The payment settled, but the call was not delivered: the proxy answered "${answer.error}".`)
+    out('              The proxy log says why.')
   }
   out('')
   out('This was your own test money, paid from a wallet outside Haven, and it counts as a sale:')
@@ -330,17 +386,26 @@ function rpcChain(rpcUrl: string): ChainRead {
   }
 }
 
-export async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<number> {
+export interface MainIo {
+  fetchImpl?: typeof fetch
+  chain?: ChainRead
+  stdout?: (text: string) => void
+  stderr?: (text: string) => void
+}
+
+export async function main(argv: string[], env: NodeJS.ProcessEnv, io: MainIo = {}): Promise<number> {
   const key = env.TEST_BUYER_KEY
+  const stdout = io.stdout ?? ((text: string) => void process.stdout.write(text))
+  const stderr = io.stderr ?? ((text: string) => void process.stderr.write(text))
   const print = (line: string): void => {
-    process.stdout.write(`${redactKey(line, key)}\n`)
+    stdout(`${redactKey(line, key)}\n`)
   }
   try {
     const args = parseArgs(argv)
     await runTestBuyer(args, {
       key,
-      fetchImpl: fetch,
-      chain: rpcChain(env.TEST_BUYER_RPC_URL || DEFAULT_RPC_URL),
+      fetchImpl: io.fetchImpl ?? fetch,
+      chain: io.chain ?? rpcChain(env.TEST_BUYER_RPC_URL || DEFAULT_RPC_URL),
       out: print,
     })
     return 0
@@ -349,11 +414,22 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<numb
       err instanceof TestBuyerError
         ? err.message
         : `Unexpected failure: ${err instanceof Error ? err.message : String(err)}`
-    process.stderr.write(`${redactKey(`test-buyer: ${message}`, key)}\n`)
+    stderr(`${redactKey(`test-buyer: ${message}`, key)}\n`)
     return 1
   }
 }
 
-if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
+function invokedDirectly(): boolean {
+  const entry = process.argv[1]
+  if (entry === undefined) return false
+  try {
+    // `import.meta.url` is the real path; the argument may go through a symlink.
+    return import.meta.url === pathToFileURL(realpathSync(entry)).href
+  } catch {
+    return false
+  }
+}
+
+if (invokedDirectly()) {
   process.exitCode = await main(process.argv.slice(2), process.env)
 }

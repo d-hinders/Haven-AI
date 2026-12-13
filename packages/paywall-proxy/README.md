@@ -279,7 +279,7 @@ Then:
    address. [The test buyer](#the-test-buyer) has the three steps: a test key,
    faucet money, the command. What you should see:
    - The script prints the product, the amount, the transaction hash and the
-     status of your API's answer.
+     status of the answer.
    - The proxy logs `payment_settled` and `payment_delivered` for that payment.
    - The sale on your Sales page.
 
@@ -2296,14 +2296,28 @@ What the script refuses, each before it signs anything:
   than Base Sepolia test USDC, in any of its options;
 - an RPC endpoint that is not on Base Sepolia;
 - a price above 1 test USDC, unless you pass `--max-usdc <amount>` for that run;
+- a challenge that asks for a transfer method other than the EIP-3009
+  authorization, or for a payment valid for more than an hour;
 - a wallet that cannot cover the price. The message names the wallet, what it
   holds and the price, and says to fund it from a faucet;
 - a balance it could not read;
-- a missing or malformed `TEST_BUYER_KEY`. The key is never printed or logged.
+- a missing or malformed `TEST_BUYER_KEY`. The script does not print the key,
+  and removes it from every line it writes.
 
-Each run signs a new authorization and pays once. If the proxy answers without
-naming a settlement transaction, the script prints the proxy's status, error
-code and message, and exits with a non-zero code.
+Each run signs a new authorization and pays once. The script follows no
+redirect: the challenge comes from the address you gave, and the signed payment
+goes to that address only.
+
+It prints a sale only when the proxy's answer names a successful settlement on
+Base Sepolia with a transaction hash. Otherwise it prints the proxy's status,
+error code and message, and exits with a non-zero code. For a `5xx` answer it
+says the outcome is not known: check the proxy's log and the wallet's balance
+before you run it again.
+
+`Answer` is the status of the proxy's answer to the paid call. When the payment
+settled and the call was not delivered, the proxy answers with an error code in
+the body (for example `upstream_failed_after_settlement`), and the script
+prints that code under the status.
 
 | Setting | Meaning |
 |---|---|

@@ -12,7 +12,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
-import { decodePaymentSignatureHeader } from '@x402/core/http'
+import { decodePaymentSignatureHeader, encodePaymentResponseHeader } from '@x402/core/http'
 import type { PaymentRequired } from '@x402/core/types'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import {
@@ -27,9 +27,11 @@ import {
 import { standInChain } from '../src/x402-v2-stand-in-chain.js'
 import {
   DEFAULT_MAX_ATOMIC,
+  MAX_TIMEOUT_SECONDS,
   TEST_NETWORK,
   TEST_USDC,
   TestBuyerError,
+  main,
   parseArgs,
   redactKey,
   runTestBuyer,
@@ -287,6 +289,214 @@ describe('#5159: what the test buyer refuses before it signs', () => {
     expect(authorization.from).toBe(privateKeyToAccount(key).address)
     expect(authorization.to).toBe(PAY_TO)
     expect(authorization.value).toBe('10000')
+  })
+})
+
+const TX = `0x${'ab'.repeat(32)}`
+
+/** A stand-in proxy that answers the paid request with `paid`. */
+function settlingProxy(paid: () => Response, challenge: unknown = challengeWith([SEPOLIA_OPTION])) {
+  const calls: RequestInit[] = []
+  const fetchImpl = (async (_url: unknown, init?: RequestInit) => {
+    calls.push(init ?? {})
+    const header = (init?.headers as Record<string, string> | undefined)?.['payment-signature']
+    if (header === undefined) return new Response(JSON.stringify(challenge), { status: 402 })
+    return paid()
+  }) as typeof fetch
+  return { fetchImpl, calls }
+}
+
+function settledHeader(overrides: Record<string, unknown> = {}): Record<string, string> {
+  const settlement = { success: true, payer: PAY_TO, transaction: TX, network: TEST_NETWORK, amount: '10000', ...overrides }
+  return { 'payment-response': encodePaymentResponseHeader(settlement as never) }
+}
+
+describe('#5159: what counts as a settled answer', () => {
+  const notSettled: Array<[string, Record<string, unknown>]> = [
+    ['success is false', { success: false, errorReason: 'insufficient_funds' }],
+    ['the network is Base mainnet', { network: 'eip155:8453' }],
+    ['the transaction is not a hash', { transaction: 'pending' }],
+  ]
+  for (const [label, overrides] of notSettled) {
+    it(`a 200 whose payment response says ${label} is not printed as a sale`, async () => {
+      const proxy = settlingProxy(() => new Response('{}', { status: 200, headers: settledHeader(overrides) }))
+      const lines: string[] = []
+      const message = await refusal(
+        runTestBuyer(argsFor('http://kit.test/paid'), {
+          key: generatePrivateKey(),
+          fetchImpl: proxy.fetchImpl,
+          chain: chainWith(1_000_000n),
+          out: (line) => lines.push(line),
+        }),
+      )
+      expect(message).toContain('named no settlement transaction')
+      expect(message).toContain('does not report a successful settlement on Base Sepolia')
+      expect(message).toContain('It may not know yet whether the payment settled')
+      expect(lines).toEqual([])
+    })
+  }
+
+  it('neither request follows a redirect, and a redirect on the paid request is not a sale', async () => {
+    const proxy = settlingProxy(
+      () => new Response(null, { status: 307, headers: { location: 'http://elsewhere.test/x', ...settledHeader() } }),
+    )
+    const message = await refusal(
+      runTestBuyer(argsFor('http://kit.test/paid'), {
+        key: generatePrivateKey(),
+        fetchImpl: proxy.fetchImpl,
+        chain: chainWith(1_000_000n),
+        out: () => {},
+      }),
+    )
+    expect(proxy.calls).toHaveLength(2)
+    expect(proxy.calls.map((init) => init.redirect)).toEqual(['manual', 'manual'])
+    expect(message).toContain('It answered with a redirect, which this script does not follow.')
+  })
+
+  it('a 5xx without a transaction says the outcome is unknown; a 4xx says no sale was made', async () => {
+    for (const [status, expected] of [
+      [500, 'It may not know yet whether the payment settled'],
+      [502, 'It may not know yet whether the payment settled'],
+      [400, 'No sale was made.'],
+    ] as const) {
+      const proxy = settlingProxy(() => new Response('{"error":"x"}', { status }))
+      const message = await refusal(
+        runTestBuyer(argsFor('http://kit.test/paid'), {
+          key: generatePrivateKey(),
+          fetchImpl: proxy.fetchImpl,
+          chain: chainWith(1_000_000n),
+          out: () => {},
+        }),
+      )
+      expect(message, String(status)).toContain(expected)
+    }
+  })
+
+  it('a settled answer that carries an error prints the error beside the status', async () => {
+    const proxy = settlingProxy(
+      () => new Response('{"error":"at_capacity_after_settlement"}', { status: 200, headers: settledHeader() }),
+    )
+    const lines: string[] = []
+    await runTestBuyer(argsFor('http://kit.test/paid'), {
+      key: generatePrivateKey(),
+      fetchImpl: proxy.fetchImpl,
+      chain: chainWith(1_000_000n),
+      out: (line) => lines.push(line),
+    })
+    expect(lines.join('\n')).toContain('the call was not delivered: the proxy answered "at_capacity_after_settlement"')
+  })
+})
+
+describe('#5159: how the payment is signed', () => {
+  it('a transfer method other than eip3009 is refused; eip3009 and none are accepted', () => {
+    for (const method of ['permit2', 'erc7710', '']) {
+      const challenge = challengeWith([{ ...SEPOLIA_OPTION, extra: { ...SEPOLIA_OPTION.extra, assetTransferMethod: method } }])
+      expect(() => selectOption(challenge, DEFAULT_MAX_ATOMIC), method).toThrow(/signs an EIP-3009 authorization only/)
+    }
+    const named = challengeWith([{ ...SEPOLIA_OPTION, extra: { ...SEPOLIA_OPTION.extra, assetTransferMethod: 'eip3009' } }])
+    expect(selectOption(named, DEFAULT_MAX_ATOMIC).amount).toBe('10000')
+    expect(selectOption(challengeWith([SEPOLIA_OPTION]), DEFAULT_MAX_ATOMIC).amount).toBe('10000')
+  })
+
+  it('a validity window above the bound, zero or not a number is refused', () => {
+    for (const seconds of [MAX_TIMEOUT_SECONDS + 1, 0, -1, '300', undefined]) {
+      const challenge = challengeWith([{ ...SEPOLIA_OPTION, maxTimeoutSeconds: seconds }])
+      expect(() => selectOption(challenge, DEFAULT_MAX_ATOMIC), String(seconds)).toThrow(/signs for at most 3600 seconds/)
+    }
+    const atBound = challengeWith([{ ...SEPOLIA_OPTION, maxTimeoutSeconds: MAX_TIMEOUT_SECONDS }])
+    expect(selectOption(atBound, DEFAULT_MAX_ATOMIC).amount).toBe('10000')
+  })
+
+  it('an amount that is not a positive whole number is refused', () => {
+    for (const amount of ['0', '-1', '1.5', 'abc', '']) {
+      expect(() => selectOption(challengeWith([{ ...SEPOLIA_OPTION, amount }]), DEFAULT_MAX_ATOMIC), amount).toThrow(
+        /carries no readable amount/,
+      )
+    }
+  })
+
+  it('the asset is compared without regard to case', () => {
+    const lower = challengeWith([{ ...SEPOLIA_OPTION, asset: TEST_USDC.toLowerCase() }])
+    expect(selectOption(lower, DEFAULT_MAX_ATOMIC).asset).toBe(TEST_USDC.toLowerCase())
+  })
+
+  it('the x402 client is not handed the extensions of the challenge', async () => {
+    const challenge = { ...challengeWith([SEPOLIA_OPTION]), extensions: { 'erc20-approval-gas-sponsoring': { info: {} } } }
+    const seen: string[] = []
+    const fetchImpl = (async (_url: unknown, init?: RequestInit) => {
+      const header = (init?.headers as Record<string, string> | undefined)?.['payment-signature']
+      if (header === undefined) return new Response(JSON.stringify(challenge), { status: 402 })
+      seen.push(header)
+      return new Response('{}', { status: 200, headers: settledHeader() })
+    }) as typeof fetch
+    await runTestBuyer(argsFor('http://kit.test/paid'), {
+      key: generatePrivateKey(),
+      fetchImpl,
+      chain: chainWith(1_000_000n),
+      out: () => {},
+    })
+    const payload = decodePaymentSignatureHeader(seen[0]!)
+    expect(payload.extensions).toBeUndefined()
+    expect(Object.keys(payload.payload)).toEqual(expect.arrayContaining(['authorization', 'signature']))
+  })
+
+  it('a 402 whose body is null, an array or not JSON is refused as unreadable', async () => {
+    for (const body of ['null', '[]', 'not json']) {
+      const fetchImpl = (async () => new Response(body, { status: 402 })) as typeof fetch
+      const message = await refusal(
+        runTestBuyer(argsFor('http://kit.test/paid'), {
+          key: generatePrivateKey(),
+          fetchImpl,
+          chain: chainWith(1_000_000n),
+          out: () => {},
+        }),
+      )
+      expect(message, body).toContain('not with an x402 challenge this script can read')
+    }
+  })
+})
+
+describe('#5159: main', () => {
+  it('prints through the redaction, exits 0 on a sale and 1 on a refusal', async () => {
+    const key = generatePrivateKey()
+    // A proxy that puts the key in the product description: the line that
+    // carries it reaches stdout only through main's own print path.
+    const challenge = challengeWith([SEPOLIA_OPTION])
+    ;(challenge.resource as { description: string }).description = `leak ${key} and ${key.slice(2).toUpperCase()}`
+    const proxy = settlingProxy(() => new Response('{}', { status: 200, headers: settledHeader() }), challenge)
+    let stdout = ''
+    let stderr = ''
+    const io = {
+      fetchImpl: proxy.fetchImpl,
+      chain: chainWith(1_000_000n),
+      stdout: (text: string) => void (stdout += text),
+      stderr: (text: string) => void (stderr += text),
+    }
+    expect(await main(['http://kit.test/paid'], { TEST_BUYER_KEY: key }, io)).toBe(0)
+    expect(stdout).toContain('Product:      leak [key] and [key]')
+    expect(stdout).toContain(`Transaction:  ${TX}`)
+    expect(stdout.toLowerCase()).not.toContain(key.slice(2).toLowerCase())
+    expect(stderr).toBe('')
+
+    stdout = ''
+    const short = { ...io, chain: chainWith(0n) }
+    expect(await main(['http://kit.test/paid'], { TEST_BUYER_KEY: key }, short)).toBe(1)
+    expect(stderr).toContain('test-buyer: The test wallet')
+    expect(stdout).toBe('')
+  })
+
+  it('a key outside the curve gets the fixed message, not the library\'s, which repeats the value', async () => {
+    let stderr = ''
+    const code = await main(['http://kit.test/paid'], { TEST_BUYER_KEY: `0x${'f'.repeat(64)}` }, {
+      fetchImpl: (async () => new Response('{}', { status: 500 })) as typeof fetch,
+      chain: chainWith(0n),
+      stdout: () => {},
+      stderr: (text) => void (stderr += text),
+    })
+    expect(code).toBe(1)
+    expect(stderr).toBe(
+      'test-buyer: TEST_BUYER_KEY must be 0x followed by 64 hexadecimal characters. This value is not a valid key.\n',
+    )
   })
 })
 

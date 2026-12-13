@@ -353,13 +353,19 @@ describe('#5159: what counts as a settled answer', () => {
     expect(message).toContain('It answered with a redirect, which this script does not follow.')
   })
 
-  it('a 5xx without a transaction says the outcome is unknown; a 4xx says no sale was made', async () => {
-    for (const [status, expected] of [
-      [500, 'It may not know yet whether the payment settled'],
-      [502, 'It may not know yet whether the payment settled'],
-      [400, 'No sale was made.'],
+  it('without a transaction, only a 4xx that carries an error code says no sale was made', async () => {
+    const unknown = 'It may not know yet whether the payment settled'
+    for (const [status, body, expected] of [
+      [500, '{"error":"x"}', unknown],
+      [502, '{"error":"x"}', unknown],
+      [200, '{"ok":true}', unknown],
+      [204, null, unknown],
+      [408, 'gateway timeout', unknown],
+      [400, '{"message":"no code"}', unknown],
+      [400, '{"error":"x"}', 'No sale was made.'],
+      [402, '{"error":"payment_invalid"}', 'No sale was made.'],
     ] as const) {
-      const proxy = settlingProxy(() => new Response('{"error":"x"}', { status }))
+      const proxy = settlingProxy(() => new Response(body, { status }))
       const message = await refusal(
         runTestBuyer(argsFor('http://kit.test/paid'), {
           key: generatePrivateKey(),
@@ -368,7 +374,8 @@ describe('#5159: what counts as a settled answer', () => {
           out: () => {},
         }),
       )
-      expect(message, String(status)).toContain(expected)
+      expect(message, `${status} ${String(body)}`).toContain(expected)
+      expect(message.includes('No sale was made.'), `${status} ${String(body)}`).toBe(expected === 'No sale was made.')
     }
   })
 

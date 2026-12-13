@@ -359,6 +359,7 @@ describe('#5159: what counts as a settled answer', () => {
       [500, '{"error":"x"}', unknown],
       [502, '{"error":"x"}', unknown],
       [200, '{"ok":true}', unknown],
+      [200, '{"error":"x"}', unknown],
       [204, null, unknown],
       [408, 'gateway timeout', unknown],
       [400, '{"message":"no code"}', unknown],
@@ -377,6 +378,22 @@ describe('#5159: what counts as a settled answer', () => {
       expect(message, `${status} ${String(body)}`).toContain(expected)
       expect(message.includes('No sale was made.'), `${status} ${String(body)}`).toBe(expected === 'No sale was made.')
     }
+  })
+
+  it('a 4xx with an error code and a payment response that reports no success says the outcome is unknown', async () => {
+    const proxy = settlingProxy(
+      () => new Response('{"error":"x"}', { status: 402, headers: settledHeader({ success: false }) }),
+    )
+    const message = await refusal(
+      runTestBuyer(argsFor('http://kit.test/paid'), {
+        key: generatePrivateKey(),
+        fetchImpl: proxy.fetchImpl,
+        chain: chainWith(1_000_000n),
+        out: () => {},
+      }),
+    )
+    expect(message).toContain('It may not know yet whether the payment settled')
+    expect(message).not.toContain('No sale was made.')
   })
 
   it('a settled answer that carries an error prints the error beside the status', async () => {

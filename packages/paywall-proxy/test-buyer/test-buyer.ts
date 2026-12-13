@@ -340,8 +340,8 @@ export async function runTestBuyer(args: TestBuyerArgs, deps: TestBuyerDeps): Pr
     const outcome =
       redirected
         ? `It answered with a redirect, which this script does not follow. Check the proxy's log and the balance of ${account.address} before running again.`
-        : // "No sale" is said only on the proxy's own word: a 4xx that carries an
-          // error code. Anything else without a transaction (a 2xx or a bare
+        : // "No sale" is said only for a 4xx that carries an error code and no
+          // payment response, which is taken as the proxy's own refusal. Anything else without a transaction (a 2xx or a bare
           // 4xx from something in front of the proxy, any 5xx) is not known.
           !(paid.status >= 400 && paid.status < 500 && typeof answer.error === 'string') || unsettled !== ''
           ? `It may not know yet whether the payment settled: check the proxy's log and the balance of ${account.address} before running again.`

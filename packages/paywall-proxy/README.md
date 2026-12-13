@@ -2311,12 +2311,13 @@ goes to that address only.
 It prints a sale only when the proxy's answer names a successful settlement on
 Base Sepolia with a transaction hash. Otherwise it prints the proxy's status,
 error code and message, and exits with a non-zero code. It says "No sale was
-made" only when the answer is a `4xx` with an error code in its body, which is
-the proxy's own refusal. For every other answer without a settlement (a
-redirect, a `5xx`, a `2xx` or a bare `4xx` from something in front of the
-proxy, or a payment response it could not read or that reports no success) it
-says the outcome is not known: check the proxy's log and the wallet's balance
-before you run it again.
+made" only when the answer is a `4xx` with an error code in its body and no
+payment response, which it takes as the proxy's own refusal. For every other
+answer without a settlement (a `5xx`, a `2xx`, a `4xx` without an error code,
+or a payment response it could not read or that reports no success) it says
+the proxy may not know yet whether the payment settled. For a redirect it says
+that it does not follow one. In both cases, check the proxy's log and the
+wallet's balance before you run it again.
 
 `Answer` is the status of the proxy's answer to the paid call. When the payment
 settled and the call was not delivered, the proxy answers with an error code in

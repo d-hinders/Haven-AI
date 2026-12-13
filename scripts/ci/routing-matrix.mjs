@@ -199,6 +199,14 @@ export const ROUTING_MATRIX = [
     why: 'The hosted tools/list snapshot (#4121). qa-agent\'s tools.test.ts holds the eval graders\' copy of the hosted tool names equal to this file, and only qa_agent_checks runs it. qa-agent does not depend on mcp-server, so the dependency table cannot carry it; without this arm a snapshot-only change never runs the test that exists to catch it. Any other packages/mcp-server/ file still routes mcp_server alone (the tools.ts row above).',
   },
   {
+    files: ['packages/paywall-proxy/src/__fixtures__/sell-check-refusals.json'],
+    // The arm names paywall_proxy, sdk, mcp and mcp_server; the rest is the
+    // SDK's own fan-out through the dependency table (the client.ts row).
+    expect: ['code', 'sdk', 'backend', 'connect', 'mcp', 'mcp_server', 'signer', 'qa_agent', 'demo_merchant', 'merchant_payments', 'paywall_proxy', 'packages'],
+    kind: CONTRACT,
+    why: 'The proxy\'s check-refusal bodies (#5198). The buyer-side tests in sdk, mcp and mcp-server read this file as their input, and the proxy\'s sell-check.test.ts holds it equal to what the proxy answers. None of the three depends on paywall-proxy, so the dependency table cannot carry it; without this arm a proxy change that renames the error and updates the file never runs the buyer-side tests that exist to catch it. Any other packages/paywall-proxy/ file still routes paywall_proxy alone.',
+  },
+  {
     files: ['packages/cli/src/index.ts'],
     expect: ['code', 'cli', 'packages'],
     kind: CONTRACT,

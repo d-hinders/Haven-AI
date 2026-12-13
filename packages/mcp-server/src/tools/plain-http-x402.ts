@@ -71,8 +71,12 @@ import {
   type MerchantEgressPolicy,
   isSecureX402RetryTarget,
   isZeroSettlementTxHash,
+  MERCHANT_CHECK_REFUSED_AFTER_FUNDING_NOTE,
+  merchantCheckRefusalMeaning,
   parseMerchantSettlement,
+  X402UnexpectedStatusError,
   type EvidenceReportOutcome,
+  type MerchantCheckRefusalCode,
   type HavenAgent,
   type X402RetryTarget,
   type X402PaymentRequired,
@@ -111,7 +115,7 @@ import {
   refusalNextStep,
   taskBudgetNextStep,
 } from './support/guidance.js'
-import { buildX402SigningContext, coerceJsonField, merchantNotReadyErrorFor } from './support/mcp-context.js'
+import { buildX402SigningContext, coerceJsonField, merchantCheckRefusedErrorFor, merchantNotReadyErrorFor } from './support/mcp-context.js'
 import { refuseUnshareableCheckoutDetails } from './support/checkout-details.js'
 import {
   isPendingApproval,
@@ -548,6 +552,32 @@ function probeRefusal(code: string, message: string, why: ProbeRefusalReason): H
   })
 }
 
+/**
+ * #5198: the sentence a rejected outcome report leads with when the merchant's
+ * answer was a merchant kit check refusal (#5184), else the empty string, so
+ * every other rejected report reads byte for byte as before. Built from the
+ * closed-set code only: the body is relayed by the agent and is untrusted, and
+ * the SDK's classifier returns nothing else from it. The recovery guidance
+ * that follows is unchanged. It does not say the merchant did not settle: the
+ * answer is relayed and Haven has not read the chain.
+ */
+function checkRefusalSentence(code: MerchantCheckRefusalCode | null | undefined): string {
+  if (!code) return ''
+  return (
+    `The merchant's pre-payment check refused this request (code: ${code}): ` +
+    `${merchantCheckRefusalMeaning(code)}. ${MERCHANT_CHECK_REFUSED_AFTER_FUNDING_NOTE} `
+  )
+}
+
+/** #5198: the probe's bounded answer as JSON, or `undefined` when it is not JSON. Never throws. */
+function probeBodyJson(bytes: Uint8Array): unknown {
+  try {
+    return JSON.parse(new TextDecoder().decode(bytes))
+  } catch {
+    return undefined
+  }
+}
+
 /** Reads at most `max` bytes; `null` when the body is larger. */
 async function readBounded(response: Response, max: number): Promise<Uint8Array<ArrayBuffer> | null> {
   const declared = Number(response.headers.get('content-length') ?? NaN)
@@ -654,6 +684,14 @@ export async function probeX402Challenge(
     )
   }
   if (response.status !== 402) {
+    // #5198: the kit's pre-payment check refusal (#5184) is not a malformed
+    // request, so "check the url, method, headers and body" is the wrong
+    // advice for it. The body is kept only long enough to classify it: the
+    // same classifier the quote uses, which reads the status, the `error` and
+    // the closed-set `code` and nothing else. Every other non-402 answer keeps
+    // the refusal below, and no body is returned to the agent either way.
+    const checkRefused = merchantCheckRefusedErrorFor(response.status, probeBodyJson(bytes))
+    if (checkRefused) throw checkRefused
     throw probeRefusal(
       'X402_PROBE_NOT_PAYMENT_REQUIRED',
       `The merchant answered the unpaid request with HTTP ${response.status}, not 402 Payment Required, so there is nothing to pay. ` +
@@ -1212,6 +1250,15 @@ export function createPlainHttpX402Handlers(
         // `POST /x402`.
         const merchantNotReady = merchantNotReadyErrorFor(err)
         if (merchantNotReady) return normalizeError(merchantNotReady)
+        // #5198: the kit's pre-payment check refusal (#5184) — `400 { error:
+        // 'sell_check_refused', code }` — is reported as itself, with the
+        // merchant's closed-set code. Before this it was the generic 4xx: "the
+        // request was refused; correct it". The request was well formed; the
+        // merchant declined this target. Null for every other answer.
+        if (err instanceof X402UnexpectedStatusError) {
+          const checkRefused = merchantCheckRefusedErrorFor(err.statusCode ?? 0, err.body)
+          if (checkRefused) return normalizeError(checkRefused)
+        }
         return normalizeError(err)
       }
     },
@@ -1931,7 +1978,7 @@ export function createPlainHttpX402Handlers(
             safeToContinue: true,
             reason:
               report.outcome === 'rejected'
-                ? settlementEvidence
+                ? checkRefusalSentence(report.merchantCheckRefusal) + (settlementEvidence
                   ? 'Recorded. The merchant refused the paid retry, so the funding may be stranded on ' +
                     'the delegate wallet — recover it with haven_sweep_delegate. Do NOT pay again for ' +
                     'the same purchase. The settlement evidence you attached was not used: it is only ' +
@@ -1940,7 +1987,7 @@ export function createPlainHttpX402Handlers(
                   : 'Recorded. The merchant refused the paid retry, so the funding may be stranded on ' +
                     'the delegate wallet — recover it with haven_sweep_delegate. Do NOT pay again for ' +
                     'the same purchase. merchant_reported_error, when set, is the ' +
-                    "merchant's own claim, not something Haven verified."
+                    "merchant's own claim, not something Haven verified.")
                 : settlementEvidence
                   ? evidenceReason(settlementEvidence)
                   : offerSettlementEvidence

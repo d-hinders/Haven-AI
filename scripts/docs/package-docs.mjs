@@ -730,6 +730,10 @@ export const GOVERNED_PACKAGE_DOCS = [
       // user and the one-process-per-store rule.
       'packages/paywall-proxy/Dockerfile',
       'packages/paywall-proxy/Dockerfile.dockerignore',
+      // #5159: the test buyer. The README's section on it quotes the script's
+      // output and lists what it refuses, so a change to the script re-checks
+      // that prose.
+      'packages/paywall-proxy/test-buyer/**',
     ],
     // Registered with the README's first version (#4891): the settings table,
     // the discovery document's fields and the answer table were written against

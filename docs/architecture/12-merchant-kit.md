@@ -7,6 +7,7 @@ covers:
   - packages/demo-merchant-mcp/src/products.ts
   - packages/demo-merchant-mcp/src/cdp.ts
   - packages/merchant-payments/src/cdp.ts
+  - packages/paywall-proxy/test-buyer/test-buyer.ts
   - packages/merchant-payments/src/payment-checks.ts
   - packages/merchant-payments/src/cdp-settlement.ts
   - packages/merchant-payments/src/consumed-payment-store.ts
@@ -1689,6 +1690,48 @@ stand-in is what refuses the second target, and the test asserts the stand-in's
 proxy's refusal instead. The second-forward case is a harness step: Haven's
 signer can sign the proof, but Haven's SDK has no retry that presents the kept
 payment again (#5199).
+
+### The test buyer (#5159)
+
+A merchant cannot see a first sale alone through Haven: a payment from their own
+agent or account is a move between their accounts, so the Haven-agent path needs
+a second Haven user and a public address. The owner chose a test buyer over a
+marked test payment on Haven's side (2026-12-05): one script in the repository,
+`packages/paywall-proxy/test-buyer/test-buyer.ts`, that pays one product once on
+Base Sepolia with x402's own v2 exact client from a test wallet the merchant
+funds from a faucet.
+
+- **Outside the kit.** The script imports nothing from the proxy's sources and
+  nothing in them imports it. The bundle has one entry, the image's runner stage
+  copies `dist` only, and the ignore file keeps the directory out of the build
+  context. The image and the proxy never read, create or hold a wallet key.
+- **One network and one asset, as constants.** `eip155:84532` and Circle's test
+  USDC are fixed in the script. Every option of the challenge must name both, or
+  the script stops before it signs; the x402 client is registered for that
+  network alone and is handed the one option that passed, without the
+  challenge's extensions. A setting chooses the RPC endpoint for the balance
+  read, and the script refuses an endpoint whose chain id is not 84532.
+- **One way to sign.** The x402 client picks its signing method from the
+  challenge. The script refuses any method other than the EIP-3009
+  authorization, which names one payee and one amount and needs no approval, and
+  a validity window above an hour.
+- **No redirect, and a sale only on the proxy's word.** Neither request follows
+  a redirect, so the signed header goes to the address the merchant gave. A sale
+  is printed only when the answer's payment response reports success on Base
+  Sepolia with a transaction hash.
+- **The key.** Read from `TEST_BUYER_KEY`. The script has no call that creates
+  one, answers a malformed or invalid value with a fixed message, and removes
+  the key from every line it prints.
+- **The same path as any buyer.** The proxy has no branch for this payment. The
+  script's test pays the kit's own harness and counts one verify, one settle and
+  one forward.
+- **What it is on the Sales page.** A sale from a wallet outside Haven, counted
+  like any other on the test network, with nothing on Haven's side marking it
+  (owner decision 4). The script's output and the README say that it is the
+  merchant's own test money, that it did not come from a Haven agent, and what
+  that leaves unchecked: a public `https` address, an agent with an open budget,
+  and the funding leg. To be looked at again before Base mainnet or fees (#4888,
+  #4887 item 9).
 
 ### The upstream key
 

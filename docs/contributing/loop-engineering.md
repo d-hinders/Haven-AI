@@ -7,7 +7,7 @@ covers:
   - .github/workflows/ci.yml
   - docs/contributing/autonomous-pr-loop.md
   - .agents/skills/quality-scan/references/discovery-method.md
-last-verified: "2026-10-24"
+last-verified: "2026-12-15"
 ---
 
 # Loop Engineering (oracle-grounded automated loops)

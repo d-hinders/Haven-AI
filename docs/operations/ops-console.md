@@ -13,7 +13,7 @@ covers:
   - packages/backend/src/infra/repositories/ops-access-log.ts
   - packages/backend/src/config/ops.ts
   - packages/backend/scripts/ops-readonly-role.ts
-last-verified: "2026-10-06"
+last-verified: "2026-12-15"
 ---
 
 # Ops console
@@ -34,7 +34,10 @@ read those settings from the repo — every one of them is in
 
 - a read-only surface: platform overview, the last 7 days of customer
   feedback (#3602), customer search, one customer's record, the chain's view
-  beside the database's, system health, and a reveal of the few allowlisted
+  beside the database's, system health, the sponsored-gas ledger (#3837 —
+  what the delegation rail's gas sponsorship costs, per merchant per day,
+  next to the value the sponsored funding legs moved; monitoring only, no
+  threshold and no alert), and a reveal of the few allowlisted
   fields the backend permits;
 - audited end to end: every sign-in that reaches a GitHub identity (allowed
   or refused), every data read and every reveal writes one `ops_access_log`

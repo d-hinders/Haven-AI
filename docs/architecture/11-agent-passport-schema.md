@@ -16,7 +16,7 @@ covers:
   - packages/backend/src/db/migrations/051_agent_passport_addresses.ts
   - packages/backend/src/db/migrations/096_agent_passports_uid_repair_confirmed_at.ts
   - packages/backend/src/db/migrations/099_agent_passports_uid_repair_next_at.ts
-last-verified: "2026-11-07"
+last-verified: "2026-12-15"
 ---
 
 # L0 Agent Passport — EAS schema

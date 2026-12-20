@@ -23,6 +23,7 @@ import {
 import type { PaymentPayload, PaymentRequired } from '@x402/core/types'
 import { x402Client } from '@x402/core/client'
 import { registerExactEvmScheme } from '@x402/evm/exact/client'
+import { ExactEvmSchemeV1 } from '@x402/evm/exact/v1/client'
 import { createPaymentHeader, selectPaymentRequirements } from 'x402/client'
 import { PaymentRequirementsSchema, settleResponseFromHeader } from 'x402/types'
 import { type Address, type Hex } from 'viem'
@@ -207,6 +208,21 @@ describe("#5161: x402's legacy version 1 client against the kit", () => {
     expect((await h.proxy.store.get(storeKey(envelope)))?.state).toBe('delivered')
   })
 
+  it("the V1 scheme client of @x402/evm 2.29.0, given the body's challenge, makes a payment the kit serves", async () => {
+    const facilitator = await startOn()
+    const body = (await (await fetch(`${h.base}${CHAT_PATH}`, chatRequest())).json()) as { x402Version: 1; accepts: never[] }
+    const client = new x402Client()
+    client.registerV1('base-sepolia' as never, new ExactEvmSchemeV1(privateKeyToAccount(generatePrivateKey())))
+    const payload = await client.createPaymentPayload({ x402Version: body.x402Version, accepts: body.accepts } as never)
+    expect(payload.x402Version).toBe(1)
+
+    const res = await fetch(`${h.base}${CHAT_PATH}`, chatRequest({ 'x-payment': encodePaymentSignatureHeader(payload) }))
+    expect(res.status).toBe(200)
+    expect(facilitator.settleCalls).toBe(1)
+    expect(h.upstream.seen).toHaveLength(1)
+    expect(res.headers.get('x-payment-response')).not.toBeNull()
+  })
+
   it('the same header again buys no second call, and still carries the version 1 settlement header', async () => {
     const facilitator = await startOn()
     const header = await v1Pay(privateKeyToAccount(generatePrivateKey()))
@@ -304,6 +320,18 @@ describe('#5161: a version 1 payment passes every check a version 2 payment pass
     await expectRefused(res, facilitator, { error: 'payment_invalid', field: 'accepted' })
   })
 
+  it('only x402Version 1 is a version 1 payment: the same envelope declaring another version is refused', async () => {
+    const facilitator = await startOn()
+    const envelope = decodeEnvelope(await v1Pay(privateKeyToAccount(generatePrivateKey())))
+    for (const version of [3, 0, '1', undefined]) {
+      const res = await fetch(`${h.base}${CHAT_PATH}`, chatRequest({ 'x-payment': encodeEnvelope({ ...envelope, x402Version: version }) }))
+      expect(res.status, String(version)).toBe(402)
+    }
+    expect(facilitator.verifyCalls).toBe(0)
+    expect(facilitator.settleCalls).toBe(0)
+    expect(h.upstream.seen).toHaveLength(0)
+  })
+
   it('a facilitator refusal at verification refuses a version 1 payment like a version 2 one', async () => {
     const facilitator = new FakeFacilitator()
     facilitator.verifyResult = { isValid: false, invalidReason: 'insufficient_funds' }
@@ -371,6 +399,24 @@ describe('#5161: the setting, where a merchant and a buyer can see it', () => {
     const doc = (await (await fetch(`${h.base}/.well-known/x402`)).json()) as { payment: Record<string, unknown> }
     expect(doc.payment).toMatchObject({ x402_version: 2, x402_versions: [2, 1], headers: ['PAYMENT-SIGNATURE', 'X-PAYMENT'] })
     expect(h.logs.find((line) => line.event === 'started')).toMatchObject({ x402_v1: true })
+  })
+
+  it('with the setting off, a delivered payment presented again in a version 1 envelope gets no version 1 header', async () => {
+    const facilitator = new FakeFacilitator()
+    h = await startHarness({ overrides: { cdp: { facilitator, chain: standInChain().reader } } })
+    const unpaid = await fetch(`${h.base}${CHAT_PATH}`, chatRequest())
+    const client = new x402Client()
+    registerExactEvmScheme(client, { signer: privateKeyToAccount(generatePrivateKey()) })
+    const payload = await client.createPaymentPayload(decodePaymentRequiredHeader(unpaid.headers.get('payment-required')!))
+    expect((await fetch(`${h.base}${CHAT_PATH}`, chatRequest({ 'payment-signature': encodePaymentSignatureHeader(payload) }))).status).toBe(200)
+
+    const asV1 = encodeEnvelope({ x402Version: 1, scheme: 'exact', network: 'base-sepolia', payload: payload.payload })
+    const again = await fetch(`${h.base}${CHAT_PATH}`, chatRequest({ 'x-payment': asV1 }))
+    expect(again.status).toBe(200)
+    expect(await again.json()).toMatchObject({ error: 'payment_already_delivered' })
+    expect(again.headers.get('payment-response')).not.toBeNull()
+    expect(again.headers.get('x-payment-response')).toBeNull()
+    expect(h.upstream.seen).toHaveLength(1)
   })
 
   it('with the setting off the started line has no such field', async () => {

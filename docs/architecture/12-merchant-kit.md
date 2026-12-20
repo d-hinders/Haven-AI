@@ -727,6 +727,9 @@ payload's shape is specified:
 - `headers`: `["PAYMENT-SIGNATURE", "X-PAYMENT"]`, the two the proxy accepts
   (`handler.ts`), with `preferred_header: "PAYMENT-SIGNATURE"`.
 - `x402_version: 2`.
+- `x402_versions: [2, 1]`, only on a deployment that has turned x402 version 1
+  on (#5161, section 8): every version a payment may be made in, preferred
+  first. Without the setting the field is absent and the document is unchanged.
 - `spec`: the x402 v2 specification,
   <https://github.com/x402-foundation/x402/blob/main/specs/x402-specification-v2.md>.
   The payload is x402 v2 `exact`, an EIP-3009 `transferWithAuthorization` signed
@@ -2249,6 +2252,70 @@ limits as the kit's other work for unpaid callers (section 7). That is the
 owner's decision, not this issue's: #5162 builds the pinning test, this finding
 and the refusal. A Haven agent pays by EIP-3009 from its delegate address, which
 is an ordinary key, so Haven buyers are unaffected.
+
+### x402 version 1, beside version 2 (#5161)
+
+A deployment setting, `X402_V1`, off by default (owner decisions of 2026-12-20
+on #5161: accept version 1 during the pilot, and as an opt-in). Off, no code of
+this section runs and every answer is what it was: `x402-v1-off.test.ts` pins
+the unpaid 402's header and body, the refusal a version 1 payment gets, the
+headers of a version 2 answer and the discovery document's `payment` block, and
+was green on the tree before the setting existed.
+
+Where the two versions differ, read from the pinned packages (`@x402/core`
+2.29.0 and the legacy `x402` 1.2.0) and written out in `x402-v1.ts`: version 1
+carries the challenge in the 402's JSON body, names the network (`base-sepolia`)
+where version 2 has a CAIP-2 id, has `maxAmountRequired` for `amount` and the
+resource inside each option, sends the payment in `X-PAYMENT` as
+`{ x402Version: 1, scheme, network, payload }` with no echoed option and no
+resource, and reads the settlement from `X-PAYMENT-RESPONSE`.
+
+With the setting on:
+
+- **The challenge.** `send402` writes the version 1 challenge as the 402's
+  body (`refusalWithV1Challenge`: `error` and `message` first, as on every 402
+  of the kit). It is derived from the same challenge object as the header, so
+  the two cannot disagree. The `PAYMENT-REQUIRED` header is encoded from that
+  object exactly as before. One body cannot hold both shapes: the legacy
+  client's schema refuses a version 2 entry in `accepts`. This is the visible
+  cost of the setting, and why it is opt-in: a client that reads the version 2
+  challenge from the body does not find it.
+- **The payment.** `isV1Payment` is true only for a decoded header whose
+  `x402Version` is the number 1. In `handleUnknownKey`, inside the block whose
+  failures are answered 402 and charged to the address, `normalizeV1Payment`
+  refuses an envelope with any field beyond the four, a scheme other than the
+  quoted one, or a network name other than the quoted network's, and returns
+  the payment with the one quoted option as `accepted`, the quoted resource,
+  and the client's signed payload untouched. From there the code path is the
+  version 2 one: `verifyCdpAuthorization` (signature over the authorization for
+  the deployment's chain id and USDC contract, receiver, amount, window,
+  nonce), the reservation, and `settleThroughCdp`. The facilitator is sent the
+  version 2 form.
+- **What stands in for the two echo checks.** A version 2 payment's `accepted`
+  must equal a quoted option and its `resource.url` must equal the request's. A
+  version 1 payment carries neither, and neither is signed in either version,
+  so the quoted values are used and there is nothing of the client's to
+  compare. No check on a signed field is skipped. The kit issues one option per
+  product, and `normalizeV1Payment` refuses to run on a challenge with any
+  other number.
+- **The key.** Unchanged: `eip3009`, the chain id, the payer and the nonce
+  (section 6). One authorization is therefore one payment whichever version
+  wraps it.
+- **The answer.** A response whose request presented a version 1 payment is
+  remembered for the life of that request (`v1Answers`), and
+  `paymentResponseHeader` adds `X-PAYMENT-RESPONSE` for it beside
+  `PAYMENT-RESPONSE`, with the network's version 1 name, which is what the
+  legacy client's settle-response schema parses. A version 2 request gets
+  `PAYMENT-RESPONSE` only, also when the payment it presents was first made as
+  version 1.
+- **Where it shows.** `started` carries `x402_v1: true`, `check` prints an
+  `x402 version 1` line, and the discovery document carries `x402_versions`.
+
+Not done: no live version 1 payment (an operator step on #5161); no version 1
+client other than the legacy `x402` 1.2.0 and the V1 scheme client of
+`@x402/evm` 2.29.0 has been tried; the demo merchant is unchanged and refuses
+version 1 as before (the version cross-check in
+`packages/merchant-payments/src/payment-checks.ts` is untouched).
 
 ### Before settlement (unknown key)
 

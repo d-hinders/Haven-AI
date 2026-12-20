@@ -273,7 +273,20 @@ Then:
    ```
 
    For a `POST` route, send a body shaped like the product's `input_example`.
-8. **Pay once with a Haven agent.** The buyer must be a different Haven user
+8. **See a first sale with the test buyer.** One command pays one of your
+   products once, from a test wallet of your own, with x402's own client. It
+   needs no second Haven user and, pointed at `http://localhost:8080`, no public
+   address. [The test buyer](#the-test-buyer) has the three steps: a test key,
+   faucet money, the command. What you should see:
+   - The script prints the product, the amount, the transaction hash and the
+     status of the answer.
+   - The proxy logs `payment_settled` and `payment_delivered` for that payment.
+   - The sale on your Sales page.
+
+   This is your own test money and it counts as a sale. It did not come from a
+   Haven agent, so it leaves three things unchecked: a public `https` address,
+   an agent with an open budget, and the funding leg. Step 9 checks them.
+9. **Pay once with a Haven agent.** The buyer must be a different Haven user
    from you. Before this step you need four things on that second user, set
    up as [A buyer for the first paid call](#a-buyer-for-the-first-paid-call)
    describes:
@@ -2139,13 +2152,18 @@ between your accounts. Haven shows it as "Moved between your accounts" and it is
 **not a sale**, so it does not appear as revenue on the Sales page. The proxy
 does not ask who the buyer is; it accepts any wallet that signs the EIP-3009
 authorization its challenge asks for, and the sale record's `payer` is that
-wallet's address.
+wallet's address. A payment from [The test buyer](#the-test-buyer) is one of
+those: it comes from a wallet outside Haven, so it is a sale, though the money
+is your own.
 
-What has been tested: every live paid call so far, on Haven's own runs, came
-from a Haven agent. The kit's own tests pay with a plain wallet that signs the
-authorization, against a stand-in for Coinbase's facilitator, and with x402's
-own v2 EVM client against a stand-in chain. A buyer outside Haven is expected to
-work the same way, but no live payment from one has been exercised yet.
+What has been tested: on Haven's own runs, every live paid call but one came
+from a Haven agent. The one, on 2026-12-20, was a single payment of 0.01 test
+USDC on Base Sepolia from a plain-key wallet outside Haven, made with x402's own
+v2 EVM client through [The test buyer](#the-test-buyer) against a proxy on
+`localhost` (the transaction is recorded on #5132). A buyer outside Haven paying
+a proxy at a public address has not been tried. The kit's own tests pay with
+a plain wallet that signs the authorization, against a stand-in for Coinbase's
+facilitator, and with x402's own v2 EVM client against a stand-in chain.
 
 **A contract wallet cannot pay the kit.** A buyer whose paying address is a
 contract wallet (a smart account, a Safe, an ERC-4337 account) signs through its
@@ -2192,7 +2210,133 @@ These are the rules of the sale, and the discovery document states them in its
 one place they are written for the buyer; this section is the merchant's view of
 the same facts.
 
+## The test buyer
+
+The test buyer is one script in this repository that pays one of your products
+once on Base Sepolia, so you can see a first sale on your own. It pays with
+x402's own v2 client (`@x402/evm`, the version this repository pins) from a test
+wallet whose key you supply.
+
+It is a script you run beside your proxy, from a clone of this repository:
+`packages/paywall-proxy/test-buyer/test-buyer.ts`. It is not in the kit's image
+and it is not a command of the proxy. The image and the running proxy never
+read, create or hold a wallet key; that does not change.
+
+**It pays test USDC on Base Sepolia and nothing else.** The network and the
+asset are fixed in the script. No setting or option changes them, and a
+challenge that names any other network or asset is refused before anything is
+signed.
+
+You need Node 24 and the repository's dependencies: the `git clone` and `npm ci`
+lines of [Running from source](#running-from-source). You do not need to build
+the proxy from source; the script works against the container too.
+
+1. **Make a test wallet and put its key in a file.** Create a new key in a
+   wallet tool you already use, for this purpose only. Never use a key that
+   holds or receives real funds, and never your Sales account's. The script
+   does not create a key. Write it to a file outside the repository, readable
+   by you only:
+
+   ```bash
+   mkdir -p ~/haven-kit
+   printf 'TEST_BUYER_KEY=0x<your test key>\n' > ~/haven-kit/test-buyer.env
+   chmod 600 ~/haven-kit/test-buyer.env
+   ```
+2. **Fund the wallet from a faucet, by hand.** Open Circle's faucet,
+   `https://faucet.circle.com`, pick USDC and Base Sepolia, and paste the test
+   wallet's address. Haven funds nothing. The wallet needs no ETH: the payment
+   is a signed authorization, and Coinbase's facilitator sends the transaction.
+3. **Run it against one product route.** From the repository's root, with your
+   proxy running:
+
+   ```bash
+   node --env-file="$HOME/haven-kit/test-buyer.env" \
+     packages/paywall-proxy/test-buyer/test-buyer.ts \
+     http://localhost:8080/<one-of-your-routes>
+   ```
+
+   For a `POST` route add `--data` with a body shaped like the product's
+   `input_example`; `--method` names any other method. The command is the same
+   for a public address; a run against one has not been tried.
+
+What you should see:
+
+```text
+Product:      <the product's description> (<its URL>)
+Amount:       0.01 test USDC (10000 atomic units), from 0x<test wallet> to 0x<your PAY_TO>
+Transaction:  0x<settlement transaction hash>
+              https://sepolia.basescan.org/tx/0x<settlement transaction hash>
+Answer:       HTTP 200
+
+This was your own test money, paid from a wallet outside Haven, and it counts as a sale:
+it appears on your Sales page like a payment from any other buyer.
+It did not come from a Haven agent. This run therefore did not check:
+  - that your proxy is reachable at a public https address (a Haven agent pays only those);
+  - that an agent with an open budget (no recipient pin) can pay you;
+  - the funding leg from a Haven account to its agent's address.
+See "A buyer for the first paid call" in the README before you announce the endpoint.
+```
+
+The proxy logs `payment_settled` and `payment_delivered`, and the sale appears
+on your Sales page with the test wallet's address as its payer.
+
+**It is a sale, and it is your own money.** The payment goes through the same
+verify and settle path as any buyer's: the proxy has no branch for it and cannot
+tell it from a customer's. So it is counted among your sales on the test
+network, and nothing on Haven's side marks it (owner decision, 2026-12-05; to be
+looked at again before Base mainnet or fees). The rule in
+[Who can pay](#who-can-pay) is unchanged: a payment from your own Haven agent or
+account is still a move between your accounts and not a sale.
+
+**It is not a Haven agent.** A run tells you the proxy can take a payment and
+forward the call. It does not tell you that a Haven agent can pay you. Before
+you announce the endpoint, make one payment as
+[A buyer for the first paid call](#a-buyer-for-the-first-paid-call) describes.
+
+What the script refuses, each before it signs anything:
+
+- a challenge that names a network other than Base Sepolia, or an asset other
+  than Base Sepolia test USDC, in any of its options;
+- an RPC endpoint that is not on Base Sepolia;
+- a price above 1 test USDC, unless you pass `--max-usdc <amount>` for that run;
+- a challenge that asks for a transfer method other than the EIP-3009
+  authorization, or for a payment valid for more than an hour;
+- a wallet that cannot cover the price. The message names the wallet, what it
+  holds and the price, and says to fund it from a faucet;
+- a balance it could not read;
+- a missing or malformed `TEST_BUYER_KEY`. The script does not print the key,
+  and removes it from every line it writes.
+
+Each run signs a new authorization and pays once. The script follows no
+redirect: the challenge comes from the address you gave, and the signed payment
+goes to that address only.
+
+It prints a sale only when the proxy's answer names a successful settlement on
+Base Sepolia with a transaction hash. Otherwise it prints the proxy's status,
+error code and message, and exits with a non-zero code. It says "No sale was
+made" only when the answer is a `4xx` with an error code in its body and no
+payment response, which it takes as the proxy's own refusal. For every other
+answer without a settlement (a `5xx`, a `2xx`, a `4xx` without an error code,
+or a payment response it could not read or that reports no success) it says
+the proxy may not know yet whether the payment settled. For a redirect it says
+that it does not follow one. In both cases, check the proxy's log and the
+wallet's balance before you run it again.
+
+`Answer` is the status of the proxy's answer to the paid call. When the payment
+settled and the call was not delivered, the proxy answers with an error code in
+the body (for example `upstream_failed_after_settlement`), and the script
+prints that code under the status.
+
+| Setting | Meaning |
+|---|---|
+| `TEST_BUYER_KEY` | The test wallet's private key, `0x` and 64 hexadecimal characters. Required. Read by the script only. |
+| `TEST_BUYER_RPC_URL` | A Base Sepolia RPC endpoint for the balance read. Default `https://sepolia.base.org`. |
+
 ## A buyer for the first paid call
+
+For a first sale on your own, use [The test buyer](#the-test-buyer). This
+section is the second step: a Haven agent as the buyer, which is what your
+customers' agents are.
 
 This section sets up a Haven agent as the buyer. It must belong to a different
 Haven user: a payment from your own agent or account is a move between your
@@ -2621,10 +2765,10 @@ to the section that explains it.
 
 ### Who can pay
 
-- **A buyer outside Haven has not been tried.** Every live paid call so far
-  came from a Haven agent; a buyer outside Haven is expected to work the same
-  way, but none has paid yet ([Who can pay](#who-can-pay)). #5132 is the
-  operator step that records one.
+- **A buyer outside Haven has paid once, on `localhost`.** One live payment
+  from a plain-key wallet outside Haven settled on Base Sepolia on 2026-12-20,
+  against a proxy on `localhost` ([Who can pay](#who-can-pay)). A buyer outside
+  Haven paying a proxy at a public address has not been tried.
 - **x402's version 1 client cannot pay.** The kit challenges with
   `x402Version: 2`, so a client that signs a version 1 payment is refused
   ([Who can pay](#who-can-pay)). #5161 would accept version 1 beside version 2.

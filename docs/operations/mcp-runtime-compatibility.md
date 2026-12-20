@@ -99,13 +99,22 @@ last-verified: "2026-11-26"
 > A confirmed x402 payment that carries an open
 > `merchant_call_failed_after_settlement` reconciliation event now answers
 > next action `stop_and_tell_user`, with the phase the plain mapping gives a
-> confirmed payment (`payment_confirmed`) and a `message` that says the payment
-> settled with the merchant, the call failed, there is nothing to sweep, and
-> not to pay again. Before, such a payment past the merchant-report grace
-> window answered `funded_but_unsettled` / `retry_original_x402_request`, which
-> re-signs a fresh authorization and would pay the merchant a second time. The
-> stranded-funds answer (`sweep_stranded_funds`) still wins when its own event
-> is open on the same payment.
+> confirmed payment (`payment_confirmed`), no `delivered` field, and a
+> `message` that says the merchant answered that it took the payment and its
+> call failed, that Haven has not verified this, and not to pay again. No such
+> event existed before, so no payment changes its answer today. What the new
+> answer prevents: an EIP-3009 payment with no verified merchant settlement and
+> no recorded merchant response answers `funded_but_unsettled` /
+> `retry_original_x402_request` once the merchant-report grace window has
+> passed, which re-signs a fresh authorization; with this event open it does
+> not. The stranded-funds answer (`sweep_stranded_funds`) comes first when its
+> own event is open on the same payment and no verified merchant settlement
+> outranks it.
+>
+> The same predicate gates `GET /x402/:id/sign-context`
+> (`modules/x402/sign-context.ts`), so that route now refuses a re-sign for
+> such a payment. That is a restriction on a signing read, and it is intended.
+> It is tested at the predicate, not through the route.
 >
 > No wire value is added: the phase, the next action and the `message` field
 > all exist. No tool name, argument, input schema, strict-input list,

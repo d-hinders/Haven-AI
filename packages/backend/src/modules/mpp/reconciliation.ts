@@ -98,6 +98,19 @@ export async function handleReconciliationEvent(
   // SDK's own `recordRetryRejected` swallows failures, so nothing on that
   // path changes behaviour — it simply stops writing a flag that contradicts
   // the evidence row it wrote a moment earlier.
+  // #5199: the type describes a merchant's answer to a paid x402 request, so
+  // it is refused on any other rail.
+  if (eventType === MERCHANT_CALL_FAILED_AFTER_SETTLEMENT && rail !== 'x402') {
+    return {
+      statusCode: 409,
+      body: {
+        error: 'merchant_call_failed_after_settlement is recorded for x402 payments only',
+        payment_id: payment.id,
+        event_type: eventType,
+      },
+    }
+  }
+
   // #5199: the same holds for `merchant_call_failed_after_settlement`. A
   // recorded merchant response says the call was delivered; "the call failed"
   // reported after it contradicts that record and is refused the same way.

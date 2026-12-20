@@ -65,6 +65,8 @@ interface Seeded {
 }
 
 interface SeedOptions {
+  /** The payment's rail and source; `x402` unless given. */
+  rail?: string
   events?: string[]
   evidenceProofStatus?: 'payment_confirmed' | 'merchant_response_observed' | 'protocol_receipt_attached'
   confirmedMinutesAgo?: number
@@ -101,11 +103,11 @@ async function seed(opts: SeedOptions = {}): Promise<Seeded> {
              '0x00000000000000000000000000000000000000c1',
              '100000', '0.10', $5, 0, '0xsign', 'confirmed', $6,
              NOW() - ($7 || ' minutes')::interval,
-             NOW() + interval '10 minutes', 'x402', 'x402',
+             NOW() + interval '10 minutes', $8, $8,
              'https://merchant.example/v1/items/1',
              '0x00000000000000000000000000000000000000c1', '{"settlement_scheme":"eip3009"}'::jsonb)
      RETURNING id`,
-    [agentId, userId, ACCOUNT, CHAIN_ID, DELEGATE, txHash, String(opts.confirmedMinutesAgo ?? 60)],
+    [agentId, userId, ACCOUNT, CHAIN_ID, DELEGATE, txHash, String(opts.confirmedMinutesAgo ?? 60), opts.rail ?? 'x402'],
   )
   const paymentId = intent.rows[0].id
   if (opts.evidenceProofStatus) {
@@ -123,8 +125,8 @@ async function seed(opts: SeedOptions = {}): Promise<Seeded> {
     await db.query(
       `INSERT INTO machine_payment_reconciliation_events
          (payment_intent_id, agent_id, user_id, rail, event_type, status, reason)
-       VALUES ($1, $2, $3, 'x402', $4, 'open', 'seeded')`,
-      [paymentId, agentId, userId, eventType],
+       VALUES ($1, $2, $3, $5, $4, 'open', 'seeded')`,
+      [paymentId, agentId, userId, eventType, opts.rail ?? 'x402'],
     )
   }
   return {
@@ -198,6 +200,15 @@ describeDb('#5199: a payment the merchant took and whose call failed', () => {
     const result = await handleReconciliationEvent(s.agent.id, s.paymentId, 'x402', CALL_FAILED, s.txHash, 'failed', undefined)
     expect(result.statusCode).toBeLessThan(300)
     expect(await eventStatus(s.paymentId, CALL_FAILED)).toBe('open')
+  })
+
+  it('is refused on a rail other than x402, and the stranded type is not', async () => {
+    const s = await seed({ rail: 'mpp_demo' })
+    const refused = await handleReconciliationEvent(s.agent.id, s.paymentId, 'mpp_demo', CALL_FAILED, s.txHash, 'no', undefined)
+    expect(refused.statusCode).toBe(409)
+    expect(await findReconciliationEvent(s.paymentId, s.agent.id, CALL_FAILED)).toBeNull()
+    const other = await handleReconciliationEvent(s.agent.id, s.paymentId, 'mpp_demo', REJECTED, s.txHash, 'yes', undefined)
+    expect(other.statusCode).toBeLessThan(300)
   })
 
   // ── what the owner's views read ────────────────────────────────────────────
@@ -313,14 +324,39 @@ describeDb('#5199: a payment the merchant took and whose call failed', () => {
     const status = await getAgentPaymentStatus(s.agent, s.paymentId)
     expect(status?.phase).toBe('payment_confirmed')
     expect(status?.next_action).toBe('stop_and_tell_user')
-    expect(status?.message).toMatch(/settled with the merchant/)
+    expect(status?.message).toMatch(/its call then failed/)
     expect(status?.message).toMatch(/Do not pay again/)
-    expect(status?.message).toMatch(/nothing to sweep/)
+    // It says whose word this is, and does not tell the agent there is nothing to sweep.
+    expect(status?.message).toMatch(/Haven has not verified it/)
+    expect(status?.message).not.toMatch(/sweep/)
+    expect(status).not.toHaveProperty('delivered')
 
     // The control: the same payment with no event IS offered the retry, so the guard above is what withholds it.
     const control = await seed({ confirmedMinutesAgo: 600 })
     expect(isFundedX402AwaitingMerchantLeg((await findIntentStatusRow(control.paymentId, control.agent.id))!)).toBe(true)
     expect((await getAgentPaymentStatus(control.agent, control.paymentId))?.next_action).toBe('retry_original_x402_request')
+  })
+
+  it('never says delivered beside it, even with a settlement receipt attached, which alone does say delivered', async () => {
+    // The order a client must use: the event first, then the receipt.
+    const s = await seed({ events: [CALL_FAILED], evidenceProofStatus: 'protocol_receipt_attached' })
+    const status = await getAgentPaymentStatus(s.agent, s.paymentId)
+    expect(status?.next_action).toBe('stop_and_tell_user')
+    expect(status).not.toHaveProperty('delivered')
+    // The control: the same receipt with no event is a delivered payment.
+    const control = await seed({ evidenceProofStatus: 'protocol_receipt_attached' })
+    expect(await getAgentPaymentStatus(control.agent, control.paymentId)).toMatchObject({ next_action: 'none', delivered: true })
+  })
+
+  it('an event of this type on a payment that is not x402 changes nothing in the status answer', async () => {
+    // The route refuses such a report; this is the answer if a row existed anyway.
+    const s = await seed({ rail: 'mpp_demo', events: [CALL_FAILED], evidenceProofStatus: 'protocol_receipt_attached' })
+    const plain = await seed({ rail: 'mpp_demo', evidenceProofStatus: 'protocol_receipt_attached' })
+    const withEvent = await getAgentPaymentStatus(s.agent, s.paymentId)
+    const without = await getAgentPaymentStatus(plain.agent, plain.paymentId)
+    expect(withEvent?.next_action).toBe(without?.next_action)
+    expect(withEvent?.message).toBe(without?.message)
+    expect(withEvent?.delivered).toBe(without?.delivered)
   })
 
   it('a stranded-funds event on the same payment still answers sweep', async () => {

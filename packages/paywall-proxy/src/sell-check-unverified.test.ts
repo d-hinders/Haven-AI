@@ -14,10 +14,7 @@
  * the change (`ddeeb44a1`).
  */
 import { afterEach, describe, expect, it } from 'vitest'
-import { decodePaymentRequiredHeader, decodePaymentSignatureHeader, encodePaymentSignatureHeader } from '@x402/core/http'
-import { x402Client } from '@x402/core/client'
-import { registerExactEvmScheme } from '@x402/evm/exact/client'
-import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
+import { decodePaymentSignatureHeader, encodePaymentSignatureHeader } from '@x402/core/http'
 import { DEFAULT_LIMITS } from './limits.js'
 import { newBuyer, startHarness, type Harness, type ProductFixture, type UpstreamBehaviour } from './test-harness.js'
 import type { SiwxChallenge } from './siwx.js'
@@ -196,16 +193,19 @@ describe('#5215: a header nothing has verified draws no more checks than an unpa
     await new Promise((resolve) => setTimeout(resolve, 1_200))
     const before = checksFor('slow')
     const held = [0, 1].map(() => post(soldPath('slow'), 'attacker', { 'payment-signature': forge(real) }).catch(() => undefined))
-    await new Promise((resolve) => setTimeout(resolve, 300))
-    expect(checksFor('slow') - before).toBe(2)
+    // Counted once both are answered: a request that found no room is answered
+    // at once and never retried, so this does not depend on timing.
     await Promise.all(held)
+    expect(checksFor('slow') - before).toBe(2)
   })
 
   it('a request that finds the gate full gives its in-flight count back', async () => {
     h = await startHarness({
       products: [CREDITS],
       upstreamRoutes: {
-        [checkPath('slow')]: { status: 200, body: 'sell', delayMs: 1_000 },
+        // Slow enough that the run of refused requests below ends well inside it.
+        [checkPath('slow')]: { status: 200, body: 'sell', delayMs: 2_500 },
+        [checkPath('mid')]: { status: 200, body: 'sell', delayMs: 600 },
         [checkPath('fast')]: SELL,
       },
       env: ADDRESS_HEADER,
@@ -223,12 +223,11 @@ describe('#5215: a header nothing has verified draws no more checks than an unpa
     await Promise.all(holders)
     // The gate is free again. That address can hold both permits: a count left
     // held by the refusals would leave it room for one check in flight.
-    const before = checksFor('slow')
-    const held = [0, 1].map(() => post(soldPath('slow'), 'other', { 'payment-signature': forge(real) }).catch(() => undefined))
-    await new Promise((resolve) => setTimeout(resolve, 300))
-    expect(checksFor('slow') - before).toBe(2)
+    const before = checksFor('mid')
+    const held = [0, 1].map(() => post(soldPath('mid'), 'other', { 'payment-signature': forge(real) }).catch(() => undefined))
     await Promise.all(held)
-  })
+    expect(checksFor('mid') - before).toBe(2)
+  }, 15_000)
 
   it('forged-header checks held in flight from one address do not stop the check of a payment from another address', async () => {
     h = await startHarness({
@@ -240,7 +239,7 @@ describe('#5215: a header nothing has verified draws no more checks than an unpa
       },
       env: ADDRESS_HEADER,
       // An allowance larger than the slots across all callers, so what bounds the
-      // checks one address holds in flight is its unpaid slots, not its allowance.
+      // checks one address holds in flight is its per-address count, not its allowance.
       overrides: { limits: { sellCheckBurst: 2 * DEFAULT_LIMITS.sellCheckConcurrency } },
     })
     // Signed for the fast route, so the setup does not wait on the slow check.
@@ -264,7 +263,7 @@ describe('#5215: a header nothing has verified draws no more checks than an unpa
     await Promise.all(held)
   })
 
-  it('one address cannot hold every check slot: its unpaid slots are fewer than the slots across all callers', () => {
+  it('one address cannot hold every check slot: its per-address count is smaller than the slots across all callers', () => {
     // The test above relies on this. If the two limits are ever made equal, one
     // address could hold the gate and this must be thought through again.
     expect(DEFAULT_LIMITS.unpaidConcurrentPerIp).toBeLessThan(DEFAULT_LIMITS.sellCheckConcurrency)

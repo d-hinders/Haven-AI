@@ -293,8 +293,8 @@ Then:
    faucet money, the command. For this run on `localhost`, leave
    `PUBLIC_BASE_URL` out, or set it to the loopback origin you call, such as
    `http://localhost:8080`: the challenge then names the address the test buyer
-   calls. The proxy reads its settings when it starts, so recreate the
-   container after you change it (step 7), and set the public `https` origin of
+   calls. The proxy reads its settings when it starts, so restart it
+   after you change it (in the container: recreate it, step 7), and set the public `https` origin of
    step 5 again before step 9: a Haven agent still needs it. A live run of the
    test buyer against `localhost` with `PUBLIC_BASE_URL` set to a public address
    has not been made. What you should see:
@@ -979,8 +979,9 @@ not `source` it.
 
 To the proxy, an empty value is the same as an unset one, for every setting
 except `UPSTREAM_AUTH_SCHEME` and `UPSTREAM_<NAME>_AUTH_SCHEME`: there an empty
-value counts as set, and sends the key bare, with no scheme in front of it
-([All settings](#all-settings)). In the container, delete the `PRODUCTS_FILE`
+value counts as set: the key is then sent bare, with no scheme in front of it,
+and where the scheme must be unset (with `UPSTREAM_AUTH=none`) an empty one
+refuses startup ([All settings](#all-settings)). In the container, delete the `PRODUCTS_FILE`
 and `PAYMENTS_DB` lines rather than emptying them: the image sets both, and an
 empty line replaces the image's value, so the proxy refuses to start.
 
@@ -2827,8 +2828,8 @@ with the transaction hash and the merchant reference, and the sale on your
 Sales account's Sales page. A `sales_report_retry` line may come first: each
 resend described above logs one, with the status (`null` when there was no
 answer), the attempt number and `delay_ms`, the wait before the next attempt
-(10000 after a 425: Haven asks for ten seconds, and the proxy waits the longer
-of that and its own delay). One with status 425 straight after a sale is
+(after a 425, 10000 on the first two resends and 16000 on the third: Haven asks
+for ten seconds, and the proxy waits the longer of that and its own delay). One with status 425 straight after a sale is
 expected, because Haven accepts the record once the transaction has three
 confirmations, and it is normally followed by `sales_report_accepted`. When the
 three resends run out the proxy logs `sales_report_gave_up` and the record

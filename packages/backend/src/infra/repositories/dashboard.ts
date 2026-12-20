@@ -258,7 +258,10 @@ export const FIND_FIRST_AGENT_PAYMENT_SQL = `SELECT pi.id, pi.agent_id, a.name A
       AND NOT EXISTS (
         SELECT 1 FROM machine_payment_reconciliation_events mpre
         WHERE mpre.payment_intent_id = pi.id
-          AND mpre.event_type = 'merchant_retry_rejected_after_payment'
+          -- #5199: a payment whose merchant call failed delivered nothing either,
+          -- so it is not the payment the first-payment card celebrates. An EXISTS,
+          -- so naming two types cannot duplicate a row.
+          AND mpre.event_type IN ('merchant_retry_rejected_after_payment', 'merchant_call_failed_after_settlement')
           AND mpre.status = 'open'
       )
       AND (

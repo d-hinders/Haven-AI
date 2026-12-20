@@ -258,7 +258,7 @@ export const FIND_PAYMENT_INTENT_AGENT_MATCHES_SQL = `SELECT pi.id,
               mpe.fx_rate_sek AS fx_rate_sek,
               mpe.fx_source AS fx_source,
               mpe.fx_rates AS fx_rates,
-              mpre.event_type AS payment_reconciliation_event_type
+              COALESCE(mpre.event_type, mpcf.event_type) AS payment_reconciliation_event_type
        FROM payment_intents pi
        JOIN agents a ON a.id = pi.agent_id
        LEFT JOIN machine_payment_evidence mpe ON mpe.payment_intent_id = pi.id
@@ -266,6 +266,10 @@ export const FIND_PAYMENT_INTENT_AGENT_MATCHES_SQL = `SELECT pi.id,
          ON mpre.payment_intent_id = pi.id
         AND mpre.status = 'open'
         AND mpre.event_type = 'merchant_retry_rejected_after_payment'
+       LEFT JOIN machine_payment_reconciliation_events mpcf
+         ON mpcf.payment_intent_id = pi.id
+        AND mpcf.status = 'open'
+        AND mpcf.event_type = 'merchant_call_failed_after_settlement'
        JOIN smart_accounts us
          ON us.user_id = pi.user_id
         AND us.id = ANY($3)
@@ -364,7 +368,7 @@ export const FIND_CONFIRMED_X402_PAYMENT_INTENTS_SQL = `SELECT pi.id,
             (pi.machine_metadata->>'merchant_settlement_nonce_derived')::boolean AS settlement_nonce_derived,
             pi.machine_metadata->>'merchant_settlement_receipt_verdict' AS receipt_verdict,
             (mpe.payment_proof_header IS NOT NULL) AS has_stored_header,
-            mpre.event_type AS payment_reconciliation_event_type,
+            COALESCE(mpre.event_type, mpcf.event_type) AS payment_reconciliation_event_type,
             pi.confirmed_at,
             pi.created_at
      FROM payment_intents pi
@@ -374,6 +378,10 @@ export const FIND_CONFIRMED_X402_PAYMENT_INTENTS_SQL = `SELECT pi.id,
        ON mpre.payment_intent_id = pi.id
       AND mpre.status = 'open'
       AND mpre.event_type = 'merchant_retry_rejected_after_payment'
+     LEFT JOIN machine_payment_reconciliation_events mpcf
+       ON mpcf.payment_intent_id = pi.id
+      AND mpcf.status = 'open'
+      AND mpcf.event_type = 'merchant_call_failed_after_settlement'
      JOIN smart_accounts us
        ON us.user_id = pi.user_id
       AND us.id = ANY($2)

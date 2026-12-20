@@ -16,6 +16,7 @@ import { getExplorerUrlOrNull } from '@/lib/chains'
 import NetworkPill from '@/components/NetworkPill'
 import { formatDateTime, truncate } from '@/lib/format'
 import { parseX402Hostname, paymentSourceTitle } from '@/lib/transaction-labels'
+import { MERCHANT_CALL_FAILED_REASON, merchantCallFailedCause } from '@/lib/merchant-call-failed-copy'
 import { strandedFundsCauseWithLocation } from '@/lib/stranded-funds-copy'
 import {
   counterpartyLabel,
@@ -450,10 +451,14 @@ export default function TransactionDetailPanel({
   // ── The callout, when the record needs one ──
   let callout: ReactNode = null
   if (tx.paymentFlowStatus === 'needs_attention') {
+    // #5199: two reasons, two sentences. They say opposite things about where
+    // the money is, so neither may stand in for the other.
     const cause =
       tx.paymentAttentionReason === 'merchant_retry_rejected_after_payment'
         ? strandedFundsCauseWithLocation(1)
-        : 'This payment needs your attention.'
+        : tx.paymentAttentionReason === MERCHANT_CALL_FAILED_REASON
+          ? merchantCallFailedCause()
+          : 'This payment needs your attention.'
     callout = (
       <NoticeRow
         className="mt-4"

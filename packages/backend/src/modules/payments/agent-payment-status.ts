@@ -576,6 +576,11 @@ export function isFundedX402AwaitingMerchantLeg(payment: PaymentIntentStatusRow)
   return (
     payment.status === 'confirmed' &&
     !payment.funded_but_unsettled &&
+    // #5199: load-bearing the same way as the verified settlement below. An
+    // open `merchant_call_failed_after_settlement` event says the merchant WAS
+    // paid and its call failed. Re-signing a fresh authorization would pay that
+    // merchant a second time for the same request.
+    !payment.call_failed_after_settlement &&
     railFor(payment) === AgentPaymentRail.X402 &&
     settlementSchemeOf(payment.machine_metadata) === 'eip3009' &&
     !hasVerifiedMerchantSettlement(payment.machine_metadata) &&
@@ -732,6 +737,21 @@ function intentStateFor(payment: PaymentIntentStatusRow): {
       phase: AgentPaymentPhase.FundedButUnsettled,
       nextAction: AgentPaymentNextAction.SweepStrandedFunds,
       message: "Haven's funding leg confirmed but the merchant rejected the payment retry. The delegate wallet may hold stranded funds — tell the user to review this payment in Haven.",
+    }
+  }
+  // #5199: the merchant was paid and then failed the call. The phase stays
+  // what the plain mapping gives a confirmed payment (nothing about the money
+  // is unsettled); the next action and the message are what change, so an
+  // agent polling this payment is not told all is well and is not told to pay
+  // again. No new wire value: `stop_and_tell_user` already exists.
+  if (payment.status === 'confirmed' && payment.call_failed_after_settlement) {
+    return {
+      ...paymentIntentState(payment.status),
+      nextAction: AgentPaymentNextAction.StopAndTellUser,
+      message:
+        "The payment settled with the merchant, but the merchant's call failed and nothing was delivered. " +
+        'The money is with the merchant, not in the agent wallet, so there is nothing to sweep. ' +
+        'Do not pay again for this request: tell the user, who can ask the merchant for the call or a refund.',
     }
   }
   if (isFundedX402AwaitingMerchantLeg(payment)) {

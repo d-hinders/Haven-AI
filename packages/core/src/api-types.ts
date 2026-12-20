@@ -3387,7 +3387,7 @@ export type paths = {
         put?: never;
         /**
          * Record a merchant retry reconciliation event.
-         * @description Records a post-payment reconciliation marker when the merchant/protocol retry rejects or needs follow-up after a confirmed payment. The event is audit context only; it does not move funds. The payment is resolved scoped to the calling agent, so another agent's payment answers 404 with nothing written. #2292: an acceptance is terminal — a merchant_retry_rejected_after_payment on a payment that already carries a client-reported merchant response (machine_payment_evidence proof_status merchant_response_observed or protocol_receipt_attached) answers 409 rather than re-opening a stranded-funds flag on a delivered payment.
+         * @description Records a post-payment reconciliation marker when the merchant/protocol retry rejects or needs follow-up after a confirmed payment. The event is audit context only; it does not move funds. The payment is resolved scoped to the calling agent, so another agent's payment answers 404 with nothing written. #2292: an acceptance is terminal — a merchant_retry_rejected_after_payment on a payment that already carries a client-reported merchant response (machine_payment_evidence proof_status merchant_response_observed or protocol_receipt_attached) answers 409 rather than re-opening a stranded-funds flag on a delivered payment. #5199: merchant_call_failed_after_settlement records that the merchant took the payment and then failed the call it paid for. The money is with the merchant, so the event is not a stranded-funds flag: a sweep does not close it and it does not offer one. It is refused with the same 409 when a merchant response is already recorded.
          */
         post: operations["recordMachinePaymentReconciliationEvent"];
         delete?: never;
@@ -6831,7 +6831,7 @@ export type components = {
             paymentId: string;
             rail: string;
             /** @enum {string} */
-            eventType: "merchant_retry_rejected_after_payment";
+            eventType: "merchant_retry_rejected_after_payment" | "merchant_call_failed_after_settlement";
             txHash?: string;
             reason?: string;
             details?: {
@@ -6958,7 +6958,7 @@ export type components = {
             /** @enum {string|null} */
             paymentFlowStatus?: "paid" | "confirming_merchant" | "needs_attention" | null;
             /** @enum {string|null} */
-            paymentAttentionReason?: "merchant_retry_rejected_after_payment" | null;
+            paymentAttentionReason?: "merchant_retry_rejected_after_payment" | "merchant_call_failed_after_settlement" | null;
             /** @enum {string} */
             activityType?: "delegate_sweep";
             agentName?: string;
@@ -7074,7 +7074,7 @@ export type components = {
             /** @enum {string|null} */
             paymentFlowStatus?: "paid" | "confirming_merchant" | "needs_attention" | null;
             /** @enum {string|null} */
-            paymentAttentionReason?: "merchant_retry_rejected_after_payment" | null;
+            paymentAttentionReason?: "merchant_retry_rejected_after_payment" | "merchant_call_failed_after_settlement" | null;
             /** @enum {string} */
             activityType?: "delegate_sweep";
             agentName?: string;

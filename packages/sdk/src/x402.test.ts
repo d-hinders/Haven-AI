@@ -2879,3 +2879,159 @@ describe('#4215 — the local retry retries the settlement report on a retryable
     expect(outcome).toMatchObject({ outcome: 'refused', statusCode: 409 })
   })
 })
+
+// ── #5199: a 2xx that says "the payment settled and the call was not
+// delivered" is recorded as its own state, not as an accepted delivery. ──
+
+describe('#5199 — a paid request the merchant took and then failed is not recorded as delivered', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  const SETTLEMENT_TX = `0x${'cd'.repeat(32)}`
+  const FUNDING_TX = `0x${'ab'.repeat(32)}`
+  const receiptHeader = (transaction: string): string => btoa(JSON.stringify({ transaction }))
+  /** The kit's answer for a settled payment whose upstream call failed, as its `answerSettled` writes it. */
+  const kitFailure = (over: Record<string, unknown> = {}): string =>
+    JSON.stringify({
+      error: 'upstream_failed_after_settlement',
+      message: 'The payment settled and the upstream call failed.',
+      payment: { tx_hash: SETTLEMENT_TX, chain: 'eip155:8453' },
+      reason: 'upstream_error',
+      retry: { forwards_left: 2, after_seconds: 0 },
+      sign_in_with_x: { info: { nonce: 'abc' } },
+      ...over,
+    })
+
+  /**
+   * The paid-flow mock sequence up to the merchant's paid answer, then a
+   * backend that answers by route. `eventStatus` is what the reconciliation
+   * route answers; `evidenceStatus` what the evidence route answers.
+   */
+  function flow(paid: { body: string; headers: Record<string, string> }, backend: { eventStatus?: number } = {}) {
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(paymentRequired), {
+      status: 402, headers: { 'Content-Type': 'application/json' },
+    }))
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({
+      payment_id: 'pay_5199',
+      status: 'pending_signature',
+      chain_id: 8453,
+      account_address: safeAddress,
+      token: 'USDC', amount: '0.02', to: delegateAddress,
+      resource_url: paymentRequired.resource.url,
+      sign_data: { hash: userOpSignData.hash, signature_scheme: 'eip712_userop', typed_data: userOpTypedData, components: { payer_account: safeAddress }, instructions: 'Sign' },
+    }), { status: 201 }))
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({
+      payment_id: 'pay_5199', status: 'confirmed', tx_hash: FUNDING_TX, chain_id: 8453,
+      token: 'USDC', amount: '0.02', to: delegateAddress,
+    }), { status: 200 }))
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(X402_AGENT_RESPONSE), { status: 200 }))
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(X402_TAX_UNAVAILABLE), { status: 200 }))
+    fetchMock.mockResolvedValueOnce(new Response(paid.body, { status: 200, headers: paid.headers }))
+    fetchMock.mockImplementation(async (input) => {
+      if (String(input).endsWith('/machine-payments/reconciliation-events')) {
+        const status = backend.eventStatus ?? 202
+        return new Response(
+          JSON.stringify(status < 300 ? { event_id: 'event-5199' } : { error: 'refused', error_code: 'merchant_settlement_not_verified' }),
+          { status },
+        )
+      }
+      return new Response('{}', { status: 200 })
+    })
+    return fetchMock
+  }
+
+  const backendPosts = (fetchMock: ReturnType<typeof flow>): Array<{ route: string; body: Record<string, unknown> }> =>
+    fetchMock.mock.calls
+      .filter((c) => String(c[0]).startsWith('https://haven.example/machine-payments/') && (c[1] as RequestInit | undefined)?.method === 'POST')
+      .map((c) => ({
+        route: String(c[0]).replace('https://haven.example/machine-payments/', ''),
+        body: JSON.parse((c[1] as RequestInit).body as string) as Record<string, unknown>,
+      }))
+      .filter((post) => post.route === 'evidence' || post.route === 'reconciliation-events')
+
+  async function pay(): Promise<Response> {
+    const haven = new HavenClient({
+      apiKey: 'test' as never, delegateKey: `0x${'01'.repeat(32)}`, baseUrl: 'https://haven.example',
+    })
+    const quote = await haven.quoteX402(paymentRequired.resource.url, { method: 'POST', body: '{}' })
+    return haven.payX402Quote(quote)
+  }
+
+  it('reports the settlement hash, then the event, and never an accepted delivery; the caller gets the merchant answer unchanged', async () => {
+    const body = kitFailure()
+    const fetchMock = flow({ body, headers: { 'Content-Type': 'application/json', 'PAYMENT-RESPONSE': receiptHeader(SETTLEMENT_TX) } })
+    const res = await pay()
+    expect(res.status).toBe(200)
+    expect(await res.text()).toBe(body)
+
+    const posts = backendPosts(fetchMock)
+    expect(posts.map((post) => post.route)).toEqual(['evidence', 'reconciliation-events'])
+    // FIRST the merchant's settlement hash, with the header the request sent as
+    // its proof, and nothing that says a merchant answered: no status, no receipt.
+    expect(posts[0]!.body).toEqual({
+      paymentId: 'pay_5199',
+      rail: 'x402',
+      txHash: SETTLEMENT_TX,
+      paymentProofHeaderName: expect.any(String),
+      paymentProofHeader: expect.any(String),
+    })
+    // THEN the event, anchored on Haven's own funding hash.
+    expect(posts[1]!.body).toMatchObject({
+      paymentId: 'pay_5199',
+      rail: 'x402',
+      eventType: 'merchant_call_failed_after_settlement',
+      txHash: FUNDING_TX,
+      details: {
+        resource_url: paymentRequired.resource.url,
+        retry_status: 200,
+        reported_by: 'sdk_paid_request',
+        merchant_reported_error: 'upstream_failed_after_settlement',
+        merchant_settlement_tx_hash_claimed: SETTLEMENT_TX,
+        merchant_forwards_left_claimed: 2,
+      },
+    })
+    // The record carries the classifier's closed result, not the merchant's body.
+    expect(JSON.stringify(posts[1]!.body)).not.toContain('sign_in_with_x')
+    expect(JSON.stringify(posts[1]!.body)).not.toContain('The payment settled and the upstream call failed')
+  })
+
+  it('when Haven does not record the event, writes what it wrote before: the accepted record, so the payment is never left with none', async () => {
+    const fetchMock = flow(
+      { body: kitFailure(), headers: { 'Content-Type': 'application/json', 'PAYMENT-RESPONSE': receiptHeader(SETTLEMENT_TX) } },
+      { eventStatus: 409 },
+    )
+    const res = await pay()
+    expect(res.status).toBe(200)
+    const posts = backendPosts(fetchMock)
+    expect(posts.map((post) => post.route)).toEqual(['evidence', 'reconciliation-events', 'evidence', 'evidence'])
+    // After the refused event: the funding report with the merchant's status, as before this change.
+    expect(posts[2]!.body).toMatchObject({ paymentId: 'pay_5199', txHash: FUNDING_TX, merchantStatus: 200 })
+    expect(posts[3]!.body).toMatchObject({ txHash: SETTLEMENT_TX })
+  })
+
+  it.each([
+    ['a delivered answer', 'paid content', { 'PAYMENT-RESPONSE': receiptHeader(SETTLEMENT_TX) }],
+    ['a delivered JSON answer', JSON.stringify({ result: 'ok' }), { 'Content-Type': 'application/json', 'PAYMENT-RESPONSE': receiptHeader(SETTLEMENT_TX) }],
+    ['the failure body with no receipt header', kitFailure(), { 'Content-Type': 'application/json' }],
+    ['the failure body naming another transaction than the receipt', kitFailure({ payment: { tx_hash: `0x${'ee'.repeat(32)}` } }), { 'Content-Type': 'application/json', 'PAYMENT-RESPONSE': receiptHeader(SETTLEMENT_TX) }],
+    ['the failure body sent as plain text', kitFailure(), { 'Content-Type': 'text/plain', 'PAYMENT-RESPONSE': receiptHeader(SETTLEMENT_TX) }],
+    ['a call still in flight', kitFailure({ error: 'payment_in_flight' }), { 'Content-Type': 'application/json', 'PAYMENT-RESPONSE': receiptHeader(SETTLEMENT_TX) }],
+  ])('%s is recorded as before: no event is posted', async (_name, body, headers) => {
+    const fetchMock = flow({ body, headers })
+    await pay()
+    const routes = backendPosts(fetchMock).map((post) => post.route)
+    expect(routes).not.toContain('reconciliation-events')
+    expect(routes[0]).toBe('evidence')
+  })
+
+  it('on a payment whose settlement is the funding transaction, posts the event alone', async () => {
+    const fetchMock = flow({
+      body: kitFailure({ payment: { tx_hash: FUNDING_TX } }),
+      headers: { 'Content-Type': 'application/json', 'PAYMENT-RESPONSE': receiptHeader(FUNDING_TX) },
+    })
+    await pay()
+    expect(backendPosts(fetchMock).map((post) => post.route)).toEqual(['reconciliation-events'])
+  })
+})

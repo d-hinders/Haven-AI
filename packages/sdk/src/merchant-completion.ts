@@ -27,6 +27,12 @@ import {
 } from './mcp-merchant-transport.js'
 import { x402PaymentHeaderNamesFor, x402PaymentHeaderNamesSent, x402PaymentHeaderSchemeOf } from './x402.js'
 import { decidePostFundingMerchantAnswer, parseProtocolReceiptHeader } from './merchant-answer.js'
+import {
+  MERCHANT_CALL_FAILED_STATUS,
+  merchantCallFailedAfterSettlementFor,
+  type MerchantCallFailedAfterSettlement,
+  type MerchantCallFailedCode,
+} from './merchant-call-failed.js'
 // #4763: the two receipt parsers live in merchant-answer.ts now — the leaf both
 // sides can import — so this module's export surface is unchanged while the
 // runtime cycle between the two files is gone.
@@ -62,7 +68,14 @@ import { X_TAX_DECLARATION_HEADER, withTaxDeclarationHeader, type TaxDeclaration
  */
 
 /** #2292: what an agent says a merchant answered to a retry Haven did not make. */
-export type X402MerchantOutcome = 'accepted' | 'rejected'
+export type X402MerchantOutcome =
+  | 'accepted'
+  | 'rejected'
+  /**
+   * #5199: the merchant took the payment and the call it paid for was not
+   * delivered: a 200 whose body says so (`merchantCallFailedAfterSettlementFor`).
+   */
+  | 'call_failed'
 
 /** #2292: what Haven wrote down for such a report. */
 export interface X402MerchantOutcomeReport {
@@ -86,9 +99,39 @@ export interface X402MerchantOutcomeReport {
    * of the body the agent relayed.
    */
   merchantCheckRefusal?: MerchantCheckRefusalCode | null
+  /**
+   * #5199: the merchant's own code for why the paid call was not delivered.
+   * Present on a `call_failed` report only. From the closed set, never other
+   * text of the body the agent relayed.
+   */
+  merchantCallFailed?: MerchantCallFailedCode
 }
 
 const MERCHANT_BODY_SNIPPET_LIMIT = 1000
+
+/** #5199: the reconciliation event for a payment the merchant took and whose call failed. */
+export const MERCHANT_CALL_FAILED_EVENT_TYPE = 'merchant_call_failed_after_settlement'
+
+/**
+ * #5199: what the event carries. Only values from the classifier's closed
+ * result: the merchant's body itself is not stored, since it can carry a
+ * sign-in challenge and other text Haven has no use for on this record.
+ */
+function merchantCallFailedDetails(
+  resourceUrl: string,
+  merchantStatus: number,
+  callFailed: MerchantCallFailedAfterSettlement,
+  reportedBy: 'sdk_paid_request' | 'agent_manual_retry',
+): Record<string, unknown> {
+  return {
+    resource_url: resourceUrl,
+    retry_status: merchantStatus,
+    reported_by: reportedBy,
+    merchant_reported_error: callFailed.code,
+    merchant_settlement_tx_hash_claimed: callFailed.settlementTxHash,
+    merchant_forwards_left_claimed: callFailed.forwardsLeft,
+  }
+}
 
 /**
  * #4552: the shape of a merchant-reported reason CODE.
@@ -542,6 +585,34 @@ export class MerchantCompletion {
       )
     }
 
+    // #5199: a 2xx that says "the payment settled and the call was not
+    // delivered" is not an accepted delivery. It is recorded as its own state,
+    // and the response is returned to the caller unchanged, as before: what
+    // the caller sees does not change here, what Haven writes down does.
+    //
+    // The record is made only when Haven accepts it, which it does only for a
+    // payment whose settlement it has verified. When it does not (the node has
+    // not seen the merchant's transaction yet, or the backend is older), this
+    // falls through to the accepted record below, exactly what was written
+    // before this change. That is the safe side: a payment with NO record
+    // reads, after the grace window, as "the merchant was never paid, resume
+    // to retry", and a resume re-signs a fresh authorization for a merchant
+    // that already took one.
+    const callFailed = await this.merchantCallFailedIn(retryResponse, reportedSettlementTxHash)
+    if (
+      callFailed &&
+      (await this.recordMerchantCallFailed({
+        paymentId: receipt.paymentId,
+        fundingTxHash: receipt.txHash,
+        resourceUrl: receipt.resourceUrl,
+        paymentHeader: receipt.paymentHeader,
+        merchantStatus: retryResponse.status,
+        callFailed,
+      }))
+    ) {
+      return retryResponse
+    }
+
     // The receipt the shared decision derived: the PAYMENT-RESPONSE header as
     // sent, or the `_meta` settlement re-encoded so the one existing decoder
     // reads both forms. Read before the rejection gate above (#4062) — reused
@@ -856,6 +927,78 @@ export class MerchantCompletion {
     })
   }
 
+  /**
+   * #5199: classify a 2xx merchant answer as "settled, call not delivered".
+   * Reads a clone, and only a JSON body: the same bodies `readToolResult`
+   * already buffers, so a binary or streamed paid resource is not read here.
+   * On this path the buyer holds the `PAYMENT-RESPONSE` header, and the answer
+   * must name the same settlement transaction the header does.
+   */
+  private async merchantCallFailedIn(
+    response: Response,
+    receiptSettlementTxHash: string | null | undefined,
+  ): Promise<MerchantCallFailedAfterSettlement | null> {
+    if (response.status !== MERCHANT_CALL_FAILED_STATUS) return null
+    if (typeof receiptSettlementTxHash !== 'string') return null
+    if (!(response.headers.get('content-type') ?? '').toLowerCase().includes('application/json')) return null
+    try {
+      return merchantCallFailedAfterSettlementFor(response.status, await response.clone().text(), receiptSettlementTxHash)
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * #5199: write "the merchant took this payment and its call failed". Two
+   * calls, in this order:
+   *
+   * 1. the merchant's settlement hash, through the evidence endpoint's
+   *    settlement branch, which verifies the delegate-to-merchant transfer
+   *    on-chain and leaves the row's proof status alone (it is not a merchant
+   *    response). Skipped when the hash is the funding hash, which on erc7710
+   *    it is: there, confirmed already is the merchant's settlement;
+   * 2. the reconciliation event, which the backend records only for a payment
+   *    whose settlement it knows of.
+   *
+   * Returns whether the event was recorded. Never throws: a failure here must
+   * not change what the caller of a completed request sees.
+   */
+  private async recordMerchantCallFailed(input: {
+    paymentId: string
+    fundingTxHash: string
+    resourceUrl: string
+    paymentHeader: string | undefined
+    merchantStatus: number
+    callFailed: MerchantCallFailedAfterSettlement
+  }): Promise<boolean> {
+    const settlement = input.callFailed.settlementTxHash
+    try {
+      if (
+        isWellFormedSettlementTxHash(settlement) &&
+        !isZeroSettlementTxHash(settlement) &&
+        settlement.toLowerCase() !== input.fundingTxHash.toLowerCase()
+      ) {
+        await this.reportEvidence({
+          paymentId: input.paymentId,
+          rail: 'x402',
+          txHash: settlement,
+          ...settlementProofFields(input.paymentHeader),
+        })
+      }
+      await this.post('/machine-payments/reconciliation-events', {
+        paymentId: input.paymentId,
+        rail: 'x402',
+        eventType: MERCHANT_CALL_FAILED_EVENT_TYPE,
+        txHash: input.fundingTxHash,
+        reason: `Merchant answered HTTP ${input.merchantStatus} ${input.callFailed.code}: the payment settled and the call was not delivered`,
+        details: merchantCallFailedDetails(input.resourceUrl, input.merchantStatus, input.callFailed, 'sdk_paid_request'),
+      })
+      return true
+    } catch {
+      return false
+    }
+  }
+
   async recordRetryRejected(input: {
     rail: string
     paymentId: string
@@ -965,7 +1108,26 @@ export class MerchantCompletion {
     // the one thing about the claim Haven CAN check without contacting the
     // merchant, so it checks it.
     const looksAccepted = input.merchantStatus >= 200 && input.merchantStatus < 300
-    if (looksAccepted !== (input.outcome === 'accepted')) {
+    // #5199: `call_failed` is the third outcome, and the one the status alone
+    // cannot decide: it is a 200 whose BODY says the payment settled and the
+    // call was not delivered. So it is accepted only with that body, read by
+    // the same closed-set classifier the SDK's own paid request uses.
+    const callFailed =
+      input.outcome === 'call_failed'
+        ? merchantCallFailedAfterSettlementFor(input.merchantStatus, input.merchantBody ?? null)
+        : null
+    if (input.outcome === 'call_failed' && !callFailed) {
+      throw new HavenApiError(
+        `outcome "call_failed" needs the merchant's answer: merchant_status ${MERCHANT_CALL_FAILED_STATUS} and, in merchant_body, ` +
+          'the JSON body whose `error` says the payment settled and the call was not delivered ' +
+          '(for example upstream_failed_after_settlement) and whose `payment.tx_hash` names the settlement. ' +
+          'For any other 2xx report "accepted"; for a non-2xx report "rejected".',
+        400,
+        undefined,
+        input.paymentId,
+      )
+    }
+    if (input.outcome !== 'call_failed' && looksAccepted !== (input.outcome === 'accepted')) {
       throw new HavenApiError(
         `outcome "${input.outcome}" contradicts merchant_status ${input.merchantStatus}: ` +
           'report "accepted" only for a 2xx and "rejected" only for a non-2xx.',
@@ -1002,6 +1164,28 @@ export class MerchantCompletion {
     }
 
     const txHash = status.txHash
+    if (callFailed) {
+      // The backend records this only for a payment whose settlement it has
+      // verified, and answers 409 `merchant_settlement_not_verified`
+      // otherwise. That refusal is passed on as it is: the agent's next step
+      // is to report the settlement hash, which the answer names.
+      await this.post('/machine-payments/reconciliation-events', {
+        paymentId: status.paymentId,
+        rail: 'x402',
+        eventType: MERCHANT_CALL_FAILED_EVENT_TYPE,
+        txHash,
+        reason: `Agent-reported: merchant answered HTTP ${input.merchantStatus} ${callFailed.code}: the payment settled and the call was not delivered`,
+        details: merchantCallFailedDetails(resourceUrl, input.merchantStatus, callFailed, 'agent_manual_retry'),
+      })
+      return {
+        paymentId: status.paymentId,
+        outcome: 'call_failed',
+        txHash,
+        resourceUrl,
+        recorded: 'reconciliation_event',
+        merchantCallFailed: callFailed.code,
+      }
+    }
     if (input.outcome === 'rejected') {
       // #4552: the merchant's own reason, parsed from the UNTRUNCATED body —
       // the report path holds no merchant headers (accepting them would be a

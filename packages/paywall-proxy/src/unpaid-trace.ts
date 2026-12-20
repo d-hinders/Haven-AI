@@ -25,13 +25,15 @@
  * - `rate_limited` — a 429, by the limit that answered it: `unpaid_per_address`
  *   (§7's per-address limit on unpaid and unverified requests),
  *   `free_per_address` and `free_per_route` (#5130's free-route limits), and
- *   `sell_check_per_address` (#5184's per-address allowance for an unpaid
- *   request's check).
+ *   `sell_check_per_address` (#5184's per-address allowance for the check of
+ *   an unpaid request and, since #5215, of a payment header the store does not
+ *   know).
  *
  * It never records a request body, a payment header, a path the caller chose or
  * a client address. Every hosted Haven buyer reaches the merchant from one
  * shared address, so a run of `unpaid_per_address` counts is what the design
- * document's shared-throttle question (#5148) looks like in the log.
+ * document's shared-throttle question (#5148) looks like in the log, and since
+ * #5215 a run of `sell_check_per_address` counts on a product with a check.
  */
 import type { LogFn } from './log.js'
 

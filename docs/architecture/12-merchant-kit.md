@@ -1902,9 +1902,11 @@ known key but not its `authorizationDigest` (402 `payment_mismatch`): a header
 that has not verified is not yet a payment, and anyone can sign one with an
 empty key or rebuild one from a settled payment. Once an IP is over the limit,
 its requests with an unknown key are answered 429 before they are reserved. A
-header that verifies is not counted, because every hosted Haven buyer reaches
-the merchant from Haven's own servers, one shared address, and counting
-honest payments would throttle all of them together. A 429 comes before
+header that verifies is not counted against this limit, because every hosted
+Haven buyer reaches the merchant from Haven's own servers, one shared address,
+and counting honest payments would throttle all of them together. (On a product
+with a check, the check's own per-address allowance does count the header,
+before it is verified: "The check's limits" below, #5215.) A 429 comes before
 settlement, so a Haven buyer recovers through verify-then-sweep (section 8). **A request whose
 header matches a known key's digest is never answered 429**, so a payer whose
 payment settled can always retry from behind a busy shared address (section 6).
@@ -1995,19 +1997,52 @@ from the 32 upstream slots a paid forward uses.
   the check is not made. It is a rate limit and never `unavailable`: a Haven
   buyer must be able to tell "ask again later" from "the merchant cannot
   answer".
-- **A request that carries a payment draws from its own allowance, of the same
-  size, counted per payment and never per client address.** Every hosted Haven
-  buyer reaches the merchant from one shared address, so counting the paid
-  allowance by address would let unpaid traffic stop a paid call's check. A
-  payment is forwarded at most three times, so its own allowance of 60 a minute
-  cannot be exhausted in practice; the allowance exists so the two cannot
-  interfere.
-- **Both draw from a cap on checks in flight, taken without waiting.** Two
-  gates, one for unpaid checks and one for paid ones, each holding at most 16
-  checks at once, so a flood of unpaid checks cannot stop a paid call's check
-  either. Neither gate is the 32 upstream slots: a check in flight never holds
-  one, so many checks cannot stop a paid forward from getting a slot. Over the
-  cap the answer is the same 429 `rate_limited` before settlement.
+- **A payment header the store does not know counts as unpaid (#5215, owner
+  decision 2026-12-20).** Its key is the payer and nonce the caller wrote, which
+  cost nothing to change, so it is no basis for an allowance: as first built,
+  the check on such a header drew from a per-payment allowance keyed by them,
+  and 40 forged headers from one address reached the merchant's check 40 times.
+  For 40 unpaid requests the issue recorded 9; re-measured in the review of the
+  fix it is 10, the burst. The check now draws from the
+  same per-address allowance as an unpaid request's (`sellCheckUnpaidLimiter`,
+  keyed by the client address), and its 429 is counted in `unpaid_traffic` as
+  `sell_check_per_address`. One address holds at most 10 such checks in flight
+  (`unpaidConcurrentPerIp`), counted on its own: it is not the address's 10
+  unpaid request slots, so the rule above that a request with a payment header
+  does not count toward those still holds.
+- **A payment the store holds draws from its own allowance, of the same size,
+  counted per payment.** That is a settled payment presented again
+  (`forwardWithProof`). An honest payment needs at most three checks, because
+  it is forwarded at most three times.
+- **Each draws from its own cap on checks in flight, taken without waiting.**
+  Three gates, one for unpaid checks, one for headers the store does not know
+  and one for payments it holds, each holding at most 16 checks at once. A
+  header nothing has verified never holds the gate of payments the store holds.
+  It has a gate of its own, and not the unpaid one, so that a flood of plain
+  unpaid checks still cannot stop the check of a first payment (#5184's owner
+  decision 7, as far as it can hold once such a header counts as unpaid). One
+  address cannot fill that gate, because 10 is fewer than 16;
+  `sell-check-unverified.test.ts` pins that the two limits stay in that order.
+  No gate is the 32 upstream slots: a check in flight never holds one, so many
+  checks cannot stop a paid forward from getting a slot. Over a cap the answer
+  is the same 429 `rate_limited` before settlement.
+
+**The cost the owner accepted with #5215.** Every hosted Haven buyer reaches the
+merchant from one shared address, so on a product with a check those buyers
+share one allowance (60 a minute, a burst of 10) and one count of 10 in flight
+for the check on a first payment. The unpaid request that fetches the challenge
+draws from the same allowance, so one purchase of such a product takes two
+checks from the address. Measured at the default limits, one address buys a
+product with a check 5 times in a row where it buys one without a check 9
+times (`sell-check-unverified.test.ts` pins both); by arithmetic the sustained
+rate is 30 purchases a minute, where the per-payment rule allowed 60. A hosted
+purchase that makes a second unpaid request (a quote, then the payment's own
+challenge fetch) takes three checks; that count is read from the README's
+description of the hosted tools and is not measured. A buyer answered 429 on
+its check has had nothing verified or settled: the check runs before verify.
+What is not bounded per address is unchanged: several addresses together can
+still fill a gate, as they could before, and a first payment is then answered
+429.
 
 The check's own deadline is 5 s. It runs before the buyer pays, so it is short:
 `UPSTREAM_TIMEOUT_MS` (up to 180 s) is far too long to hold a buyer who has not

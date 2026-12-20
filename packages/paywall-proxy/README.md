@@ -2288,7 +2288,11 @@ there.
 `x402` package's own client at **1.2.0**, the version this repository pins for
 the test, and with the V1 scheme client of `@x402/evm` 2.29.0 handed the body's
 challenge, both against a stand-in chain and a stand-in for Coinbase's
-facilitator. No live version 1 payment has been made. No other version 1 client
+facilitator. One live version 1 payment has been made: on 2026-12-20, 0.01 test
+USDC on Base Sepolia, built by the legacy `x402` 1.2.0 client from the body's
+challenge and sent in `X-PAYMENT` to a proxy on `localhost` (the transaction is
+recorded on #5161). Coinbase's facilitator settled it and the answer carried
+`X-PAYMENT-RESPONSE`. No other version 1 client
 has been tried, and no legacy HTTP wrapper has read the kit's 402: the `x402`
 package builds and signs a payment but does not itself read a response. From
 its published source (read, not run), `x402-fetch` 1.1.0 reads `x402Version`
@@ -2296,8 +2300,8 @@ and `accepts` from the body, parses each entry, sends the payment in
 `X-PAYMENT`, and by default refuses to pay more than 0.10 USDC for one call
 unless its caller raises that limit. What Coinbase's facilitator is sent for a version 1 payment is
 the version 2 form, with the option the kit quoted and the buyer's signed
-authorization unchanged; that the live facilitator settles it is the
-expectation the stand-in encodes, not something a live run has shown.
+authorization unchanged; the one live payment above is the evidence that the
+live facilitator settles that form.
 
 ## The test buyer
 
@@ -2860,7 +2864,7 @@ to the section that explains it.
   against a proxy on `localhost` ([Who can pay](#who-can-pay)). A buyer outside
   Haven paying a proxy at a public address has not been tried.
 - **A version 1 client can pay only where the deployment sets `X402_V1=on`,
-  and no live version 1 payment has been made.** By default the kit challenges
+  and one live version 1 payment has been made, on `localhost`.** By default the kit challenges
   with `x402Version: 2` and refuses a version 1 payment ([Who can
   pay](#who-can-pay)). With the setting on, the body of every 402 that carries a challenge changes shape
   ([x402 version 1](#x402-version-1)).

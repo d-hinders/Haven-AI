@@ -2321,7 +2321,9 @@ With the setting on:
 - **Where it shows.** `started` carries `x402_v1: true`, `check` prints an
   `x402 version 1` line, and the discovery document carries `x402_versions`.
 
-Not done: no live version 1 payment (an operator step on #5161); no version 1
+One live version 1 payment has been made (2026-12-20, Base Sepolia, the legacy
+`x402` 1.2.0 client against a proxy on `localhost`, recorded on #5161): the
+live facilitator settled the version 2 form. Not done: no version 1
 client other than the legacy `x402` 1.2.0 and the V1 scheme client of
 `@x402/evm` 2.29.0 has been tried, and no legacy HTTP wrapper has read the
 kit's 402 (`x402-fetch` is not a dependency; its 1.1.0 source was read); the demo merchant is unchanged and refuses

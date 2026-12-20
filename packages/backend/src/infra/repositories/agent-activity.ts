@@ -130,7 +130,7 @@ export const LIST_AGENT_PAYMENTS_SQL = `SELECT pi.id,
               pi.delegation_hash,
               pi.created_at,
               pi.confirmed_at,
-              mpre.event_type AS payment_reconciliation_event_type
+              COALESCE(mpre.event_type, mpcf.event_type) AS payment_reconciliation_event_type
        FROM payment_intents pi
        LEFT JOIN smart_accounts us
          ON us.user_id = pi.user_id
@@ -142,6 +142,10 @@ export const LIST_AGENT_PAYMENTS_SQL = `SELECT pi.id,
          ON mpre.payment_intent_id = pi.id
         AND mpre.status = 'open'
         AND mpre.event_type = 'merchant_retry_rejected_after_payment'
+       LEFT JOIN machine_payment_reconciliation_events mpcf
+         ON mpcf.payment_intent_id = pi.id
+        AND mpcf.status = 'open'
+        AND mpcf.event_type = 'merchant_call_failed_after_settlement'
        WHERE pi.agent_id = $1
        ORDER BY pi.created_at DESC
        LIMIT $2 OFFSET $3`
@@ -194,7 +198,7 @@ export const LIST_AGENT_PAYMENTS_FILTERED_SQL = `SELECT pi.id,
               pi.delegation_hash,
               pi.created_at,
               pi.confirmed_at,
-              mpre.event_type AS payment_reconciliation_event_type
+              COALESCE(mpre.event_type, mpcf.event_type) AS payment_reconciliation_event_type
        FROM payment_intents pi
        LEFT JOIN smart_accounts us
          ON us.user_id = pi.user_id
@@ -206,11 +210,15 @@ export const LIST_AGENT_PAYMENTS_FILTERED_SQL = `SELECT pi.id,
          ON mpre.payment_intent_id = pi.id
         AND mpre.status = 'open'
         AND mpre.event_type = 'merchant_retry_rejected_after_payment'
+       LEFT JOIN machine_payment_reconciliation_events mpcf
+         ON mpcf.payment_intent_id = pi.id
+        AND mpcf.status = 'open'
+        AND mpcf.event_type = 'merchant_call_failed_after_settlement'
        WHERE pi.agent_id = $1
          AND ($2::text IS NULL
               OR pi.status = $2
               OR ($2 = 'pending' AND pi.status IN ('pending_signature', 'submitted'))
-              OR ($2 = 'needs_attention' AND mpre.event_type IS NOT NULL
+              OR ($2 = 'needs_attention' AND (mpre.event_type IS NOT NULL OR mpcf.event_type IS NOT NULL)
                   AND COALESCE(pi.payment_rail, pi.source, 'direct') = ANY($3::text[])
                   AND pi.status IN ('confirmed', 'executed')))
          AND ($4::text IS NULL OR pi.created_at >= $4::timestamptz)
@@ -241,11 +249,15 @@ export const COUNT_AGENT_PAYMENTS_FILTERED_SQL = `SELECT COUNT(*)
          ON mpre.payment_intent_id = pi.id
         AND mpre.status = 'open'
         AND mpre.event_type = 'merchant_retry_rejected_after_payment'
+       LEFT JOIN machine_payment_reconciliation_events mpcf
+         ON mpcf.payment_intent_id = pi.id
+        AND mpcf.status = 'open'
+        AND mpcf.event_type = 'merchant_call_failed_after_settlement'
        WHERE pi.agent_id = $1
          AND ($2::text IS NULL
               OR pi.status = $2
               OR ($2 = 'pending' AND pi.status IN ('pending_signature', 'submitted'))
-              OR ($2 = 'needs_attention' AND mpre.event_type IS NOT NULL
+              OR ($2 = 'needs_attention' AND (mpre.event_type IS NOT NULL OR mpcf.event_type IS NOT NULL)
                   AND COALESCE(pi.payment_rail, pi.source, 'direct') = ANY($3::text[])
                   AND pi.status IN ('confirmed', 'executed')))
          AND ($4::text IS NULL OR pi.created_at >= $4::timestamptz)
@@ -403,7 +415,7 @@ export const LIST_FEED_PAYMENTS_SQL = `SELECT pi.id,
               pi.delegation_hash,
               pi.created_at,
               pi.confirmed_at,
-              mpre.event_type AS payment_reconciliation_event_type
+              COALESCE(mpre.event_type, mpcf.event_type) AS payment_reconciliation_event_type
        FROM payment_intents pi
        LEFT JOIN smart_accounts us
          ON us.user_id = pi.user_id
@@ -415,6 +427,10 @@ export const LIST_FEED_PAYMENTS_SQL = `SELECT pi.id,
          ON mpre.payment_intent_id = pi.id
         AND mpre.status = 'open'
         AND mpre.event_type = 'merchant_retry_rejected_after_payment'
+       LEFT JOIN machine_payment_reconciliation_events mpcf
+         ON mpcf.payment_intent_id = pi.id
+        AND mpcf.status = 'open'
+        AND mpcf.event_type = 'merchant_call_failed_after_settlement'
        WHERE pi.agent_id = ANY($1)
        ORDER BY pi.created_at DESC
        LIMIT $2 OFFSET $3`

@@ -14,7 +14,10 @@ export type MachinePaymentFlowStatus =
   | 'needs_attention'
 
 export type MachinePaymentAttentionReason =
+  /** The merchant refused the paid retry: the money is stranded on the agent's delegate wallet. */
   | 'merchant_retry_rejected_after_payment'
+  /** #5199: the merchant took the payment and its call failed: the money is with the merchant. */
+  | 'merchant_call_failed_after_settlement'
 
 export interface MachinePaymentLifecycle {
   paymentFlowStatus: MachinePaymentFlowStatus | null
@@ -38,6 +41,12 @@ export function machinePaymentLifecycle(input: {
     return {
       paymentFlowStatus: 'needs_attention',
       paymentAttentionReason: 'merchant_retry_rejected_after_payment',
+    }
+  }
+  if (input.reconciliationEventType === 'merchant_call_failed_after_settlement') {
+    return {
+      paymentFlowStatus: 'needs_attention',
+      paymentAttentionReason: 'merchant_call_failed_after_settlement',
     }
   }
 

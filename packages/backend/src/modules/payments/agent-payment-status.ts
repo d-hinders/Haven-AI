@@ -572,10 +572,29 @@ function hasVerifiedMerchantSettlement(machineMetadata: unknown): boolean {
  * of another payment's in-flight funding. A pull is not proof of delivery, but
  * it is proof a retry must not re-pay.
  */
+/**
+ * #5199: a confirmed x402 payment with an open
+ * `merchant_call_failed_after_settlement` event. x402 only: the event describes
+ * a merchant kit's answer to a paid x402 request, and the report route refuses
+ * it on any other rail.
+ */
+export function callFailedAfterSettlement(payment: PaymentIntentStatusRow): boolean {
+  return (
+    payment.status === 'confirmed' &&
+    payment.call_failed_after_settlement &&
+    railFor(payment) === AgentPaymentRail.X402
+  )
+}
+
 export function isFundedX402AwaitingMerchantLeg(payment: PaymentIntentStatusRow): boolean {
   return (
     payment.status === 'confirmed' &&
     !payment.funded_but_unsettled &&
+    // #5199: load-bearing the same way as the verified settlement below. An
+    // open `merchant_call_failed_after_settlement` event says the merchant WAS
+    // paid and its call failed. Re-signing a fresh authorization would pay that
+    // merchant a second time for the same request.
+    !payment.call_failed_after_settlement &&
     railFor(payment) === AgentPaymentRail.X402 &&
     settlementSchemeOf(payment.machine_metadata) === 'eip3009' &&
     !hasVerifiedMerchantSettlement(payment.machine_metadata) &&
@@ -732,6 +751,27 @@ function intentStateFor(payment: PaymentIntentStatusRow): {
       phase: AgentPaymentPhase.FundedButUnsettled,
       nextAction: AgentPaymentNextAction.SweepStrandedFunds,
       message: "Haven's funding leg confirmed but the merchant rejected the payment retry. The delegate wallet may hold stranded funds — tell the user to review this payment in Haven.",
+    }
+  }
+  // #5199: the merchant was paid and then failed the call. The phase stays
+  // what the plain mapping gives a confirmed payment (nothing about the money
+  // is unsettled); the next action and the message are what change, so an
+  // agent polling this payment is not told all is well and is not told to pay
+  // again. No new wire value: `stop_and_tell_user` already exists.
+  // The message says whose word this is. The event is recorded from the
+  // agent's report of the merchant's answer, and this branch does not check
+  // whether a merchant settlement was verified, so it does not say "nothing
+  // to sweep". When one WAS verified the answer carries that beside this
+  // message; the writer that follows under #5199 is where the message gets a
+  // verified-settlement wording.
+  if (callFailedAfterSettlement(payment)) {
+    return {
+      ...paymentIntentState(payment.status),
+      nextAction: AgentPaymentNextAction.StopAndTellUser,
+      message:
+        "The merchant answered that it took this payment and that its call then failed, so nothing was delivered. " +
+        "This is recorded from the agent's report of that answer; Haven has not verified it. " +
+        'Do not pay again for this request: tell the user, who can ask the merchant for the call or a refund.',
     }
   }
   if (isFundedX402AwaitingMerchantLeg(payment)) {
@@ -1083,7 +1123,11 @@ function statusFromRow(
       // #3420: additive delivered-visibility — `true` only when the merchant's
       // response is recorded server-side; the key is OMITTED otherwise so the
       // payload never claims a `false` it cannot know.
-      ...(payment.merchant_leg_reported ? { delivered: true as const } : {}),
+      // #5199: never beside an open `merchant_call_failed_after_settlement`
+      // event. A settlement receipt can be attached to such a payment, which
+      // sets `merchant_leg_reported`, and the answer would then say delivered
+      // in a field and "nothing was delivered" in its message.
+      ...(payment.merchant_leg_reported && !callFailedAfterSettlement(payment) ? { delivered: true as const } : {}),
       // #3475 follow-up: additive alongside `delivered` — same read
       // `isFundedX402AwaitingMerchantLeg` already performs, surfaced so a
       // caller does not have to re-derive it from `machine_metadata`.

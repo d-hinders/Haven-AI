@@ -1050,6 +1050,9 @@ export const FIND_INTENT_STATUS_ROW_SQL = `SELECT pi.id, pi.chain_id, pi.token_s
             pi.machine_metadata->>'user_op_hash' AS user_op_hash,
             pi.machine_metadata->>'submission_outcome' AS submission_outcome,
             (mpre.id IS NOT NULL) AS funded_but_unsettled,
+            -- #5199: an open merchant_call_failed_after_settlement event. A second join, not a wider one:
+            -- the money is at the merchant, so this must never read as funded_but_unsettled.
+            (mpcf.id IS NOT NULL) AS call_failed_after_settlement,
             EXISTS (SELECT 1 FROM machine_payment_evidence mpe
                     WHERE mpe.payment_intent_id = pi.id
                       AND mpe.proof_status IN ('merchant_response_observed', 'protocol_receipt_attached'))
@@ -1059,6 +1062,10 @@ export const FIND_INTENT_STATUS_ROW_SQL = `SELECT pi.id, pi.chain_id, pi.token_s
        ON mpre.payment_intent_id = pi.id
       AND mpre.event_type = 'merchant_retry_rejected_after_payment'
       AND mpre.status = 'open'
+     LEFT JOIN machine_payment_reconciliation_events mpcf
+       ON mpcf.payment_intent_id = pi.id
+      AND mpcf.event_type = 'merchant_call_failed_after_settlement'
+      AND mpcf.status = 'open'
      WHERE pi.id = $1 AND pi.agent_id = $2
      LIMIT 1`
 
@@ -1113,6 +1120,8 @@ export interface PaymentIntentStatusRow {
   submission_outcome: string | null
   /** True when an open merchant_retry_rejected_after_payment reconciliation event exists. */
   funded_but_unsettled: boolean
+  /** #5199: an open `merchant_call_failed_after_settlement` event: the merchant was paid and its call failed. */
+  call_failed_after_settlement: boolean
   /**
    * #2145: true when a machine_payment_evidence row records a merchant
    * response ('merchant_response_observed' or 'protocol_receipt_attached').

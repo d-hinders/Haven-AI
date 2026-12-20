@@ -3265,7 +3265,7 @@ export type paths = {
         };
         /**
          * Fetch x402 or MPP payment/approval state.
-         * @description Branch on next_action, never on message prose. #2145: a confirmed x402 EIP-3009 payment whose merchant leg was never reported (the agent died between the funding confirmation and the merchant retry) answers phase funded_but_unsettled with next_action retry_original_x402_request — resume that payment rather than starting a new one. A client-reported merchant rejection answers sweep_stranded_funds instead.
+         * @description Branch on next_action, never on message prose. #2145: a confirmed x402 EIP-3009 payment whose merchant leg was never reported (the agent died between the funding confirmation and the merchant retry) answers phase funded_but_unsettled with next_action retry_original_x402_request — resume that payment rather than starting a new one. A client-reported merchant rejection answers sweep_stranded_funds instead. #5199: an x402 payment with an open merchant_call_failed_after_settlement event answers stop_and_tell_user with the confirmed phase, omits `delivered`, and is never offered that retry. An open merchant rejection on the same payment, with no verified merchant settlement, answers sweep_stranded_funds first.
          */
         get: operations["getMachinePaymentStatus"];
         put?: never;
@@ -3387,7 +3387,7 @@ export type paths = {
         put?: never;
         /**
          * Record a merchant retry reconciliation event.
-         * @description Records a post-payment reconciliation marker when the merchant/protocol retry rejects or needs follow-up after a confirmed payment. The event is audit context only; it does not move funds. The payment is resolved scoped to the calling agent, so another agent's payment answers 404 with nothing written. #2292: an acceptance is terminal — a merchant_retry_rejected_after_payment on a payment that already carries a client-reported merchant response (machine_payment_evidence proof_status merchant_response_observed or protocol_receipt_attached) answers 409 rather than re-opening a stranded-funds flag on a delivered payment.
+         * @description Records a post-payment reconciliation marker when the merchant/protocol retry rejects or needs follow-up after a confirmed payment. The event is audit context only; it does not move funds. The payment is resolved scoped to the calling agent, so another agent's payment answers 404 with nothing written. #2292: an acceptance is terminal — a merchant_retry_rejected_after_payment on a payment that already carries a client-reported merchant response (machine_payment_evidence proof_status merchant_response_observed or protocol_receipt_attached) answers 409 rather than re-opening a stranded-funds flag on a delivered payment. #5199: merchant_call_failed_after_settlement records that the merchant took the payment and then failed the call it paid for. The money is with the merchant, so the event is not a stranded-funds flag: a sweep does not close it and it does not offer one. It is refused with the same 409 when a merchant response is already recorded, and with a 409 on any rail other than x402. The event is the agent's report of the merchant's answer; Haven does not verify it.
          */
         post: operations["recordMachinePaymentReconciliationEvent"];
         delete?: never;
@@ -3670,7 +3670,7 @@ export type paths = {
         };
         /**
          * The first agent payment the dashboard names, or null.
-         * @description The earliest QUALIFYING agent payment for the user, or `payment: null`. Qualifying means: confirmed with a tx_hash, on the delegation rail, not funded-but-unsettled (no open merchant_retry_rejected_after_payment event), and — for an EIP-3009 x402 row — the merchant leg is PROVEN (a recorded on-chain-verified settlement hash, or a recorded merchant answer). A confirmed EIP-3009 row whose merchant has not pulled yet is excluded, because the card claims a real event. The counterparty is named through the existing rules: contact name, else receipt-merchant name, else the x402 resource host; a raw address is never returned. Read-only: it moves no money and grants no authority.
+         * @description The earliest QUALIFYING agent payment for the user, or `payment: null`. Qualifying means: confirmed with a tx_hash, on the delegation rail, not funded-but-unsettled (no open merchant_retry_rejected_after_payment event), no open merchant_call_failed_after_settlement event (#5199: the merchant took the payment and its call failed, so nothing was delivered), and — for an EIP-3009 x402 row — the merchant leg is PROVEN (a recorded on-chain-verified settlement hash, or a recorded merchant answer). A confirmed EIP-3009 row whose merchant has not pulled yet is excluded, because the card claims a real event. The counterparty is named through the existing rules: contact name, else receipt-merchant name, else the x402 resource host; a raw address is never returned. Read-only: it moves no money and grants no authority.
          */
         get: operations["getDashboardFirstAgentPayment"];
         put?: never;
@@ -6831,7 +6831,7 @@ export type components = {
             paymentId: string;
             rail: string;
             /** @enum {string} */
-            eventType: "merchant_retry_rejected_after_payment";
+            eventType: "merchant_retry_rejected_after_payment" | "merchant_call_failed_after_settlement";
             txHash?: string;
             reason?: string;
             details?: {
@@ -6958,7 +6958,7 @@ export type components = {
             /** @enum {string|null} */
             paymentFlowStatus?: "paid" | "confirming_merchant" | "needs_attention" | null;
             /** @enum {string|null} */
-            paymentAttentionReason?: "merchant_retry_rejected_after_payment" | null;
+            paymentAttentionReason?: "merchant_retry_rejected_after_payment" | "merchant_call_failed_after_settlement" | null;
             /** @enum {string} */
             activityType?: "delegate_sweep";
             agentName?: string;
@@ -7074,7 +7074,7 @@ export type components = {
             /** @enum {string|null} */
             paymentFlowStatus?: "paid" | "confirming_merchant" | "needs_attention" | null;
             /** @enum {string|null} */
-            paymentAttentionReason?: "merchant_retry_rejected_after_payment" | null;
+            paymentAttentionReason?: "merchant_retry_rejected_after_payment" | "merchant_call_failed_after_settlement" | null;
             /** @enum {string} */
             activityType?: "delegate_sweep";
             agentName?: string;
@@ -17887,7 +17887,7 @@ export interface operations {
                 offset?: number;
                 /** @description Serve ONE population instead of the merged window. Adds total/hasMore to the response (plus counts.error for tool_calls). kind=refusals serves the agent's refused payment attempts — the payment_refusals ledger (#4323) — with its own item schema and no counts. Omitted: the legacy merged read, filters ignored. */
                 kind?: "payments" | "tool_calls" | "refusals";
-                /** @description Requires kind. Payments: sent (confirmed), pending (awaiting signature or submitted), failed, needs_attention (a machine-rail payment with an open merchant-retry-rejected reconciliation event). Tool calls: ok, error, denied. Refusals: refused — the only value, the population IS the refused attempts (#4323). A value from the other kind is a 400. */
+                /** @description Requires kind. Payments: sent (confirmed), pending (awaiting signature or submitted), failed, needs_attention (a machine-rail payment with an open reconciliation event: the merchant rejected the paid retry, or, since #5199, the merchant took the payment and its call failed). Tool calls: ok, error, denied. Refusals: refused — the only value, the population IS the refused attempts (#4323). A value from the other kind is a 400. */
                 status?: "sent" | "pending" | "failed" | "needs_attention" | "ok" | "error" | "denied" | "refused";
                 /** @description Requires kind. Inclusive ISO lower bound on created_at — a date or a full date-time. A non-ISO value is a 400. */
                 from?: string;
@@ -18071,7 +18071,7 @@ export interface operations {
     exportAgentActivityCsv: {
         parameters: {
             query?: {
-                /** @description The tab's Status facet. sent (confirmed), pending (awaiting signature or submitted), failed, needs_attention (a machine-rail payment with an open merchant-retry-rejected reconciliation event), or refused — which exports the refused attempts instead of the payments. */
+                /** @description The tab's Status facet. sent (confirmed), pending (awaiting signature or submitted), failed, needs_attention (a machine-rail payment with an open reconciliation event: the merchant rejected the paid retry, or, since #5199, the merchant took the payment and its call failed), or refused — which exports the refused attempts instead of the payments. */
                 status?: "sent" | "pending" | "failed" | "needs_attention" | "refused";
                 /** @description Inclusive ISO lower bound on created_at — a date or a full date-time. A non-ISO value is a 400. */
                 from?: string;

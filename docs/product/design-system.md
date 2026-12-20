@@ -4325,8 +4325,11 @@ pattern, and it leads with the answer:
    status badge), one line saying who, where and when ("Paid by Atlas from Main
    · <date>"), and, when the record needs one, a `NoticeRow` callout: needs
    attention (the shared stranded-funds sentence for a merchant retry rejected
-   after payment, otherwise "This payment needs your attention", and an "Open
-   agent" link when the row names its agent) or
+   after payment; for a payment the merchant took and whose call failed, the
+   sentence in `lib/merchant-call-failed-copy.ts`, which says the money is with
+   the merchant and never that it is in the agent's wallet (#5199); otherwise
+   "This payment needs your attention"; and an "Open agent" link when the row
+   names its agent) or
    an on-chain failure ("The transaction failed on-chain. Nothing left your
    account.").
 2. **Details** — a few plain-word rows per kind, never repeating the header:

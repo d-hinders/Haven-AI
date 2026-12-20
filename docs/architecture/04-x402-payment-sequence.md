@@ -1407,6 +1407,43 @@ is told to retry a merchant that was already paid, which is the safe side —
 x402 merchants answer a re-request of a settled purchase idempotently
 (#1519).
 
+**A third state since #5199: the merchant was paid and its call failed.** A
+second reconciliation event type, `merchant_call_failed_after_settlement`,
+records a payment the merchant took and whose call then failed, so nothing was
+delivered. It is not a stranded-funds flag, because the money is with the
+merchant and not on the agent's delegate wallet. It is recorded from the
+agent's report of the merchant's answer, for x402 payments only, and Haven
+verifies neither the settlement nor the failure. The writer that follows under
+#5199 must therefore report it only for a payment whose settlement Haven has
+verified, or this state would say the money is with a merchant on the
+merchant's word alone:
+
+- It shows the payment as `needs_attention`, under its own attention reason,
+  in every read that shows the first type that way. Each of those reads joins
+  the two types separately. The table's unique index is per payment and event
+  type, so one wider join would return a payment that carries both twice; with
+  two joins it is one row, and the stranded reason is the one shown.
+- It is absent from the stranded-funds reads: an agent's `has_stranded_funds`
+  and the status projection's `funded_but_unsettled` stay false, and a
+  `call_failed_after_settlement` column carries it in the status projection.
+- Neither a sweep nor a settlement proof closes it. Nothing closes it yet; the
+  retry in #5199's second step is what will.
+- The status answer is `stop_and_tell_user` with the phase the plain mapping
+  gives a confirmed payment, and case 2 above does not fire for it: re-signing
+  a fresh authorization would pay the merchant a second time. The answer omits
+  `delivered` even when a settlement receipt is attached, and its message says
+  the state is the merchant's answer as the agent reported it. The retry
+  predicate above (`isFundedX402AwaitingMerchantLeg`) also gates the
+  sign-context read, which therefore refuses a re-sign for it.
+- `POST /machine-payments/reconciliation-events` refuses it with the same 409
+  as the first type when a merchant response is already recorded, so a client
+  that reports it must do so before it attaches a response or a receipt. It
+  also refuses it, with a 409, on any rail other than x402.
+
+Owner decision of 2026-12-20 on #5199: a state of its own, shown to the owner
+with its own text. Until the SDK and the agent tools write the event (the next
+change under #5199), no payment carries it.
+
 **What is live since #2292: a way for the agent to say what happened.** The
 derivation above is deliberately server-side, and stays so — case 2 has to
 fire for an agent that never came back, which no client-written signal can

@@ -86,7 +86,7 @@ export interface PaymentActivityItem {
   confirmed_at?: string | null
   payment_proof_status?: string | null
   payment_flow_status?: 'paid' | 'confirming_merchant' | 'needs_attention' | null
-  payment_attention_reason?: 'merchant_retry_rejected_after_payment' | null
+  payment_attention_reason?: 'merchant_retry_rejected_after_payment' | 'merchant_call_failed_after_settlement' | null
   created_at: string
 }
 

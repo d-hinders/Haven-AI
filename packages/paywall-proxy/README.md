@@ -2156,11 +2156,13 @@ wallet's address. A payment from [The test buyer](#the-test-buyer) is one of
 those: it comes from a wallet outside Haven, so it is a sale, though the money
 is your own.
 
-What has been tested: every live paid call so far, on Haven's own runs, came
-from a Haven agent. The kit's own tests pay with a plain wallet that signs the
-authorization, against a stand-in for Coinbase's facilitator, and with x402's
-own v2 EVM client against a stand-in chain. A buyer outside Haven is expected to
-work the same way, but no live payment from one has been exercised yet.
+What has been tested: on Haven's own runs, every live paid call but one came
+from a Haven agent. The one, on 2026-12-20, was a single payment of 0.01 test
+USDC on Base Sepolia from a plain-key wallet outside Haven, made with x402's own
+v2 EVM client through [The test buyer](#the-test-buyer) against a proxy on
+`localhost` (the transaction is recorded on #5132). The kit's own tests pay with
+a plain wallet that signs the authorization, against a stand-in for Coinbase's
+facilitator, and with x402's own v2 EVM client against a stand-in chain.
 
 **A contract wallet cannot pay the kit.** A buyer whose paying address is a
 contract wallet (a smart account, a Safe, an ERC-4337 account) signs through its
@@ -2762,10 +2764,10 @@ to the section that explains it.
 
 ### Who can pay
 
-- **A buyer outside Haven has not been tried.** Every live paid call so far
-  came from a Haven agent; a buyer outside Haven is expected to work the same
-  way, but none has paid yet ([Who can pay](#who-can-pay)). #5132 is the
-  operator step that records one.
+- **A buyer outside Haven has paid once, on `localhost`.** One live payment
+  from a plain-key wallet outside Haven settled on Base Sepolia on 2026-12-20,
+  against a proxy on `localhost` ([Who can pay](#who-can-pay)). A buyer outside
+  Haven paying a proxy at a public address has not been tried.
 - **x402's version 1 client cannot pay.** The kit challenges with
   `x402Version: 2`, so a client that signs a version 1 payment is refused
   ([Who can pay](#who-can-pay)). #5161 would accept version 1 beside version 2.

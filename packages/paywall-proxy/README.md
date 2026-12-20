@@ -725,8 +725,9 @@ challenge but not the path the payment belongs to. Your log gets a
 answer is `payment_retry_needs_proof` on every path alike, so only the payer
 learns that the path differs. What is compared:
 
-- The path as the request carried it, after `BASE_PATH` and without the query
-  string: the value the `payment_settled` log line carries. A retry may change
+- The request's path as the proxy parses it (`/v1/items/./1` is `/v1/items/1`),
+  after `BASE_PATH` and without the query string: the value the
+  `payment_settled` log line carries, and the path that is forwarded. A retry may change
   the query.
 - The path is not percent-decoded before it is compared, and the comparison is
   exact, case included: `/v1/items/a%62c` and `/v1/items/abc` are two paths,

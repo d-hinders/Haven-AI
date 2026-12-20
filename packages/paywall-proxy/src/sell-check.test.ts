@@ -300,9 +300,12 @@ describe('the check call (#5184)', () => {
     const proof = await buyer.signIn(challenge, resource)
     const refused = await post(h.base, soldPath('good'), { 'payment-signature': paid.header, 'sign-in-with-x': proof })
     expect(refused.status).toBe(200)
-    const body = (await refused.json()) as { error: string; code: string; retry: { forwards_left: number } }
+    const body = (await refused.json()) as { error: string; code: string; message: string; retry: { forwards_left: number } }
     expect(body.error).toBe('sell_check_refused')
     expect(body.code).toBe('not_found')
+    // #5197: the message sends the buyer back to the same path, never to another one.
+    expect(body.message).toContain('again on the same path once the check accepts')
+    expect(body.message).not.toContain('a path the check accepts')
     // No forward was used, and nothing more reached the sold route.
     expect(body.retry.forwards_left).toBe(2)
     expect(h.upstream.seen.filter((seen) => seen.method === 'POST' && seen.url === soldPath('good'))).toHaveLength(sold)

@@ -4,8 +4,8 @@
  *
  * Before this, a payment whose forward had failed could be presented again,
  * with the payer's proof, on any other path of the same product, and the proxy
- * forwarded it there. The path is now written by the reservation, as received
- * and without the query string, and a forward with a proof on another path is
+ * forwarded it there. The path is now written by the reservation, as the URL
+ * parser gives it, not percent-decoded and without the query string, and a forward with a proof on another path is
  * refused under its own error name: nothing is forwarded, no forward is used,
  * the product's check is not called, and the answer does not name the path the
  * payment is bound to.
@@ -230,7 +230,7 @@ describe('#5197: a settled payment is bound to the path it was first presented o
     expect(h.upstream.seen[1]!.url).toBe('/v1/items/1?view=short')
   })
 
-  it('compares the path as received: another spelling of the same value is another path', async () => {
+  it('does not percent-decode the path: another spelling of the same value is another path', async () => {
     h = await startHarness({ products: [ITEM], upstream: { status: 503 } })
     const buyer = newBuyer()
     const { header, failure } = await payAndFail(buyer, '/v1/items/a%62c')

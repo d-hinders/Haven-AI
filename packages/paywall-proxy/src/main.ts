@@ -362,6 +362,9 @@ export async function startProxy(env: Readonly<Record<string, string | undefined
       // #5160: preview is on, so the line says so. Omitted otherwise, so a real
       // run's line is unchanged.
       ...(config.preview ? { preview: true } : {}),
+      // #5161: version 1 is on, so the line says so. Omitted when it is off, so
+      // a deployment that never set it prints the line it always did.
+      ...(config.x402V1 ? { x402_v1: true } : {}),
     })
     // #5153: one probe per start, never on a timer, and never blocking startup:
     // the proxy is already listening. It is `check`'s Sales-key call — no sale

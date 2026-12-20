@@ -106,6 +106,13 @@ export interface DiscoveryPayment {
   headers: string[]
   preferred_header: string
   x402_version: 2
+  /**
+   * #5161: every x402 version a payment may be made in, preferred first.
+   * Present only when the deployment has turned version 1 on (`X402_V1`); a
+   * deployment that has not accepts version 2 only, and its document is
+   * unchanged.
+   */
+  x402_versions?: number[]
   /** The x402 v2 specification, for the payload's shape. */
   spec: string
 }
@@ -318,6 +325,7 @@ export function buildDiscoveryDocument(params: {
       headers: [...PAYMENT_HEADERS],
       preferred_header: PAYMENT_HEADERS[0],
       x402_version: 2,
+      ...(config.x402V1 ? { x402_versions: [2, 1] } : {}),
       spec: X402_SPEC_URL,
     },
     products: products.map((product) => {

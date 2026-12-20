@@ -759,8 +759,11 @@ function intentStateFor(payment: PaymentIntentStatusRow): {
   // agent polling this payment is not told all is well and is not told to pay
   // again. No new wire value: `stop_and_tell_user` already exists.
   // The message says whose word this is. The event is recorded from the
-  // agent's report of the merchant's answer, and Haven has verified neither
-  // the settlement nor the failure, so it does not say "nothing to sweep".
+  // agent's report of the merchant's answer, and this branch does not check
+  // whether a merchant settlement was verified, so it does not say "nothing
+  // to sweep". When one WAS verified the answer carries that beside this
+  // message; the writer that follows under #5199 is where the message gets a
+  // verified-settlement wording.
   if (callFailedAfterSettlement(payment)) {
     return {
       ...paymentIntentState(payment.status),

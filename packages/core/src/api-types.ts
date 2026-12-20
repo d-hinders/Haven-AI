@@ -3265,7 +3265,7 @@ export type paths = {
         };
         /**
          * Fetch x402 or MPP payment/approval state.
-         * @description Branch on next_action, never on message prose. #2145: a confirmed x402 EIP-3009 payment whose merchant leg was never reported (the agent died between the funding confirmation and the merchant retry) answers phase funded_but_unsettled with next_action retry_original_x402_request — resume that payment rather than starting a new one. A client-reported merchant rejection answers sweep_stranded_funds instead. #5199: an x402 payment with an open merchant_call_failed_after_settlement event answers stop_and_tell_user with the confirmed phase, omits `delivered`, and is never offered that retry.
+         * @description Branch on next_action, never on message prose. #2145: a confirmed x402 EIP-3009 payment whose merchant leg was never reported (the agent died between the funding confirmation and the merchant retry) answers phase funded_but_unsettled with next_action retry_original_x402_request — resume that payment rather than starting a new one. A client-reported merchant rejection answers sweep_stranded_funds instead. #5199: an x402 payment with an open merchant_call_failed_after_settlement event answers stop_and_tell_user with the confirmed phase, omits `delivered`, and is never offered that retry. An open merchant rejection on the same payment, with no verified merchant settlement, answers sweep_stranded_funds first.
          */
         get: operations["getMachinePaymentStatus"];
         put?: never;
@@ -3670,7 +3670,7 @@ export type paths = {
         };
         /**
          * The first agent payment the dashboard names, or null.
-         * @description The earliest QUALIFYING agent payment for the user, or `payment: null`. Qualifying means: confirmed with a tx_hash, on the delegation rail, not funded-but-unsettled (no open merchant_retry_rejected_after_payment event), and — for an EIP-3009 x402 row — the merchant leg is PROVEN (a recorded on-chain-verified settlement hash, or a recorded merchant answer). A confirmed EIP-3009 row whose merchant has not pulled yet is excluded, because the card claims a real event. The counterparty is named through the existing rules: contact name, else receipt-merchant name, else the x402 resource host; a raw address is never returned. Read-only: it moves no money and grants no authority.
+         * @description The earliest QUALIFYING agent payment for the user, or `payment: null`. Qualifying means: confirmed with a tx_hash, on the delegation rail, not funded-but-unsettled (no open merchant_retry_rejected_after_payment event), no open merchant_call_failed_after_settlement event (#5199: the merchant took the payment and its call failed, so nothing was delivered), and — for an EIP-3009 x402 row — the merchant leg is PROVEN (a recorded on-chain-verified settlement hash, or a recorded merchant answer). A confirmed EIP-3009 row whose merchant has not pulled yet is excluded, because the card claims a real event. The counterparty is named through the existing rules: contact name, else receipt-merchant name, else the x402 resource host; a raw address is never returned. Read-only: it moves no money and grants no authority.
          */
         get: operations["getDashboardFirstAgentPayment"];
         put?: never;

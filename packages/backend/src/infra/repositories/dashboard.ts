@@ -212,6 +212,9 @@ export async function hasFirstAgentPayment(
  *   merchant was asked after the funding leg and refused. The money left the
  *   account and the merchant did not take it; naming that as a payment would
  *   be false. Same predicate `FIND_INTENT_STATUS_ROW_SQL` computes.
+ * - **The merchant took the payment and its call failed (#5199)** — an open
+ *   `merchant_call_failed_after_settlement` event. Nothing was delivered, so
+ *   it is not the payment the card names, even with a receipt attached.
  * - **The EIP-3009 merchant leg not yet proven** — a confirmed EIP-3009 row
  *   can mean the delegate was funded and the merchant has not pulled yet
  *   (`isFundedX402AwaitingMerchantLeg`, `modules/payments/agent-payment-status.ts`).

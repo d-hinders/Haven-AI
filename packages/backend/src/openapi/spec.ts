@@ -8781,7 +8781,7 @@ export const openapiSpec = {
           'confirmation and the merchant retry) answers phase funded_but_unsettled with ' +
           'next_action retry_original_x402_request — resume that payment rather than starting a ' +
           'new one. A client-reported merchant rejection answers sweep_stranded_funds instead. '
-          + '#5199: an x402 payment with an open merchant_call_failed_after_settlement event answers stop_and_tell_user with the confirmed phase, omits `delivered`, and is never offered that retry.',
+          + '#5199: an x402 payment with an open merchant_call_failed_after_settlement event answers stop_and_tell_user with the confirmed phase, omits `delivered`, and is never offered that retry. An open merchant rejection on the same payment, with no verified merchant settlement, answers sweep_stranded_funds first.',
         security: [{ AgentApiKey: [] }],
         parameters: [{ $ref: '#/components/parameters/PaymentId' }],
         responses: {
@@ -9669,7 +9669,7 @@ export const openapiSpec = {
         operationId: 'getDashboardFirstAgentPayment',
         summary: 'The first agent payment the dashboard names, or null.',
         description:
-          'The earliest QUALIFYING agent payment for the user, or `payment: null`. Qualifying means: confirmed with a tx_hash, on the delegation rail, not funded-but-unsettled (no open merchant_retry_rejected_after_payment event), and — for an EIP-3009 x402 row — the merchant leg is PROVEN (a recorded on-chain-verified settlement hash, or a recorded merchant answer). A confirmed EIP-3009 row whose merchant has not pulled yet is excluded, because the card claims a real event. The counterparty is named through the existing rules: contact name, else receipt-merchant name, else the x402 resource host; a raw address is never returned. Read-only: it moves no money and grants no authority.',
+          'The earliest QUALIFYING agent payment for the user, or `payment: null`. Qualifying means: confirmed with a tx_hash, on the delegation rail, not funded-but-unsettled (no open merchant_retry_rejected_after_payment event), no open merchant_call_failed_after_settlement event (#5199: the merchant took the payment and its call failed, so nothing was delivered), and — for an EIP-3009 x402 row — the merchant leg is PROVEN (a recorded on-chain-verified settlement hash, or a recorded merchant answer). A confirmed EIP-3009 row whose merchant has not pulled yet is excluded, because the card claims a real event. The counterparty is named through the existing rules: contact name, else receipt-merchant name, else the x402 resource host; a raw address is never returned. Read-only: it moves no money and grants no authority.',
         security: [{ DashboardJwt: [] }],
         responses: {
           '200': {

@@ -1432,8 +1432,9 @@ merchant's word alone:
   gives a confirmed payment, and case 2 above does not fire for it: re-signing
   a fresh authorization would pay the merchant a second time. The answer omits
   `delivered` even when a settlement receipt is attached, and its message says
-  the state is the merchant's answer as the agent reported it. The same
-  predicate gates the sign-context read, which refuses a re-sign for it.
+  the state is the merchant's answer as the agent reported it. The retry
+  predicate above (`isFundedX402AwaitingMerchantLeg`) also gates the
+  sign-context read, which therefore refuses a re-sign for it.
 - `POST /machine-payments/reconciliation-events` refuses it with the same 409
   as the first type when a merchant response is already recorded, so a client
   that reports it must do so before it attaches a response or a receipt. It

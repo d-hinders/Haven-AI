@@ -334,7 +334,11 @@ on the **EIP-3009** scheme (the pay result names
 building the header, so the call can only refuse. Then tell Haven what the
 merchant answered: \`mcp__haven__haven_report_x402_outcome\` with the
 \`payment_id\`, \`outcome\` (\`"accepted"\` for a 2xx, else \`"rejected"\`)
-and the \`merchant_status\` you got. On a rejection, also pass the merchant's
+and the \`merchant_status\` you got. One 2xx is not an acceptance: a 200
+whose body says the payment settled but the call failed (\`error\` such as
+\`upstream_failed_after_settlement\`, with \`payment.tx_hash\`) is
+\`"call_failed"\`. Pass that body as \`merchant_body\` with the evidence
+fields below, never sweep for it, and tell the user. On a rejection, also pass the merchant's
 body as \`merchant_body\` so its reason is recorded. Because Haven never sent
 that paid request, this is the only way it can learn the purchase failed —
 without it a failed purchase reads as complete for fifteen minutes. If the merchant's

@@ -600,6 +600,37 @@ await haven.reportX402MerchantOutcome({
 })
 ```
 
+There is a third outcome, `call_failed`, for one answer the status alone cannot
+decide: a `200` whose body says the payment settled and the call it paid for
+was not delivered (a merchant kit proxy's `upstream_failed_after_settlement`
+and its siblings). Report it with the merchant's body, after reporting the
+settlement hash:
+
+```ts
+import { merchantCallFailedAfterSettlementFor } from '@haven_ai/sdk'
+
+const failed = merchantCallFailedAfterSettlementFor(response.status, merchantBody)
+if (failed) {
+  // Haven verifies the settlement on-chain; the header is its proof.
+  await haven.reportSettlementEvidence(status.paymentId, failed.settlementTxHash, {
+    paymentHeader: receipt.paymentHeader!,
+  })
+  await haven.reportX402MerchantOutcome({
+    paymentId: status.paymentId,
+    outcome: 'call_failed',
+    merchantStatus: response.status,
+    merchantBody,
+  })
+}
+```
+
+Haven records it only for a payment whose settlement it has verified, and
+answers 409 `merchant_settlement_not_verified` otherwise. The payment then
+shows as needing attention, the money being with the merchant, and
+`getPaymentStatus()` answers `nextAction: stop_and_tell_user`: there is nothing
+to sweep, and paying again would pay twice. `HavenClient.fetch()` and
+`payX402Quote()` do this themselves for a request they pay.
+
 A `rejected` report writes the same open `merchant_retry_rejected_after_payment`
 reconciliation event the built-in retry writes, so the next
 `getPaymentStatus()` answers `phase: funded_but_unsettled` /

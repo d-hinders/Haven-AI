@@ -517,6 +517,8 @@ describe('HavenClient structural boundary', () => {
       'HavenZeroSettlementHashError',
       'INSECURE_RETRY_TARGET_CODE', // #3097
       'MAX_TASK_BUDGET_TTL_SECONDS', // #3329
+      'MERCHANT_CALL_FAILED_ERRORS', // #5199
+      'MERCHANT_CALL_FAILED_STATUS', // #5199
       'MERCHANT_CHECK_REFUSED_AFTER_FUNDING_NOTE', // #5198
       'MERCHANT_DISCOVERY_PATHS',
       'MERCHANT_EGRESS_REFUSED_CODE', // #3747
@@ -617,6 +619,7 @@ describe('HavenClient structural boundary', () => {
       'isZeroSettlementTxHash', // #2970
       // #5207: the agent's chain, read the one way every surface reads it.
       'knownAgentChainId',
+      'merchantCallFailedAfterSettlementFor', // #5199
       // #5198: the one classifier for a merchant kit check refusal (#5184).
       'merchantCheckRefusalBeforePayment',
       'merchantCheckRefusalFor',
@@ -746,6 +749,8 @@ describe('HavenClient structural boundary', () => {
       'HavenPaymentReceiptsPage', // #3128
       'MachinePaymentRail',
       'McpSurface', // #4796
+      'MerchantCallFailedAfterSettlement', // #5199
+      'MerchantCallFailedCode', // #5199
       'MerchantCheckRefusalCode', // #5198
       'MerchantEgressPolicy', // #3747
       'MerchantEgressRefusalReason', // #3747

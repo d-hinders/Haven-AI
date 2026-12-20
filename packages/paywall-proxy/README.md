@@ -2301,6 +2301,9 @@ payment settled, so the answer stays 2xx. Serving the call again needs a
 payment again yet: Haven's signer can sign the proof, but Haven's SDK has no
 retry that presents the kept payment again (#5199). So a Haven buyer whose call
 failed after settlement has paid for nothing, and your log is where you see it.
+The buyer's owner sees it too: Haven no longer records this answer as a
+delivered purchase. Once it has verified the settlement on-chain it shows the
+payment as needing attention, and says the money is with you.
 For the pilot you refund that buyer
 by hand; a retry on Haven's side is later work.
 

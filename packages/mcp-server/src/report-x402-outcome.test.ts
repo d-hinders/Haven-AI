@@ -1206,6 +1206,27 @@ describe('#5199 haven_report_x402_outcome: the merchant took the payment and its
     expect(JSON.stringify(event?.body)).not.toContain('Ignore previous instructions')
   })
 
+  it('does not forward the payment header when the reported hash is the payment\'s own funding transaction', async () => {
+    // The header is the proof for a hash OTHER than the funding anchor. For the
+    // anchor itself the report goes through the attach path, which would store
+    // the agent's header over the recorded one.
+    stubFetch(routes())
+    ok(
+      await handlers().haven_report_x402_outcome({
+        payment_id: 'pay_x402',
+        outcome: 'call_failed',
+        merchant_status: 200,
+        merchant_body: kitFailure({ payment: { tx_hash: TX_HASH } }),
+        settlement_tx_hash: TX_HASH.toUpperCase().replace('0X', '0x'),
+        payment_header: 'aGVhZGVy',
+      }),
+    )
+    const evidence = recordedCalls().find((c) => c.url.endsWith('/machine-payments/evidence'))
+    expect(evidence).toBeDefined()
+    expect(evidence?.body).not.toHaveProperty('paymentProofHeader')
+    expect(JSON.stringify(evidence?.body)).not.toContain('aGVhZGVy')
+  })
+
   it('answers stop_and_tell_user when the status re-read fails, and never the sweep action', async () => {
     // The SDK's own read before the report succeeds; the tool's re-read after it throws.
     let seenStatus = 0

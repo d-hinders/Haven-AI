@@ -91,6 +91,40 @@ covers:
 last-verified: "2026-11-26"
 ---
 
+> **Contract change (#5199, 2026-12-21): `haven_report_x402_outcome` gains the
+> outcome `call_failed`.** `packages/mcp-server/src/tools/**` and
+> `packages/backend/src/modules/payments/agent-payment-status.ts` are on this
+> contract's cover list.
+>
+> **The hosted tool.** `outcome` accepts a third value, `call_failed`, for a
+> merchant answer of 200 whose body says the payment settled and the call was
+> not delivered. `merchant_body` must be that body, or the call is refused
+> before any write. The folded evidence fields (`payment_response`,
+> `settlement_tx_hash`, `payment_header`) are verified and recorded FIRST on
+> this outcome, then the event is reported; on `accepted` the order is
+> unchanged. The answer carries `merchant_call_failed` (the merchant's code,
+> from a closed set), names no tool, and answers next action
+> `stop_and_tell_user`. Haven's 409 `merchant_settlement_not_verified` is passed
+> on as the tool's refusal. `tools-list.snapshot.json` changes: the enum and
+> the description (description budget round 38). No tool is added, no argument
+> is added or renamed, the strict-input list, the expected-context version and
+> the consent hash are unchanged, and `next-arguments-corpus.json` has no new
+> row. A client holding the older tool list never sends the new value, and
+> nothing it sends is answered differently.
+>
+> **The local runtime.** `haven_pay_x402`, `haven_pay_x402_quote` and
+> `haven_resume_x402_payment` return the merchant's answer as before. What
+> changes is what the SDK under them writes to Haven for such an answer: the
+> settlement hash and the event, in place of an accepted delivery.
+>
+> **The status answer.** For a payment carrying the event, the `message` now
+> has two wordings. When Haven knows of the settlement it says so as its own
+> fact, says the failed call is the merchant's answer as the agent reported it,
+> and says there is nothing to sweep. Otherwise it is the wording of the block
+> below. The backend now refuses the event unless it knows of the settlement,
+> so the first wording is the one a reported event gets. `last-verified` is not
+> re-stamped: this block is the scope.
+
 > **Contract change (#5199, 2026-12-20): a payment status answer for a payment
 > the merchant took and whose call failed.**
 > `packages/backend/src/modules/payments/agent-payment-status.ts` is on this

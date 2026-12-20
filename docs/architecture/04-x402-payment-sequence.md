@@ -31,6 +31,7 @@ covers:
   - packages/sdk/src/x402-chain.ts
   - packages/sdk/src/merchant-answer.ts
   - packages/sdk/src/merchant-completion.ts
+  - packages/sdk/src/merchant-call-failed.ts
   - packages/sdk/src/mcp-merchant-transport.ts
   - packages/sdk/src/payment-state.ts
   - packages/sdk/src/x402.ts

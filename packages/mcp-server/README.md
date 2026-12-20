@@ -70,7 +70,7 @@ instructions means the agent's tool list is stale — reconnect. See
 | `haven_list_receipts` | `GET /machine-payments/receipts` (paged, #3128: `limit` + `cursor`, plus `compact` (#3423) which strips payload echoes client-side → `{ receipts, total, hasMore, nextCursor }`) | no |
 | `haven_get_receipt` | `GET /payments/:id/receipt` via `HavenClient.getReceipt` (#3723: the signed bundle — `{ receipt }` only, settled payments only; `haven_verify_receipt` reads it unchanged) | no |
 | `haven_sweep_delegate` | gasless stranded-funds sweep prepare/submit | no — relays signed sweep |
-| `haven_report_x402_outcome` | `POST /machine-payments/reconciliation-events` (rejected) or `POST /machine-payments/evidence` (accepted) | no — records a caller-asserted outcome; contacts no merchant |
+| `haven_report_x402_outcome` | `POST /machine-payments/reconciliation-events` (rejected, and call_failed after its settlement evidence) or `POST /machine-payments/evidence` (accepted) | no — records a caller-asserted outcome; contacts no merchant |
 | `haven_report_settlement_evidence` | `POST /machine-payments/evidence` (fail-closed on-chain verification of a settlement hash the agent holds: an erc7710 settlement, #2972, or an eip3009 merchant settlement from a plain-HTTP retry, #3475) | no — hands over a hash; contacts no merchant |
 
 The table covers 20 tools. The full hosted list is 29,
@@ -177,6 +177,19 @@ mcp__haven__haven_pay_x402_quote
   (the SDK's own paid retry reports the merchant settlement itself, #3764;
    haven_report_settlement_evidence only when an outcome answer names it)
 ```
+
+One 2xx is not an acceptance (#5199). When the merchant answers 200 with a body
+that says the payment settled and the call it paid for was not delivered (a
+merchant kit proxy's `upstream_failed_after_settlement` and its siblings, each
+with `payment.tx_hash`), the outcome is `call_failed`. Pass that body as
+`merchant_body`, with `payment_response` or `settlement_tx_hash` and
+`payment_header` on the same call. The tool verifies the settlement first and
+reports the failed call second, because Haven records it only for a payment
+whose settlement it has verified; without verifiable evidence the answer is
+Haven's refusal `merchant_settlement_not_verified` and nothing is recorded.
+The recorded answer names no tool and next action `stop_and_tell_user`: the
+money is with the merchant, so there is nothing to sweep, and paying again
+would pay twice.
 
 `outcome: "rejected"` writes the same open
 `merchant_retry_rejected_after_payment` reconciliation event the SDK's own

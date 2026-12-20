@@ -20,6 +20,7 @@ covers:
   - packages/sdk/src/merchant-egress.ts
   - packages/sdk/src/merchant-completion.ts
   - packages/sdk/src/merchant-answer.ts
+  - packages/sdk/src/merchant-call-failed.ts
   - packages/sdk/src/mcp-merchant-transport.ts
   - packages/connect/src/runtime-manifest.ts
   - scripts/release-bump.mjs

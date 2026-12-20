@@ -211,8 +211,49 @@ function erc7710OutcomeRefusal(
  * add. Rejected outcomes, erc7710 payments, a non-eip3009/unknown scheme, and
  * a payment whose settlement is already recorded all keep the old answer.
  */
+/**
+ * #5199: what the agent is told once a failed call is recorded. Haven's own
+ * words: nothing of the merchant's body is repeated.
+ */
+const CALL_FAILED_RECORDED_REASON =
+  'Recorded. The merchant took this payment and then answered that its call failed, so nothing was ' +
+  'delivered. The money is with the merchant, not on the delegate wallet: do NOT sweep for it and do ' +
+  'NOT pay again for the same purchase. Tell the user, who can ask the merchant for the call or a refund. ' +
+  "merchant_call_failed is the merchant's own code, not something Haven verified; the settlement is."
+
+/**
+ * #5199: verify and record the folded settlement evidence BEFORE a
+ * `call_failed` report. The funding anchor is read first, for the #4061 rule:
+ * the payment header is forwarded only where it is the nonce proof, a hash
+ * other than the payment's own funding transaction.
+ */
+async function reportFoldedEvidenceFirst(
+  haven: HavenClient,
+  paymentId: string,
+  evidence: { settlementTxHash: string; source: ReportedSettlementEvidence['source'] },
+  paymentHeader: string | undefined,
+): Promise<ReportedSettlementEvidence> {
+  const anchor = (await haven.getPaymentStatus(paymentId)).txHash
+  const proofHeader =
+    paymentHeader && anchor && anchor.toLowerCase() !== evidence.settlementTxHash.toLowerCase() ? paymentHeader : undefined
+  const outcome = await haven.reportSettlementEvidence(
+    paymentId,
+    evidence.settlementTxHash,
+    proofHeader ? { paymentHeader: proofHeader } : {},
+  )
+  return {
+    settlement_tx_hash: evidence.settlementTxHash,
+    source: evidence.source,
+    recorded: outcome.outcome === 'confirmed',
+    outcome: outcome.outcome,
+    ...(outcome.outcome !== 'confirmed' && outcome.statusCode !== undefined ? { status_code: outcome.statusCode } : {}),
+    ...(outcome.outcome === 'refused' && outcome.reason ? { refusal_reason: outcome.reason } : {}),
+    ...(isMissingProofHeaderRefusal(outcome) ? { code: SETTLEMENT_PROOF_HEADER_MISSING_CODE } : {}),
+  }
+}
+
 function reportOutcomeHandoff(
-  outcome: 'accepted' | 'rejected',
+  outcome: 'accepted' | 'rejected' | 'call_failed',
   offerSettlementEvidence: boolean,
   paymentId: string,
   // #3727: the folded evidence's result, when the caller supplied evidence.
@@ -228,6 +269,16 @@ function reportOutcomeHandoff(
 ): HostedHandoff {
   if (outcome === 'rejected') {
     return { nextTool: 'haven_sweep_delegate', nextArguments: {} }
+  }
+  // #5199: the merchant took the payment and its call failed. The money is
+  // with the merchant, so this never hands off to the sweep, and the
+  // settlement was verified before the record, so no evidence tool follows.
+  if (outcome === 'call_failed') {
+    return {
+      nextTool: null,
+      nextToolOmittedReason:
+        'the merchant took the payment and its call failed; the money is with the merchant, so no Haven tool recovers it',
+    }
   }
   if (settlementEvidence) return evidenceHandoff(settlementEvidence, paymentId, paymentHeader)
   if (offerSettlementEvidence) {
@@ -1811,6 +1862,18 @@ export function createPlainHttpX402Handlers(
         // anything is written — a malformed or self-contradictory call
         // refuses here and leaves no partial record.
         const evidence = resolveSettlementEvidence(args)
+        // #5199: a `call_failed` report is recorded only for a payment whose
+        // settlement Haven has verified, so the folded evidence goes FIRST
+        // here: verified and recorded through the same seam as below, before
+        // the report. It does not mark the payment as delivered (a settlement
+        // proves the merchant took the money, not that it served the call).
+        // A report with no evidence, or one whose hash does not verify, is
+        // then refused by Haven with `merchant_settlement_not_verified`, and
+        // that refusal is what the agent sees.
+        let callFailedEvidence: ReportedSettlementEvidence | null = null
+        if (evidence && args.outcome === 'call_failed') {
+          callFailedEvidence = await reportFoldedEvidenceFirst(haven, args.payment_id, evidence, args.payment_header)
+        }
         const report = await haven
           .reportX402MerchantOutcome({
             paymentId: args.payment_id,
@@ -1845,7 +1908,7 @@ export function createPlainHttpX402Handlers(
         // acceptance. The three-outcome contract (`confirmed` / `retryable`
         // / `refused`) is that tool's; a refused hash names the same
         // on-chain mismatch it always did.
-        let settlementEvidence: ReportedSettlementEvidence | null = null
+        let settlementEvidence: ReportedSettlementEvidence | null = callFailedEvidence
         // #4530: the header this call actually FORWARDED as the #3925 nonce
         // proof — undefined when it forwarded none. The retryable handoff
         // prefills THIS, never the raw argument, so a header the handler
@@ -1888,7 +1951,7 @@ export function createPlainHttpX402Handlers(
               ? { code: SETTLEMENT_PROOF_HEADER_MISSING_CODE }
               : {}),
           }
-        } else if (evidence) {
+        } else if (evidence && report.outcome === 'rejected') {
           settlementEvidence = {
             settlement_tx_hash: evidence.settlementTxHash,
             source: evidence.source,
@@ -1940,6 +2003,9 @@ export function createPlainHttpX402Handlers(
           ...(report.outcome === 'rejected'
             ? { merchant_reported_error: report.merchantReportedError ?? null }
             : {}),
+          // #5199: the merchant's own code for why the paid call was not
+          // delivered, from the SDK's closed set. Present on this outcome only.
+          ...(report.outcome === 'call_failed' ? { merchant_call_failed: report.merchantCallFailed ?? null } : {}),
           // #3727: present only when the caller supplied evidence — calls
           // without evidence answer the pre-existing shape, byte for byte.
           ...(settlementEvidence ? { settlement_evidence: settlementEvidence } : {}),
@@ -1956,7 +2022,9 @@ export function createPlainHttpX402Handlers(
               status?.nextAction ??
               (report.outcome === 'rejected'
                 ? AgentPaymentNextAction.SweepStrandedFunds
-                : AgentPaymentNextAction.None),
+                : report.outcome === 'call_failed'
+                  ? AgentPaymentNextAction.StopAndTellUser
+                  : AgentPaymentNextAction.None),
             // #3727: the handoff comes from the outcome + folded-evidence
             // result — a confirmed record names no tool, a retryable one
             // re-names the evidence tool with the hash prefilled, and a
@@ -1977,7 +2045,9 @@ export function createPlainHttpX402Handlers(
             ),
             safeToContinue: true,
             reason:
-              report.outcome === 'rejected'
+              report.outcome === 'call_failed'
+                ? CALL_FAILED_RECORDED_REASON
+                : report.outcome === 'rejected'
                 ? checkRefusalSentence(report.merchantCheckRefusal) + (settlementEvidence
                   ? 'Recorded. The merchant refused the paid retry, so the funding may be stranded on ' +
                     'the delegate wallet — recover it with haven_sweep_delegate. Do NOT pay again for ' +

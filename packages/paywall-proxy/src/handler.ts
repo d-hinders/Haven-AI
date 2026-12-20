@@ -1564,7 +1564,16 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
     if (result.status >= 200 && result.status < 300) {
       // A 2xx is passed through, headers and body unchanged except the stripped ones.
       const headers: Record<string, string | string[]> = {}
-      for (const [name, value] of result.headers) headers[name] = value
+      // #5161: when the kit sends its own `X-PAYMENT-RESPONSE`, the upstream's
+      // header of that name is dropped, so the buyer gets one value and it is
+      // the kit's. Otherwise the upstream's passes through as it always did:
+      // it is not in the strip list, and a deployment with version 1 off, or
+      // a version 2 request, must answer as before.
+      const kitSendsV1Header = 'X-PAYMENT-RESPONSE' in paymentHeader
+      for (const [name, value] of result.headers) {
+        if (kitSendsV1Header && name.toLowerCase() === 'x-payment-response') continue
+        headers[name] = value
+      }
       res.writeHead(result.status, { ...headers, 'Content-Length': result.body.length, ...paymentHeader, ...receiptHeader })
       res.end(result.body)
       return

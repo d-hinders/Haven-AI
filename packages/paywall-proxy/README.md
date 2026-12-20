@@ -1430,6 +1430,7 @@ What each line means:
 | `rpc` | `eth_chainId` on `RPC_URL` (or the Base Sepolia default), compared with `NETWORK`. A wrong chain fails. An unreachable node fails naming the host only, because a provider URL can embed a key. |
 | `upstream` | One authenticated `GET` to `UPSTREAM_CHECK_PATH` on `UPSTREAM_BASE_URL`, with the same header a paid call carries. `ok` is a 2xx. `401`, `402`, `403` and `407` print `refused the key (<status>)`; with `UPSTREAM_AUTH=none` they print `refused a call without a key (<status>)`. `408`, `429` and `5xx` print `answered <status>`. Any other status, such as a `404`, prints `answered <status> to GET <path>; check UPSTREAM_CHECK_PATH`. An unreachable upstream prints `did not answer`, naming the host only. It never prints the key or the response body, and a `GET` buys no inference call. `skipped` when `UPSTREAM_CHECK_PATH` is unset. With `UPSTREAMS`, each named upstream has its own line, `upstream <name>`, that works the same way and names its own variable (`UPSTREAM_<NAME>_CHECK_PATH`). |
 | `coinbase key` | A local signing dry run with `CDP_API_KEY_ID` and `CDP_API_KEY_SECRET` (no network call), then one authenticated `GET …/supported`, and that the facilitator lists `exact` on your network. A secret that cannot sign prints `CDP_API_KEY_SECRET cannot sign a request (not a usable Ed25519 or EC key)`; a key the facilitator refuses prints `refused the key (401)`; a facilitator that cannot be reached prints `did not answer`. `not verified` means the client could not exercise the key, and says why. |
+| `x402 version 1` | Printed only with `X402_V1=on`, and always `ok`: it checks nothing. It says the setting is on, because the setting changes the body of every 402 that carries a challenge ([x402 version 1](#x402-version-1)). |
 | `sales key` | `POST {HAVEN_SALES_URL}/merchant/sales` with `HAVEN_MERCHANT_KEY` and the body `{}`. A `401` prints `the key is missing, wrong or revoked, or its account is no longer a merchant account`; `403` is Sales off for the account; `400` with Haven's `error_code` `invalid_request` or `invalid_record` is an accepted key; a `400` without one of those prints `HAVEN_SALES_URL is not Haven's API origin (400 without Haven's error_code)`; a `429` prints `not verified (rate limited)`. Nothing is written. `skipped` when `HAVEN_MERCHANT_KEY` is unset. |
 | `store` | That `PAYMENTS_DB`'s directory exists and is writable, and, when the file exists, that it can take the exclusive lock. `in use by a running proxy; stop it first` means a proxy is running. A missing file prints `will be created at <path>`, so a mistyped path is visible and no ledger is created there. |
 | `outbox` | The same directory check for `SALES_OUTBOX`, and its depth when the file exists. It never replays or changes it. |
@@ -2224,8 +2225,9 @@ deployment that does not set it answers exactly as it did before the setting
 existed.
 
 **What turning it on changes for every caller.** The JSON body of every 402
-(the unpaid challenge, and a refusal of a payment) carries the version 1
-challenge instead of the version 2 one:
+that carries a challenge (the unpaid challenge, and a refusal of a payment for
+a product) carries the version 1 challenge instead of the version 2 one. A 402
+with no challenge in it, such as preview's refusal of a payment, is unchanged:
 
 ```text
 {"error":"payment_required","message":"Payment required","x402Version":1,
@@ -2235,16 +2237,20 @@ challenge instead of the version 2 one:
 ```
 
 A version 1 client reads the challenge from the body, and one body cannot hold
-both: the legacy client parses every entry of `accepts` and refuses a version 2
-entry. The `PAYMENT-REQUIRED` header is not changed. It carries the version 2
+both: the legacy fetch wrapper parses every entry of `accepts` with the `x402`
+package's schema, and that schema refuses a version 2 entry (the wrapper is
+`x402-fetch` 1.1.0, read from its published source and not run here; the schema
+is measured on `x402` 1.2.0). The `PAYMENT-REQUIRED` header is not changed. It carries the version 2
 challenge, encoded as before, and a version 2 client reads it from there.
 **A client that reads the version 2 challenge from the body instead of the
 header will not find it on a deployment with the setting on.** Haven's SDK
 (`parsePaymentRequired`), x402's version 2 client (`@x402/core` 2.29.0) and [the test
 buyer](#the-test-buyer) read the header.
 
-**How a version 1 payment is taken.** It arrives in `X-PAYMENT` as
-`{ x402Version: 1, scheme, network, payload }`.
+**How a version 1 payment is taken.** A version 1 client sends it in
+`X-PAYMENT`, as `{ x402Version: 1, scheme, network, payload }`. The kit reads a
+payment from either header, as before, and goes by the version the payload
+declares: only the number 1 makes it a version 1 payment.
 
 1. Its envelope is compared with the version 1 option the same request is
    quoted: the scheme, and the network by its version 1 name (`base-sepolia`).
@@ -2260,14 +2266,18 @@ buyer](#the-test-buyer) read the header.
    version; what binds a payment is the amount and receiver it signed.
 
 One authorization is one payment whichever version wraps it: the store's key is
-the payer and the nonce, so the same authorization presented as version 1 and
+the payment method, the chain, the payer and the nonce, so the same authorization presented as version 1 and
 then as version 2 buys one call.
 
-**What the buyer gets back.** The answer to a request that presented a version
-1 payment carries `X-PAYMENT-RESPONSE` beside `PAYMENT-RESPONSE`. Its value is
+**What the buyer gets back.** An answer about a settled payment, to a request
+that presented a version 1 payment, carries `X-PAYMENT-RESPONSE` beside
+`PAYMENT-RESPONSE`. A refusal carries neither. Its value is
 base64 JSON with `success`, `transaction`, `payer` and the network's version 1
 name. A request that presented a version 2 payment gets `PAYMENT-RESPONSE`
-only, as before.
+from the kit only, as before. When the kit sends its own `X-PAYMENT-RESPONSE`,
+a header of that name from your API is dropped, so the buyer gets one value and
+it is the kit's; in every other case such a header from your API passes
+through, as it always has.
 
 **Where you see the setting.** The `started` line carries `"x402_v1":true`,
 `check` prints an `x402 version 1` line, and the discovery document's `payment`
@@ -2279,7 +2289,12 @@ there.
 the test, and with the V1 scheme client of `@x402/evm` 2.29.0 handed the body's
 challenge, both against a stand-in chain and a stand-in for Coinbase's
 facilitator. No live version 1 payment has been made. No other version 1 client
-has been tried. What Coinbase's facilitator is sent for a version 1 payment is
+has been tried, and no legacy HTTP wrapper has read the kit's 402: the `x402`
+package builds and signs a payment but does not itself read a response. From
+its published source (read, not run), `x402-fetch` 1.1.0 reads `x402Version`
+and `accepts` from the body, parses each entry, sends the payment in
+`X-PAYMENT`, and by default refuses to pay more than 0.10 USDC for one call
+unless its caller raises that limit. What Coinbase's facilitator is sent for a version 1 payment is
 the version 2 form, with the option the kit quoted and the buyer's signed
 authorization unchanged; that the live facilitator settles it is the
 expectation the stand-in encodes, not something a live run has shown.
@@ -2470,7 +2485,7 @@ Optional:
 | `UPSTREAM_TIMEOUT_MS` | The whole upstream call's deadline, at most `180000`. |
 | `RESERVATION_DEADLINE_MS` | How long the request that reserved a payment is trusted to finish settling, at least `110000`. |
 | `DIRECTORY_LISTING` | Coinbase's directory listing. Off by default, and `on` is refused in this release. |
-| `X402_V1` | `on` accepts x402 version 1 clients beside version 2. Off by default; off, nothing changes. On, the JSON body of every 402 carries the version 1 challenge instead of the version 2 one (the `PAYMENT-REQUIRED` header keeps the version 2 challenge), and a version 1 payment in `X-PAYMENT` is checked and settled like a version 2 one ([x402 version 1](#x402-version-1)). Any value but `on` or `off` refuses startup. |
+| `X402_V1` | `on` accepts x402 version 1 clients beside version 2. Off by default; off, nothing changes. On, the JSON body of every 402 that carries a challenge has the version 1 challenge instead of the version 2 one (the `PAYMENT-REQUIRED` header keeps the version 2 challenge), and a version 1 payment is checked and settled like a version 2 one ([x402 version 1](#x402-version-1)). Any other non-empty value refuses startup; an empty value is the same as unset. |
 | `PREVIEW` | `on` starts preview mode: the discovery document and the 402 challenge for every product, with no Coinbase settings, and every payment refused before any verify or settle call. Off by default. Local only: a non-loopback `PUBLIC_BASE_URL` refuses startup, and a request whose `Host` is not a loopback name is answered `403 preview_local_only`. Refused together with `CDP_API_KEY_ID` or `CDP_API_KEY_SECRET`. It is not a way to run without a facilitator — it takes no payment at all ([Preview](#preview-a-402-on-localhost-with-no-account-anywhere)). |
 
 Receipt (optional). With no `VAT_RULE` the proxy sends no receipt and needs no
@@ -2847,7 +2862,7 @@ to the section that explains it.
 - **A version 1 client can pay only where the deployment sets `X402_V1=on`,
   and no live version 1 payment has been made.** By default the kit challenges
   with `x402Version: 2` and refuses a version 1 payment ([Who can
-  pay](#who-can-pay)). With the setting on, the body of every 402 changes shape
+  pay](#who-can-pay)). With the setting on, the body of every 402 that carries a challenge changes shape
   ([x402 version 1](#x402-version-1)).
 - **A Haven agent needs an open budget.** An agent whose budget is pinned to one
   recipient cannot pay an arbitrary merchant ([Who can pay](#who-can-pay)).

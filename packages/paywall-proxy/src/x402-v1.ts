@@ -4,7 +4,10 @@
  * turn it on.
  *
  * What a version 1 exchange is, where it differs from version 2. Read from
- * the packages the lockfile pins: `@x402/core` 2.29.0 (`PaymentRequiredV1`,
+ * x402's version 1 specification (sections 5.1 to 5.3,
+ * https://github.com/x402-foundation/x402/blob/main/specs/x402-specification-v1.md,
+ * read 2026-12-20; it gives the body, the option and the payload, and does not
+ * name the two headers) and from the packages the lockfile pins: `@x402/core` 2.29.0 (`PaymentRequiredV1`,
  * `PaymentRequirementsV1`, `PaymentPayloadV1`, and the HTTP client's
  * `getPaymentRequiredResponse`) and the legacy `x402` 1.2.0
  * (`PaymentRequirementsSchema`, `createPaymentHeader`).
@@ -19,8 +22,9 @@
  *   option and names no resource.
  * - The settlement goes back in `X-PAYMENT-RESPONSE`, with the network name.
  *
- * One body cannot hold both challenges: the legacy client parses every entry
- * of `accepts` and refuses a version 2 entry. So with the setting on, the
+ * One body cannot hold both challenges: the legacy `x402` package's schema
+ * refuses a version 2 entry of `accepts`, and its fetch wrapper parses every
+ * entry (`x402-fetch` 1.1.0, read from its published source, not run here). So with the setting on, the
  * body of a 402 is the version 1 challenge, and the `PAYMENT-REQUIRED` header
  * keeps the version 2 challenge unchanged.
  *
@@ -158,8 +162,8 @@ export function normalizeV1Payment(payload: unknown, challenge: PaymentRequired)
 
 /**
  * The `X-PAYMENT-RESPONSE` value for a settled version 1 payment: base64 JSON
- * with the network's version 1 name, which is what the legacy client's
- * `SettleResponseSchema` parses.
+ * with the network's version 1 name, which the legacy package's
+ * `SettleResponseSchema` requires (it refuses a CAIP-2 id).
  */
 export function encodeV1PaymentResponse(settlement: { transaction: string; network: string; payer: string }): string {
   const network = v1NetworkName(settlement.network)

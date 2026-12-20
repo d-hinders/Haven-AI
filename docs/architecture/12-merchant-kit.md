@@ -2256,14 +2256,20 @@ is an ordinary key, so Haven buyers are unaffected.
 ### x402 version 1, beside version 2 (#5161)
 
 A deployment setting, `X402_V1`, off by default (owner decisions of 2026-12-20
-on #5161: accept version 1 during the pilot, and as an opt-in). Off, no code of
-this section runs and every answer is what it was: `x402-v1-off.test.ts` pins
-the unpaid 402's header and body, the refusal a version 1 payment gets, the
-headers of a version 2 answer and the discovery document's `payment` block, and
-was green on the tree before the setting existed.
+on #5161: accept version 1 during the pilot, and as an opt-in). Off, the request
+path takes none of this section's branches and every answer is what it was:
+`x402-v1-off.test.ts` pins the unpaid 402's header and body, the refusal a
+version 1 payment gets, that a version 2 answer carries `PAYMENT-RESPONSE` and
+no `X-PAYMENT-RESPONSE`, and the discovery document's `payment` block, and was
+green on the tree before the setting existed.
 
-Where the two versions differ, read from the pinned packages (`@x402/core`
-2.29.0 and the legacy `x402` 1.2.0) and written out in `x402-v1.ts`: version 1
+Where the two versions differ, read from x402's version 1 specification
+(sections 5.1 to 5.3, read 2026-12-20:
+<https://github.com/x402-foundation/x402/blob/main/specs/x402-specification-v1.md>)
+and from the pinned packages (`@x402/core` 2.29.0 and the legacy `x402` 1.2.0),
+and written out in `x402-v1.ts`. The specification gives the body, the option's
+fields and the payload; it does not name the two headers, which come from the
+client source: version 1
 carries the challenge in the 402's JSON body, names the network (`base-sepolia`)
 where version 2 has a CAIP-2 id, has `maxAmountRequired` for `amount` and the
 resource inside each option, sends the payment in `X-PAYMENT` as
@@ -2306,14 +2312,19 @@ With the setting on:
   `paymentResponseHeader` adds `X-PAYMENT-RESPONSE` for it beside
   `PAYMENT-RESPONSE`, with the network's version 1 name, which is what the
   legacy client's settle-response schema parses. A version 2 request gets
-  `PAYMENT-RESPONSE` only, also when the payment it presents was first made as
-  version 1.
+  `PAYMENT-RESPONSE` only from the kit, also when the payment it presents was
+  first made as version 1. `X-PAYMENT-RESPONSE` is not in the strip list of
+  section 7, so an upstream's own header of that name passes through, as it
+  did before; when the kit adds its own, the delivery path drops the upstream's
+  first, so a version 1 buyer gets one value and it is the kit's (review of
+  #5221: without the drop both were sent, the upstream's first).
 - **Where it shows.** `started` carries `x402_v1: true`, `check` prints an
   `x402 version 1` line, and the discovery document carries `x402_versions`.
 
 Not done: no live version 1 payment (an operator step on #5161); no version 1
 client other than the legacy `x402` 1.2.0 and the V1 scheme client of
-`@x402/evm` 2.29.0 has been tried; the demo merchant is unchanged and refuses
+`@x402/evm` 2.29.0 has been tried, and no legacy HTTP wrapper has read the
+kit's 402 (`x402-fetch` is not a dependency; its 1.1.0 source was read); the demo merchant is unchanged and refuses
 version 1 as before (the version cross-check in
 `packages/merchant-payments/src/payment-checks.ts` is untouched).
 

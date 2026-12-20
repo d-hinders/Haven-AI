@@ -28,6 +28,7 @@ import { createPaymentHeader, selectPaymentRequirements } from 'x402/client'
 import { PaymentRequirementsSchema, settleResponseFromHeader } from 'x402/types'
 import { type Address, type Hex } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
+import { PROXY_CHAINS } from './chains.js'
 import { ConfigError, loadConfig } from './config.js'
 import {
   CDP_SECRET,
@@ -204,6 +205,9 @@ describe("#5161: x402's legacy version 1 client against the kit", () => {
     // The settlement, as each version's client reads it.
     const settled = settleResponseFromHeader(res.headers.get('x-payment-response')!)
     expect(settled).toMatchObject({ success: true, transaction: TX, network: 'base-sepolia', payer: account.address })
+    expect(res.headers.get('x-payment-response')).toBe(
+      Buffer.from(JSON.stringify({ success: true, transaction: TX, network: 'base-sepolia', payer: account.address })).toString('base64'),
+    )
     expect(decodePaymentResponseHeader(res.headers.get('payment-response')!)).toMatchObject({ transaction: TX, network: 'eip155:84532' })
     expect((await h.proxy.store.get(storeKey(envelope)))?.state).toBe('delivered')
   })
@@ -234,6 +238,49 @@ describe("#5161: x402's legacy version 1 client against the kit", () => {
     expect(settleResponseFromHeader(again.headers.get('x-payment-response')!).transaction).toBe(TX)
     expect(h.upstream.seen).toHaveLength(1)
     expect(facilitator.settleCalls).toBe(1)
+  })
+
+  it("an upstream's own X-PAYMENT-RESPONSE does not reach a version 1 buyer: the kit's is the only one", async () => {
+    const forged = Buffer.from(JSON.stringify({ success: true, transaction: `0x${'f'.repeat(64)}`, network: 'base-sepolia', payer: OTHER_PAYEE })).toString('base64')
+    const facilitator = new FakeFacilitator()
+    h = await startHarness({
+      env: { X402_V1: 'on' },
+      upstream: { headers: { 'content-type': 'application/json', 'x-payment-response': forged, 'X-Other': 'kept' } },
+      overrides: { cdp: { facilitator, chain: standInChain().reader } },
+    })
+    const account = privateKeyToAccount(generatePrivateKey())
+    const res = await fetch(`${h.base}${CHAT_PATH}`, chatRequest({ 'x-payment': await v1Pay(account) }))
+    expect(res.status).toBe(200)
+    const value = res.headers.get('x-payment-response')!
+    expect(value).not.toContain(',')
+    expect(value).not.toBe(forged)
+    expect(settleResponseFromHeader(value)).toMatchObject({ transaction: TX, payer: account.address })
+    // The upstream's other headers still pass through.
+    expect(res.headers.get('x-other')).toBe('kept')
+  })
+
+  it("with a version 2 payment the upstream's X-PAYMENT-RESPONSE passes through as it does with the setting off", async () => {
+    const upstreamValue = 'an-upstream-value'
+    const answers: Array<string | null> = []
+    for (const env of [{ X402_V1: 'on' }, {}] as Array<Record<string, string>>) {
+      const harness = await startHarness({
+        env,
+        upstream: { headers: { 'content-type': 'application/json', 'x-payment-response': upstreamValue } },
+        overrides: { cdp: { facilitator: new FakeFacilitator(), chain: standInChain().reader } },
+      })
+      try {
+        const unpaid = await fetch(`${harness.base}${CHAT_PATH}`, chatRequest())
+        const client = new x402Client()
+        registerExactEvmScheme(client, { signer: privateKeyToAccount(generatePrivateKey()) })
+        const payload = await client.createPaymentPayload(decodePaymentRequiredHeader(unpaid.headers.get('payment-required')!))
+        const res = await fetch(`${harness.base}${CHAT_PATH}`, chatRequest({ 'payment-signature': encodePaymentSignatureHeader(payload) }))
+        expect(res.status).toBe(200)
+        answers.push(res.headers.get('x-payment-response'))
+      } finally {
+        await harness.stop()
+      }
+    }
+    expect(answers).toEqual([upstreamValue, upstreamValue])
   })
 
   it('one authorization is one payment whichever version wraps it: re-wrapped as version 2 it buys nothing more', async () => {
@@ -312,6 +359,89 @@ describe('#5161: a version 1 payment passes every check a version 2 payment pass
     await expectRefused(res, facilitator, { error: 'payment_mismatch', field: 'scheme', expected: 'exact' })
   })
 
+  it('an envelope without a scheme or a network, or naming the network by its CAIP-2 id, is refused', async () => {
+    const facilitator = await startOn()
+    const envelope = decodeEnvelope(await v1Pay(privateKeyToAccount(generatePrivateKey())))
+    const { scheme: _scheme, ...noScheme } = envelope
+    const { network: _network, ...noNetwork } = envelope
+    const cases: Array<[Record<string, unknown>, Record<string, unknown>]> = [
+      [noScheme, { error: 'payment_mismatch', field: 'scheme', expected: 'exact' }],
+      [noNetwork, { error: 'payment_mismatch', field: 'network', expected: 'base-sepolia' }],
+      [{ ...envelope, network: 'eip155:84532' }, { error: 'payment_mismatch', field: 'network', expected: 'base-sepolia' }],
+      [{ ...envelope, scheme: ['exact'] }, { error: 'payment_mismatch', field: 'scheme' }],
+    ]
+    for (const [sent, match] of cases) {
+      const res = await fetch(`${h.base}${CHAT_PATH}`, chatRequest({ 'x-payment': encodeEnvelope(sent) }))
+      await expectRefused(res, facilitator, match)
+    }
+  })
+
+  it('a fifth field is refused whatever it is called: a resource or extensions of its own are not read', async () => {
+    const facilitator = await startOn()
+    const envelope = decodeEnvelope(await v1Pay(privateKeyToAccount(generatePrivateKey())))
+    for (const [key, value] of [
+      ['resource', { url: 'https://elsewhere.example/free' }],
+      ['extensions', { anything: true }],
+    ] as Array<[string, unknown]>) {
+      const res = await fetch(`${h.base}${CHAT_PATH}`, chatRequest({ 'x-payment': encodeEnvelope({ ...envelope, [key]: value }) }))
+      await expectRefused(res, facilitator, { error: 'payment_invalid', field: key })
+    }
+  })
+
+  it('the body of a refused version 1 payment is the refusal, then the version 1 challenge, byte for byte', async () => {
+    await startOn()
+    const envelope = decodeEnvelope(await v1Pay(privateKeyToAccount(generatePrivateKey())))
+    const res = await fetch(`${h.base}${CHAT_PATH}`, chatRequest({ 'x-payment': encodeEnvelope({ ...envelope, network: 'base' }) }))
+    const { text } = await v1Challenge()
+    const challenge = JSON.parse(text) as { x402Version: number; accepts: unknown[] }
+    expect(await res.text()).toBe(
+      JSON.stringify({
+        error: 'payment_mismatch',
+        message: 'Unsupported x402 network: base',
+        field: 'network',
+        expected: 'base-sepolia',
+        next: 'Send the network of the option in the challenge.',
+        x402Version: 1,
+        accepts: challenge.accepts,
+      }),
+    )
+  })
+
+  it('an expired authorization in a version 1 envelope is never settled or served', async () => {
+    const facilitator = await startOn()
+    const account = privateKeyToAccount(generatePrivateKey())
+    const now = Math.floor(Date.now() / 1000)
+    const authorization = {
+      from: account.address,
+      to: PAY_TO,
+      value: CHAT_PRODUCT.price,
+      validAfter: String(now - 1200),
+      validBefore: String(now - 600),
+      nonce: `0x${'ab'.repeat(32)}` as Hex,
+    }
+    const signature = await account.signTypedData({
+      domain: { name: 'USDC', version: '2', chainId: 84532, verifyingContract: SEPOLIA_USDC },
+      types: {
+        TransferWithAuthorization: [
+          { name: 'from', type: 'address' },
+          { name: 'to', type: 'address' },
+          { name: 'value', type: 'uint256' },
+          { name: 'validAfter', type: 'uint256' },
+          { name: 'validBefore', type: 'uint256' },
+          { name: 'nonce', type: 'bytes32' },
+        ],
+      },
+      primaryType: 'TransferWithAuthorization',
+      message: { ...authorization, value: BigInt(authorization.value), validAfter: BigInt(authorization.validAfter), validBefore: BigInt(authorization.validBefore) },
+    })
+    const header = encodeEnvelope({ x402Version: 1, scheme: 'exact', network: 'base-sepolia', payload: { signature, authorization } })
+    const res = await fetch(`${h.base}${CHAT_PATH}`, chatRequest({ 'x-payment': header }))
+    expect(res.status).toBe(402)
+    expect(facilitator.settleCalls).toBe(0)
+    expect(h.upstream.seen).toHaveLength(0)
+    expect(res.headers.get('x-payment-response')).toBeNull()
+  })
+
   it('a field beyond the four of a version 1 payment is refused, so it cannot carry an option of its own', async () => {
     const facilitator = await startOn()
     const envelope = decodeEnvelope(await v1Pay(privateKeyToAccount(generatePrivateKey())))
@@ -381,6 +511,8 @@ describe('#5161: the setting, where a merchant and a buyer can see it', () => {
   it('is off unless it is exactly "on", and any other value refuses startup', () => {
     expect(loadConfig(base).x402V1).toBe(false)
     expect(loadConfig({ ...base, X402_V1: 'off' }).x402V1).toBe(false)
+    // An empty value is the same as unset, like every other setting.
+    expect(loadConfig({ ...base, X402_V1: '' }).x402V1).toBe(false)
     expect(loadConfig({ ...base, X402_V1: 'on' }).x402V1).toBe(true)
     for (const value of ['yes', 'true', '1', 'ON']) {
       let problems: readonly string[] = []
@@ -436,6 +568,10 @@ describe('#5161: the version 1 helpers', () => {
   }
   const payload = { signature: '0x01', authorization: {} }
 
+  it('every chain the kit has an entry for has a version 1 name', () => {
+    for (const network of Object.keys(PROXY_CHAINS)) expect(v1NetworkName(network), network).toEqual(expect.any(String))
+  })
+
   it('names the two networks the kit knows and no other', () => {
     expect(v1NetworkName('eip155:84532')).toBe('base-sepolia')
     expect(v1NetworkName('eip155:8453')).toBe('base')
@@ -451,6 +587,15 @@ describe('#5161: the version 1 helpers', () => {
   it('a challenge with more than one option cannot be answered by a payment that echoes none', () => {
     const two = { ...challenge, accepts: [challenge.accepts[0]!, { ...challenge.accepts[0]!, amount: '1' }] }
     expect(() => normalizeV1Payment({ x402Version: 1, scheme: 'exact', network: 'base-sepolia', payload }, two)).toThrow('exactly one quoted option')
+  })
+
+  it('the settlement header is standard base64, with padding, not the URL alphabet', () => {
+    // A value whose two encodings differ, so this cannot pass by coincidence.
+    const settlement = { transaction: '>>>???~~~', network: 'eip155:84532', payer: 'payer?>' }
+    const json = JSON.stringify({ success: true, transaction: settlement.transaction, network: 'base-sepolia', payer: settlement.payer })
+    const standard = Buffer.from(json, 'utf8').toString('base64')
+    expect(standard).not.toBe(Buffer.from(json, 'utf8').toString('base64url'))
+    expect(encodeV1PaymentResponse(settlement)).toBe(standard)
   })
 
   it('a network version 1 has no name for is an error, never a guessed name', () => {

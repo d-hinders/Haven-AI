@@ -472,48 +472,13 @@ describe('the check\'s bounds (#5184)', () => {
     expect(traces[0]).toMatchObject({ rate_limited: { sell_check_per_address: 1 } })
   })
 
-  it('draws a paid request\'s check from its own allowance, counted per payment and never per address', async () => {
-    h = await startHarness({
-      products: [CREDITS],
-      upstreamRoutes: { [checkPath('acme')]: SELL },
-      // The client address is the header, so the two challenge fetches below can
-      // come from addresses of their own and leave the buyer's allowance alone.
-      env: { CLIENT_IP_HEADER: 'x-client-ip' },
-      // One check per allowance: if the paid allowance were counted per address,
-      // the second payment from the buyer's address would be refused.
-      overrides: { limits: { sellCheckPerMinute: 1, sellCheckBurst: 1 } },
-    })
-    const first = newBuyer()
-    const second = newBuyer()
-    const paidFirst = await first.pay(h, soldPath('acme'), {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-client-ip': 'setup-1' },
-      body: '{}',
-    })
-    const paidSecond = await second.pay(h, soldPath('acme'), {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-client-ip': 'setup-2' },
-      body: '{}',
-    })
-
-    // Two paid requests, with different payments, from one address: each gets
-    // its own check, because the paid allowance is counted per payment.
-    const answeredFirst = await post(h.base, soldPath('acme'), {
-      'payment-signature': paidFirst.header,
-      'x-client-ip': 'buyer',
-    })
-    const answeredSecond = await post(h.base, soldPath('acme'), {
-      'payment-signature': paidSecond.header,
-      'x-client-ip': 'buyer',
-    })
-    expect(answeredFirst.status).toBe(200)
-    expect(answeredSecond.status).toBe(200)
-    expect(((await answeredFirst.json()) as { error?: string }).error).toBeUndefined()
-    expect(((await answeredSecond.json()) as { error?: string }).error).toBeUndefined()
-    expect(h.facilitator.settleCalls).toBe(2)
-    // Two unpaid checks (the challenge fetches) and two paid ones.
-    expect(checks(h)).toHaveLength(4)
-  })
+  // #5215 (owner decision 2026-12-20): the test that stood here pinned that two
+  // first payments from one address each got a check of their own, counted per
+  // payment. That allowance was keyed by the payer and nonce the caller wrote,
+  // so it was a fresh allowance on every request. A payment the store does not
+  // know now counts as unpaid, against the client address; the per-payment
+  // allowance is kept for a payment the store holds. Both rules, and the cost
+  // that was accepted, are pinned in `sell-check-unverified.test.ts`.
 
   it('draws a check from its own concurrency limit, so checks in flight cannot stop a paid forward', async () => {
     h = await startHarness({

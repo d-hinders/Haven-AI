@@ -2271,7 +2271,7 @@ then as version 2 buys one call.
 
 **What the buyer gets back.** An answer about a settled payment, to a request
 that presented a version 1 payment, carries `X-PAYMENT-RESPONSE` beside
-`PAYMENT-RESPONSE`. A refusal carries neither. Its value is
+`PAYMENT-RESPONSE`. A refusal carries neither. The header's value is
 base64 JSON with `success`, `transaction`, `payer` and the network's version 1
 name. A request that presented a version 2 payment gets `PAYMENT-RESPONSE`
 from the kit only, as before. When the kit sends its own `X-PAYMENT-RESPONSE`,

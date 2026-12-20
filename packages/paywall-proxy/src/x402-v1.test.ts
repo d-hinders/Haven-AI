@@ -437,6 +437,9 @@ describe('#5161: a version 1 payment passes every check a version 2 payment pass
     const header = encodeEnvelope({ x402Version: 1, scheme: 'exact', network: 'base-sepolia', payload: { signature, authorization } })
     const res = await fetch(`${h.base}${CHAT_PATH}`, chatRequest({ 'x-payment': header }))
     expect(res.status).toBe(402)
+    // The refusal is the shared window check's, so the payment got that far:
+    // an envelope that was never normalized is refused as `payment_mismatch`.
+    expect(await res.json()).toMatchObject({ error: 'settle_failed' })
     expect(facilitator.settleCalls).toBe(0)
     expect(h.upstream.seen).toHaveLength(0)
     expect(res.headers.get('x-payment-response')).toBeNull()

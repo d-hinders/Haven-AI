@@ -1,7 +1,7 @@
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 /**
  * The Sales page (#4900, epic #4885).
@@ -294,7 +294,36 @@ async function openTab(tab: 'overview' | 'products' | 'payers' | 'setup') {
   await renderPage()
 }
 
+/**
+ * The file's one "now" (#5222). The fixtures above are fixed calendar days
+ * (16 and 17 November 2026) and the page reads its period from the clock: the
+ * default is the last 30 UTC days, and the by-day chart draws only the days of
+ * that range. Read from the real clock, 16 November left the window on
+ * 2026-12-16 (one test red) and 17 November on 2026-12-17 (five red): red on a
+ * date, not on a change. NOW is noon UTC on the day after the last fixture
+ * day, so both fixture days are inside the window.
+ */
+const NOW = new Date('2026-11-18T12:00:00.000Z')
+
+/** Only `Date` is faked: real timers keep `waitFor` and `userEvent` as they were. */
+function pinClock() {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(NOW)
+}
+
+/**
+ * For a test that advances timers: every timer faked, starting at the same
+ * NOW. The Date-only pin is removed first, because `vi.useFakeTimers` does
+ * nothing while fake timers are already installed, and the test would then
+ * advance timers that were never faked.
+ */
+function fakeEveryTimer() {
+  vi.useRealTimers()
+  vi.useFakeTimers({ shouldAdvanceTime: true, now: NOW })
+}
+
 beforeEach(() => {
+  pinClock()
   mockGet.mockReset()
   mockDelete.mockReset()
   mockReplace.mockReset()
@@ -302,6 +331,12 @@ beforeEach(() => {
   mockCurrency.mockReturnValue('USD')
   mockMerchantServices.mockReset().mockReturnValue(setting('ready', true))
   window.history.replaceState(null, '', '/sales')
+})
+
+// A test that installs its own fake timers ends with `vi.useRealTimers()`;
+// this covers the rest, so the shared setup's `afterEach` reads a real clock.
+afterEach(() => {
+  vi.useRealTimers()
 })
 
 describe('the gate', () => {
@@ -802,7 +837,7 @@ describe('the Payers tab (#5137)', () => {
   it('leaves the Products tab as it was in first run: its product list, no Revenue column and no live read', async () => {
     // The summary deliberately carries product lines: the revenue is held back
     // by first run itself, not by an empty answer.
-    vi.useFakeTimers({ shouldAdvanceTime: true })
+    fakeEveryTimer()
     try {
       serve({ everPaid: false, catalogue: KIT })
       await openTab('products')
@@ -830,7 +865,7 @@ describe('the Payers tab (#5137)', () => {
   })
 
   it('shows no sold rows in first run when the list is absent: its empty state, no table', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true })
+    fakeEveryTimer()
     try {
       serve({ everPaid: false })
       await openTab('products')
@@ -852,7 +887,7 @@ describe('the Payers tab (#5137)', () => {
   it('still shows revenue on Products, live, when the ever-paid read fails (#5187)', async () => {
     // A failed probe is not first run: the account may well have been paid, so
     // the tab keeps its revenue figures and its live read.
-    vi.useFakeTimers({ shouldAdvanceTime: true })
+    fakeEveryTimer()
     try {
       serve({ ever: 'fails' })
       await openTab('products')
@@ -873,7 +908,7 @@ describe('the Payers tab (#5137)', () => {
   it('holds the Products revenue back while the ever-paid read is loading: a loading card, no live read (#5187, #5188)', async () => {
     // #5188: until the page knows whether the account was ever paid, the card
     // is its loading state, so nothing is drawn in list order and then ranked.
-    vi.useFakeTimers({ shouldAdvanceTime: true })
+    fakeEveryTimer()
     try {
       serve({ ever: 'pending' })
       await openTab('products')
@@ -896,7 +931,7 @@ describe('the Payers tab (#5137)', () => {
   })
 
   it('draws no product row, in any order, beside a real list while the ever-paid read is loading (#5188)', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true })
+    fakeEveryTimer()
     try {
       serve({ ever: 'pending', catalogue: KIT })
       await openTab('products')
@@ -916,7 +951,7 @@ describe('the Payers tab (#5137)', () => {
   })
 
   it('follows a new payment without a reload: the read is live, as the Overview one is (#5012)', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true })
+    fakeEveryTimer()
     try {
       for (const [tab, card] of [['payers', 'sales-by-payer'], ['products', 'sales-products-table']] as const) {
         serve()

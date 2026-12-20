@@ -6,8 +6,8 @@
  * per-payment allowance keyed by the payer and nonce the caller wrote, and held
  * the paid gate. A caller with no money got a fresh allowance on every request
  * by changing the nonce. Now such a header is charged against the client
- * address's unpaid check allowance, holds one of that address's unpaid slots
- * while its check is in flight, and never holds the paid gate. The per-payment
+ * address's unpaid check allowance, is counted per address while its check is
+ * in flight, and never holds the paid gate. The per-payment
  * allowance is kept for a payment the store already holds.
  *
  * The first three tests are the issue's criteria and fail on the tree before
@@ -164,7 +164,7 @@ describe('#5215: a header nothing has verified draws no more checks than an unpa
       post(soldPath('slow'), 'attacker', { 'payment-signature': forge(real) }).catch(() => undefined),
     )
     await new Promise((resolve) => setTimeout(resolve, 300))
-    // One address holds no more checks in flight than its unpaid slots.
+    // One address holds no more such checks in flight than its per-address count allows.
     expect(checksFor('slow') - slowBefore).toBe(DEFAULT_LIMITS.unpaidConcurrentPerIp)
 
     const answered = await post(soldPath('fast'), 'victim', { 'payment-signature': victim })
@@ -296,6 +296,30 @@ describe('#5215: what is unchanged, and the cost that was accepted', () => {
     expect(again.status).toBe(200)
     expect(((await again.json()) as { error: string }).error).toBe('upstream_failed_after_settlement')
     expect(checksFor('good')).toBe(3)
+  })
+
+  it('a header nothing has verified does not take one of the address\'s unpaid request slots', async () => {
+    h = await startHarness({
+      products: [CREDITS],
+      upstreamRoutes: {
+        [checkPath('slow')]: { status: 200, body: 'sell', delayMs: 1_200 },
+        [checkPath('fast')]: SELL,
+      },
+      env: ADDRESS_HEADER,
+      // One unpaid request in flight per address.
+      overrides: { limits: { unpaidConcurrentPerIp: 1 } },
+    })
+    const real = await signedPayment(soldPath('fast'), 'setup')
+    // The address's one unpaid request slot is held by a slow unpaid request.
+    const slow = post(soldPath('slow'), 'buyer').catch(() => undefined)
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    // A request with a payment header from the same address is still checked:
+    // it is not counted with the address's unpaid requests in flight (§7).
+    const before = checksFor('fast')
+    const answer = await post(soldPath('fast'), 'buyer', { 'payment-signature': forge(real) })
+    expect(answer.status).toBe(402)
+    expect(checksFor('fast') - before).toBe(1)
+    await slow
   })
 
   it('an unpaid request takes no second slot for its check: with one slot per address it still gets its challenge', async () => {

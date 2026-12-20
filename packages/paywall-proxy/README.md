@@ -786,17 +786,25 @@ used, so the same payment can be presented again on a path the check accepts.
   a burst of 10. Over it the answer is `429` `rate_limited` with `Retry-After`,
   and your API is not called. It is a rate limit and never `unavailable`, so a
   Haven buyer can tell "ask again later" from "the merchant cannot answer".
-- **A request that carries a payment draws from its own allowance, of the same
-  size, counted per payment and never per client address.** Every hosted Haven
-  buyer reaches you from one shared address, so counting the paid allowance by
-  address would let unpaid traffic stop a paid call's check. A payment is
-  forwarded at most three times, so its own allowance cannot be exhausted in
+- **A payment header the proxy has not seen counts as unpaid here.** Until a
+  payment is in the proxy's store its header is not yet a payment: the payer
+  and the nonce in it are whatever the caller wrote. Its check is counted
+  against the client address, from the same allowance as an unpaid request's,
+  and one address has at most 10 such checks in flight. Every hosted Haven
+  buyer reaches you from one shared address, so those buyers share that
+  allowance for the check on a first payment: one answered `429` there has paid
+  nothing and can try again.
+- **A payment the proxy holds draws from its own allowance, of the same size,
+  counted per payment.** That is a settled payment presented again. A payment
+  is forwarded at most three times, so its own allowance cannot be exhausted in
   practice.
-- **Both draw from a cap on checks in flight, taken without waiting.** Two
-  gates, one for unpaid checks and one for paid ones, each holding at most 16
-  checks at once, so a flood of unpaid checks cannot stop a paid call's check
-  either. Neither gate is the 32 upstream slots a paid forward uses, so many
-  checks in flight cannot stop a paid forward from getting a slot.
+- **Each draws from its own cap on checks in flight, taken without waiting.**
+  Three gates, one for unpaid checks, one for headers the proxy has not seen and
+  one for payments it holds, each holding at most 16 checks at once. So a flood
+  of unpaid checks cannot stop the check of a first payment, and neither can
+  stop the check of a payment the proxy holds. None of them is the 32 upstream
+  slots a paid forward uses, so many checks in flight cannot stop a paid
+  forward from getting a slot.
 
 **What a Haven buyer is owed when the check refuses its paid request.** The
 buyer has already funded its delegate address before the proxy sees the request,
@@ -1386,7 +1394,7 @@ line with `product_id` and `answer`: `sell`, or the code it refused with
 logged, and neither is a value the buyer sent. A check that could not be made
 because the allowance or the in-flight cap was used up logs nothing here; the
 429 is counted in `unpaid_traffic` as `sell_check_per_address` when the request
-carried no payment.
+carried no payment, or a payment header the proxy had not seen.
 
 **Requests answered without a payment.** The proxy counts the requests it
 answers without taking a payment and writes the counts as one `unpaid_traffic`
@@ -1402,7 +1410,8 @@ The line carries `window_seconds` and, each only when it is not zero:
 - `rate_limited`: 429s, by the limit that answered them: `unpaid_per_address`
   (unpaid and unverified requests from one address), `free_per_address` (free
   forwards from one address), `free_per_route` (a free route's own rate) and
-  `sell_check_per_address` (a product's check, for an unpaid request).
+  `sell_check_per_address` (a product's check, for an unpaid request or a
+  payment header the proxy has not seen).
 
 It never carries a client address, a path, a query string, a header or a body.
 Every hosted Haven buyer reaches you from Haven's servers, one shared address,

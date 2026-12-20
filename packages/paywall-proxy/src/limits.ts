@@ -22,11 +22,12 @@
  *
  * #5184: a product's `sell_check` has its own bounds, separate from every limit
  * above. An unpaid request's check draws from a per-address allowance (60 a
- * minute, a burst of 10) and a request that carries a payment draws from a
- * per-payment one of the same size, so unpaid traffic cannot stop a paid call's
- * check. Each draws from its own cap on checks in flight (16 each, taken
- * without waiting), so neither can stop the other, and neither is the 32
- * upstream slots a paid forward uses.
+ * minute, a burst of 10). #5215: so does the check of a payment header the
+ * store does not know, which is not yet a payment; one address holds at most
+ * `unpaidConcurrentPerIp` of those in flight. A payment the store holds draws
+ * from a per-payment allowance of the same size. Each of the three draws from
+ * its own cap on checks in flight (16 each, taken without waiting), and none is
+ * the 32 upstream slots a paid forward uses.
  */
 
 export interface LimitSettings {
@@ -44,7 +45,7 @@ export interface LimitSettings {
   freeConcurrentPerIp: number
   /** #5130: free forwards in flight across all callers, never queued with paid calls. */
   freeConcurrency: number
-  /** #5184: checks a minute, per client address for an unpaid request and per payment for one that carries a payment. */
+  /** #5184, #5215: checks a minute, per client address for an unpaid request or a payment header the store does not know, and per payment for one the store holds. */
   sellCheckPerMinute: number
   /** #5184: the same allowance's burst. */
   sellCheckBurst: number

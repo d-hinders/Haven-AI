@@ -281,10 +281,9 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
   const freeGate = new Gate(limits.freeConcurrency)
   // #5184: a product's `sell_check` has its own bounds. An unpaid request's
   // check draws from a per-address allowance, and the check of a payment the
-  // store already holds from a per-payment one of the same size. Only `take()`
-  // is used on these limiters: the concurrency bound is the gates below, never
-  // the 32 upstream slots a paid forward uses, so `unpaidConcurrentPerIp` is
-  // inert here.
+  // store already holds from a per-payment one of the same size. The
+  // concurrency bound across callers is the gates below, never the 32 upstream
+  // slots a paid forward uses.
   //
   // #5215 (owner decision 2026-12-20): a payment header the store does not know
   // is not yet a payment, and counts as unpaid. Its check draws from the SAME
@@ -297,7 +296,12 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
     unpaidBurst: limits.sellCheckBurst,
     unpaidConcurrentPerIp: limits.sellCheckConcurrency,
   }
-  const sellCheckUnpaidLimiter = new IpLimiter(sellCheckAllowance)
+  // #5215: on this limiter `enter()` is used too, for a header nothing has
+  // verified: one address holds at most `unpaidConcurrentPerIp` such checks in
+  // flight. It is a count of its own, not the address's unpaid request slots,
+  // so a request with a payment header still does not count toward those
+  // (§7: Haven's shared address is not limited to 10 payments in flight).
+  const sellCheckUnpaidLimiter = new IpLimiter({ ...sellCheckAllowance, unpaidConcurrentPerIp: limits.unpaidConcurrentPerIp })
   const sellCheckPaidLimiter = new IpLimiter(sellCheckAllowance)
   /**
    * #5184: checks in flight across all callers, taken without waiting. Separate
@@ -307,9 +311,9 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
    * #5215: three, not two. A header nothing has verified never holds the paid
    * gate, which is now for payments the store holds. It has a gate of its own
    * and not the unpaid one, so that plain unpaid checks in flight still cannot
-   * stop the check of a first payment. One address cannot fill that gate: each
-   * of its checks in flight holds one of the address's unpaid slots
-   * (`unpaidConcurrentPerIp`), which are fewer than the gate's permits.
+   * stop the check of a first payment. One address cannot fill that gate: it
+   * holds at most `unpaidConcurrentPerIp` such checks in flight, which is fewer
+   * than the gate's permits.
    */
   const sellCheckUnpaidGate = new Gate(limits.sellCheckConcurrency)
   const sellCheckUnverifiedGate = new Gate(limits.sellCheckConcurrency)
@@ -519,10 +523,10 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
    * #5215: who is asking decides the allowance and the gate.
    * - `unpaid`: a request with no payment header. The client address's unpaid
    *   check allowance and the unpaid gate. The caller already holds one of the
-   *   address's unpaid slots for the whole request.
+   *   address's unpaid request slots for the whole request.
    * - `unverified`: a payment header the store does not know. The SAME
-   *   per-address allowance as `unpaid`, one of the address's unpaid slots for
-   *   as long as the check is in flight, and the unverified gate.
+   *   per-address allowance as `unpaid`, a per-address count of such checks in
+   *   flight, and the unverified gate.
    * - `held`: a payment the store already holds. Its own allowance, keyed by
    *   the stored key, and the paid gate.
    *
@@ -537,10 +541,10 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
   ): Promise<SellCheckOutcome> {
     const check = product.sellCheck
     if (check === undefined) return { kind: 'sell' }
-    // The address's unpaid slot, for a header nothing has verified. Taken before
-    // the allowance, so a request that finds no slot spends no check.
+    // The address's count of checks in flight for headers nothing has verified.
+    // Taken before the allowance, so a request that finds no slot spends no check.
     const slotIp = who.kind === 'unverified' ? ctx.ip : undefined
-    if (slotIp !== undefined && !ipLimiter.enter(slotIp)) return { kind: 'limited', retryAfter: 1 }
+    if (slotIp !== undefined && !sellCheckUnpaidLimiter.enter(slotIp)) return { kind: 'limited', retryAfter: 1 }
     let permit: Permit | null = null
     try {
       const wait =
@@ -561,7 +565,7 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
       return await callProductCheck(ctx, product, check)
     } finally {
       permit?.release()
-      if (slotIp !== undefined) ipLimiter.leave(slotIp)
+      if (slotIp !== undefined) sellCheckUnpaidLimiter.leave(slotIp)
     }
   }
 

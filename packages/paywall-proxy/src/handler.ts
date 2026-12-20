@@ -608,7 +608,7 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
           ? "The merchant's check says this target may not buy this product"
           : "The merchant's check did not answer"
     return settled
-      ? `${what}. The payment settled; nothing was forwarded and no forward was used. Present the same payment header on a path the check accepts, with a SIGN-IN-WITH-X proof signed by the payer.`
+      ? `${what}. The payment settled; nothing was forwarded and no forward was used. Present the same payment header again on the same path once the check accepts, with a SIGN-IN-WITH-X proof signed by the payer.`
       : `${what}, so nothing was sold. Nothing was verified, settled or charged.`
   }
 
@@ -1013,14 +1013,40 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
       return answerNeedsProof(ctx, record)
     }
 
-    // #5184: the check runs on every forward of a settled payment, against this
-    // request's path. A settled payment is not bound to its path, so without
-    // this a payment checked for one target could be forwarded to an unchecked
-    // one. It runs after the proof and before the upstream slot: a request that
-    // will not forward costs no check call, and the check never holds one of the
-    // 32 slots a paid forward uses. A refusal forwards nothing, uses no forward
-    // and does not retire the nonce, so the buyer can sign a proof for a path
-    // the check accepts without waiting for a new challenge.
+    // #5197: a settled payment is forwarded only on the path it was first
+    // presented on. The path was written by the reservation and is compared as
+    // the URL parser gives it, without the query string and with nothing
+    // percent-decoded: the value the `payment_settled` line carries, and the
+    // path that is forwarded. It is compared here, after the payer's proof and before
+    // the product's check and the upstream slot, so that only the payer learns
+    // that the path differs (someone holding the header and no proof is asked
+    // for a proof on every path alike), no check call is made for a request
+    // that will not forward, no forward is used and the nonce is not retired.
+    // The answer never names the recorded path. A record with none was made
+    // before the path was kept, and is forwarded on any path of its product,
+    // as it was then (owner decision 2 on #5197).
+    if (record.firstPath !== undefined && record.firstPath !== ctx.subPath) {
+      // The line names the payment and neither path: the recorded one is in the
+      // `payment_settled` line for the same key.
+      log('payment_path_refused', { key: record.key, product_id: product.id })
+      return answerSettled(
+        res,
+        record,
+        'payment_bound_to_other_path',
+        'This payment settled for another path of this product and is forwarded only there. Nothing was forwarded and no forward was used. Present the same payment header on the path it was first presented on, with a SIGN-IN-WITH-X proof signed by the payer for that path.',
+        { retry: retryInfo(record), sign_in_with_x: siwxChallengeFor(ctx, record) },
+      )
+    }
+
+    // #5184: the check runs on every forward of a settled payment, because its
+    // answer can change between the sale and a retry (an account closed in
+    // between), and because a payment recorded before #5197 has no path and can
+    // arrive here on a path it was not checked for. It runs after the proof and
+    // the path comparison and before the upstream slot: a request that will not
+    // forward costs no check call, and the check never holds one of the 32
+    // slots a paid forward uses. A refusal forwards nothing, uses no forward
+    // and does not retire the nonce, so the same proof forwards once the check
+    // accepts.
     const sellCheck = await runSellCheck(ctx, product, { kind: 'held', key: record.key })
     if (sellCheck.kind === 'limited') {
       return answerSettled(
@@ -1368,6 +1394,11 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
       merchantReference: newMerchantReference(),
         authorizationDigest: pay.digest,
         now: now().toISOString(),
+        // #5197: the path this payment is first presented on, as the URL
+        // parser gives it, without the query string and not percent-decoded. Written here, by the one write the first
+        // presenter always makes, and not at settlement: a settlement recorded
+        // by a later request may have arrived on another path.
+        path: ctx.subPath,
       })
     } catch (err) {
       verifyPermit.release()

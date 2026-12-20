@@ -715,11 +715,31 @@ template included. The `payment_settled` and `payment_delivered` log lines carry
 the concrete path, without the query, so you can see which path a payment
 bought.
 
-**A settled payment is not bound to the first path it was presented on.** A
-payment that settled on `/v1/items/1` and whose upstream call failed can be
-presented again with its proof on `/v1/items/2` and is forwarded there once; it
-still buys one delivered call of that product. Binding it would need a place to
-keep the path, and the store's schema has no migration path.
+**A settled payment is forwarded only on the path it was first presented on.**
+A payment that settled on `/v1/items/1` and whose upstream call failed can be
+presented again, with its proof, on `/v1/items/1`. Presented with a valid proof
+on `/v1/items/2` it is answered 200 `payment_bound_to_other_path`: nothing is
+forwarded, no forward is used, and the answer carries `retry` and the proof
+challenge but not the path the payment belongs to. Your log gets a
+`payment_path_refused` line with the payment's key. Without a valid proof the
+answer is `payment_retry_needs_proof` on every path alike, so only the payer
+learns that the path differs. What is compared:
+
+- The request's path as the proxy parses it (`/v1/items/./1` is `/v1/items/1`),
+  after `BASE_PATH` and without the query string: the value the
+  `payment_settled` log line carries, and the path that is forwarded. A retry may change
+  the query.
+- The path is not percent-decoded before it is compared, and the comparison is
+  exact, case included: `/v1/items/a%62c` and `/v1/items/abc` are two paths,
+  and so are `/v1/items/1` and `/v1/items/12`. A buyer retries on the URL it paid on.
+- The path is the one on the first request that presented the payment to this
+  store, whether or not that request is the one that recorded the settlement.
+
+**A payment recorded before the proxy kept the path has none**, and is forwarded
+on any path of its product, as it was then. Such payments exist only in a store
+that an earlier image wrote to
+([Move to a newer image tag](#move-to-a-newer-image-tag)); each still buys one
+delivered call.
 
 ## A check before the buyer pays
 
@@ -766,20 +786,23 @@ buyer who has not been charged.
 
 **Where it decides.** Wherever `input_schema` decides: on the unpaid request,
 before the challenge; on a payment the proxy has not seen before it is verified;
-and on a settled payment that is forwarded again. The last one matters because a
-settled payment is not bound to the path it was first presented on
-([Path parameters](#path-parameters)): without it, a payment checked for one
-target could be forwarded to an unchecked one. It runs after the payer's proof
-and before the upstream slot, so a request that will not forward costs you no
-check call, and a refusal does not retire the proof: the buyer can sign one for
-a path the check accepts. Nothing settles and nothing is forwarded without a
+and on a settled payment that is forwarded again. The last one matters because
+the check's answer can change between the sale and the retry: an account that
+was open when the buyer paid can be closed when the call is forwarded again. A
+retry arrives on the path the payment was sold on
+([Path parameters](#path-parameters)); the one exception is a payment recorded
+before the proxy kept the path, which can arrive on another path of its product
+and is checked for that one. The check runs after the payer's proof and before
+the upstream slot, so a request that will not forward costs you no check call,
+and a refusal does not retire the proof: the same proof forwards once the check
+accepts. Nothing settles and nothing is forwarded without a
 `sell` from the check made for that request.
 
 **What a refused caller is answered.** Before settlement it is `400`
 `sell_check_refused` with `code` and no challenge: the proxy does not ask for a
 payment it would refuse. On a settled payment it is `200` `sell_check_refused`
 with `code`, the challenge and `retry`: nothing was forwarded and no forward was
-used, so the same payment can be presented again on a path the check accepts.
+used, so the same payment can be presented again once the check accepts.
 
 **The limits.** The check has its own bounds, separate from the paid path's:
 
@@ -1102,12 +1125,14 @@ once, key it on `Payment-Reference`:
   a repeat with the first result.** The reference is the same on every forward
   of one payment authorization, so a repeat is recognisable. A buyer who retries
   with a new authorization carries a new reference, and that is not a repeat.
-- **Refuse a repeat whose target differs from the first.** A settled payment is
-  not bound to the path it was first presented on: after a failed forward it can
-  be presented again, with a proof, on another path of the same product, and the
-  same reference then arrives for a different target. An API that keys on the
-  reference alone grants once; an API that keys on reference plus target grants
-  twice.
+- **Refuse a repeat whose target differs from the first.** The proxy forwards a
+  settled payment only on the path it was first presented on
+  ([Path parameters](#path-parameters)), so a repeat normally arrives for the
+  same target. Keep the guard anyway, for two cases the proxy does not cover: a
+  payment recorded before the proxy kept the path is forwarded on any path of
+  its product, and a target your API reads from the query string or the body is
+  not part of the path. An API that keys on the reference alone grants once; an
+  API that keys on reference plus target grants twice.
 - **Grant only on a call that carries your own key.** The transaction hash is
   public, so anyone who knows it can send it. With `UPSTREAM_AUTH=none` your API
   cannot tell the proxy from anyone else, so the reference is only as
@@ -1227,10 +1252,11 @@ section above asks for:
 - **It applies each `Payment-Reference` once and answers a repeat with the
   first answer it gave.** The reference is the same on every forward of one
   payment authorization, so a repeat is recognisable.
-- **It refuses a repeat whose account differs from the first.** A settled
-  payment is not bound to the path it was first presented on, so the same
-  reference can arrive for another account; keying on the reference alone
-  grants once, keying on reference plus account grants twice.
+- **It refuses a repeat whose account differs from the first.** The proxy
+  already refuses a settled payment presented on another account's path, so
+  this guard is a second one, for a payment recorded before the proxy kept the
+  path; keying on the reference alone grants once, keying on reference plus
+  account grants twice.
 - **It stores the answer before it answers.** A service that dies after
   committing still has the answer for the repeat.
 
@@ -1541,6 +1567,12 @@ one rule for what to put there:
   otherwise the newest `dev-<short-sha>`.** A `pilot-` image is built at each
   release, a `dev-` image whenever the kit changes on `dev`, so a newer `dev-`
   tag is normal and does not change the rule.
+
+**Store changes.** An image that changes the payment store upgrades an existing
+`/data` itself when it starts
+([Move to a newer image tag](#move-to-a-newer-image-tag)); there is no step for
+you. So far one image line does: every image built from the change that binds a
+settled payment to its path (#5197) or later adds one column, for that path.
 
 `<short-sha>` is the commit the image was built from, shortened to seven
 characters. The image's `org.opencontainers.image.revision` label carries the
@@ -2053,12 +2085,18 @@ Why the order matters:
 
 ### Move to a newer image tag
 
-Which tag to move to is the rule in [Which tag to pin](#which-tag-to-pin). The
-payment store's schema has no migration path yet. An image that needs a new
-store column will be announced in *Which tag to pin*, with what to do, and must
-not be started on an older `/data` without it. Read that section before you
-move, and [The files that match your image](#the-files-that-match-your-image)
-for the new tag's products file and settings.
+Which tag to move to is the rule in [Which tag to pin](#which-tag-to-pin). Read
+[The files that match your image](#the-files-that-match-your-image) for the new
+tag's products file and settings before you move.
+
+**The payment store upgrades itself.** An image that needs a store column an
+existing `/data` lacks adds it when it starts, in the same transaction as its
+startup write: every payment and every challenge nonce is kept, and the new
+column is empty on the payments already there. You run no command for it. If the
+upgrade fails the transaction is rolled back, the proxy does not start, and the
+file is as it was. The one column added so far is the path a payment was first
+presented on ([Path parameters](#path-parameters)); a payment recorded before it
+has none.
 
 1. **Check the new tag while the old one still serves.** Run `check` with the
    new tag and no `/data` volume, so it does not need the store the running
@@ -2094,8 +2132,15 @@ a second proxy on the same volume exits with `PAYMENTS_DB is locked by another
 process.`
 
 **To go back**, do steps 2 and 3 again with the old tag, so keep a note of the
-tag you moved from. Going back works on the same volume only while the store's
-schema is the same in both tags.
+tag you moved from. Going back works on the same volume: an added store column
+may be left empty, and an earlier image names only the columns it knows. Two
+things follow while the earlier image runs. It does not know the rule the
+column carries, so it forwards a settled payment on any path of its product,
+as it always did. And a payment it records has no path, so that payment is
+forwarded on any path of its product after you move forward again too. This
+was tested by running the earlier image's own write statement against a store
+this image created and against one it upgraded, and in review by running the
+earlier image's store code against both. The earlier image itself was not run.
 
 **On Railway**, run step 1 on your own machine, with a local `.env` holding the
 service's variables and no `/data` volume
@@ -2666,6 +2711,7 @@ readable body, so Haven never reads a payment that reached you as rejected.
 | Upstream call failed after settlement | 200 | `upstream_failed_after_settlement` |
 | A settled payment whose re-forward the product's `sell_check` refused | 200 | `sell_check_refused`, with `code`, the challenge and `retry`; nothing forwarded, no forward used |
 | A settled payment whose re-forward the check's allowance or in-flight cap stopped | 200 | `sell_check_rate_limited`, with `retry_after_seconds`, the challenge and `retry`; nothing forwarded, no forward used |
+| A settled payment presented, with a valid proof, on another path than the one it was first presented on | 200 | `payment_bound_to_other_path`, with the challenge and `retry`; nothing forwarded, no forward used |
 | Same payment while its call is in flight | 200 | `payment_in_flight` |
 | Same payment after its call was delivered | 200 | `payment_already_delivered` |
 | A retry that needs a `SIGN-IN-WITH-X` proof | 200 | `payment_retry_needs_proof` |

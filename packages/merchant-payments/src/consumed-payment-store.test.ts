@@ -23,6 +23,24 @@ function input(overrides: Partial<Parameters<ReturnType<typeof createInMemoryCon
   }
 }
 
+describe('#5197: the path a payment was first presented on', () => {
+  it('is kept on the record when the reservation gives one, and is not rewritten by a second reservation', async () => {
+    const store = createInMemoryConsumedPaymentStore()
+    await store.reserve(input({ path: '/v1/items/1' }))
+    expect((await store.get(input().key))?.firstPath).toBe('/v1/items/1')
+    const known = await store.reserve(input({ path: '/v1/items/2' }))
+    expect(known).toMatchObject({ reserved: false, record: { firstPath: '/v1/items/1' } })
+  })
+
+  it('is absent when the reservation gives none, which is how the demo merchant reserves', async () => {
+    const store = createInMemoryConsumedPaymentStore()
+    await store.reserve(input())
+    const record = await store.get(input().key)
+    expect(record).not.toBeNull()
+    expect(record).not.toHaveProperty('firstPath')
+  })
+})
+
 describe('paymentStoreKey (#4890)', () => {
   it('lower-cases the EIP-3009 form', () => {
     expect(paymentStoreKey('eip3009', 8453, '0xAbC', '0xDEF')).toBe('eip3009:8453:0xabc:0xdef')

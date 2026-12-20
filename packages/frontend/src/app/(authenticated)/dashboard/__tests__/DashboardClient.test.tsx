@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mockUseAuth = vi.fn()
 const mockUsePreferences = vi.fn()
@@ -372,6 +372,18 @@ describe('DashboardClient', () => {
   })
 
   describe('agents section wiring (#3809)', () => {
+    // #5222: the budget fixture below is live only between its fixed
+    // `startDate` (2026-10-01) and `expiresAt` (2027-01-01), and the section
+    // reads "now" from the clock. Pinned inside that window, so the row does
+    // not turn into "No budget" on 2027-01-01. Only `Date` is faked.
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(new Date('2026-11-18T12:00:00.000Z'))
+    })
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
     /** `useAgents` knows an agent exists; the overview supplies the preview rows. */
     const previewAgent = (budgets: DashboardAgentPreview['budgets'] = []): DashboardAgentPreview => ({
       id: 'agent-1',

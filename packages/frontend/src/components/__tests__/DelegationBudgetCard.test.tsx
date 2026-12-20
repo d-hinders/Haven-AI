@@ -1424,7 +1424,9 @@ describe('DelegationBudgetCard — occupied slot and replaced-but-enabled budget
     render(<DelegationBudgetCard {...PROPS} />)
     await openFormAndType('10', OTHER)
     // #4350: the pre-sign helper names the chosen end date (90-day default).
-    expect(screen.getByText(/One approval\. Refills every period automatically until \d{1,2} \w{3} \d{4}\./)).toBeTruthy()
+    // `\w{3,4}`: en-GB prints September as "Sept", so a three-letter month
+    // failed whenever today + 90 days fell in September (#5222).
+    expect(screen.getByText(/One approval\. Refills every period automatically until \d{1,2} \w{3,4} \d{4}\./)).toBeTruthy()
     clickGrantSubmit()
     await waitFor(() => expect(mockGrant).toHaveBeenCalled())
     expect(screen.queryByRole('dialog', { name: 'Edit budget' })).toBeNull()

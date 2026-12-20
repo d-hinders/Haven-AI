@@ -37,8 +37,6 @@ import { registerExactEvmScheme } from '@x402/evm/exact/client'
 import { createPublicClient, erc20Abi, formatUnits, http, parseUnits } from 'viem'
 import type { Address, Hex } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
-import { realpathSync } from 'node:fs'
-import { pathToFileURL } from 'node:url'
 
 /** Base Sepolia, and nothing else. Not a setting. */
 export const TEST_NETWORK = 'eip155:84532'
@@ -422,17 +420,22 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv, io: MainIo = 
   }
 }
 
-function invokedDirectly(): boolean {
-  const entry = process.argv[1]
-  if (entry === undefined) return false
+// True only when this file is the process's entry point, so importing it (the
+// tests) never runs the CLI. Both paths are resolved before they are compared:
+// Node resolves symlinks for a module's own URL and not for `process.argv[1]`,
+// so an unresolved comparison is false through any symlink, and the script
+// would exit 0 without running (#4776).
+function isEntryPoint() {
+  if (!process.argv[1]) return false
   try {
-    // `import.meta.url` is the real path; the argument may go through a symlink.
-    return import.meta.url === pathToFileURL(realpathSync(entry)).href
+    const { realpathSync } = process.getBuiltinModule('node:fs')
+    const { fileURLToPath } = process.getBuiltinModule('node:url')
+    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))
   } catch {
     return false
   }
 }
 
-if (invokedDirectly()) {
+if (isEntryPoint()) {
   process.exitCode = await main(process.argv.slice(2), process.env)
 }

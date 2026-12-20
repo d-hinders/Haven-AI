@@ -264,12 +264,11 @@ describe('the check call (#5184)', () => {
     expect(h.upstream.seen.filter((seen) => seen.method === 'POST')).toHaveLength(0)
   })
 
-  it('refuses a settled payment forwarded again, forwards nothing and uses no forward', async () => {
+  it('refuses a settled payment forwarded again once the check says no, forwards nothing and uses no forward', async () => {
     h = await startHarness({
       products: [CREDITS],
       upstreamRoutes: {
         [checkPath('good')]: SELL,
-        [checkPath('bad')]: { status: 404 },
         // The first forward fails, so the payment is `failed` and can be presented again.
         [soldPath('good')]: { status: 500 },
       },
@@ -286,23 +285,27 @@ describe('the check call (#5184)', () => {
     expect(failure.error).toBe('upstream_failed_after_settlement')
     expect(failure.retry.forwards_left).toBe(2)
 
-    // The same payment, on another target of the same product, with its proof.
-    // A settled payment is not bound to its path, so the check must run again.
-    const resource = `${h.base}${soldPath('bad')}`
+    // The same payment again, with its proof, after the check's answer for the
+    // target changed (the account was closed in between). #5197 binds a settled
+    // payment to its path, so the path is the one it was sold on; the check
+    // still runs on every forward, because its answer can change.
+    h.upstream.routes[checkPath('good')] = { status: 404 }
+    const sold = h.upstream.seen.filter((seen) => seen.method === 'POST' && seen.url === soldPath('good')).length
+    const resource = `${h.base}${soldPath('good')}`
     const origin = new URL(resource)
     const challenge: SiwxChallenge = {
       ...failure.sign_in_with_x,
       info: { ...failure.sign_in_with_x.info, domain: origin.host, uri: `${origin.origin}${origin.pathname}` },
     }
     const proof = await buyer.signIn(challenge, resource)
-    const refused = await post(h.base, soldPath('bad'), { 'payment-signature': paid.header, 'sign-in-with-x': proof })
+    const refused = await post(h.base, soldPath('good'), { 'payment-signature': paid.header, 'sign-in-with-x': proof })
     expect(refused.status).toBe(200)
     const body = (await refused.json()) as { error: string; code: string; retry: { forwards_left: number } }
     expect(body.error).toBe('sell_check_refused')
     expect(body.code).toBe('not_found')
-    // No forward was used, and nothing reached the upstream for that target.
+    // No forward was used, and nothing more reached the sold route.
     expect(body.retry.forwards_left).toBe(2)
-    expect(h.upstream.seen.filter((seen) => seen.method === 'POST' && seen.url === soldPath('bad'))).toHaveLength(0)
+    expect(h.upstream.seen.filter((seen) => seen.method === 'POST' && seen.url === soldPath('good'))).toHaveLength(sold)
   })
 
   it('does not call the check for a settled payment that will not forward', async () => {
@@ -331,12 +334,11 @@ describe('the check call (#5184)', () => {
     expect(checks(h)).toHaveLength(before)
   })
 
-  it('does not retire the proof it refuses, so a proof for an accepted path still forwards', async () => {
+  it('does not retire the proof it refuses, so the same proof still forwards once the check accepts', async () => {
     h = await startHarness({
       products: [CREDITS],
       upstreamRoutes: {
         [checkPath('good')]: SELL,
-        [checkPath('bad')]: { status: 404 },
         [soldPath('good')]: { status: 500 },
       },
     })
@@ -349,30 +351,25 @@ describe('the check call (#5184)', () => {
     const failed = await post(h.base, soldPath('good'), { 'payment-signature': paid.header })
     const failure = (await failed.json()) as { sign_in_with_x: SiwxChallenge }
 
-    // Refused on `bad`, with a proof signed for `bad`.
-    const badResource = `${h.base}${soldPath('bad')}`
-    const badOrigin = new URL(badResource)
-    const badChallenge: SiwxChallenge = {
+    // Refused while the check says no, with a proof signed for the path.
+    const resource = `${h.base}${soldPath('good')}`
+    const origin = new URL(resource)
+    const challenge: SiwxChallenge = {
       ...failure.sign_in_with_x,
-      info: { ...failure.sign_in_with_x.info, domain: badOrigin.host, uri: `${badOrigin.origin}${badOrigin.pathname}` },
+      info: { ...failure.sign_in_with_x.info, domain: origin.host, uri: `${origin.origin}${origin.pathname}` },
     }
-    const badProof = await buyer.signIn(badChallenge, badResource)
-    const refused = await post(h.base, soldPath('bad'), { 'payment-signature': paid.header, 'sign-in-with-x': badProof })
+    const proof = await buyer.signIn(challenge, resource)
+    h.upstream.routes[checkPath('good')] = { status: 404 }
+    const refused = await post(h.base, soldPath('good'), { 'payment-signature': paid.header, 'sign-in-with-x': proof })
     const refusedBody = (await refused.json()) as { error: string; sign_in_with_x: SiwxChallenge }
     expect(refusedBody.error).toBe('sell_check_refused')
     // The refusal hands back the same live nonce: it did not retire it.
     expect(refusedBody.sign_in_with_x.info.nonce).toBe(failure.sign_in_with_x.info.nonce)
 
-    // A proof for `good`, signed over the challenge the first failure handed
-    // back, still forwards: the refusal did not retire the nonce.
-    const goodResource = `${h.base}${soldPath('good')}`
-    const goodOrigin = new URL(goodResource)
-    const goodChallenge: SiwxChallenge = {
-      ...failure.sign_in_with_x,
-      info: { ...failure.sign_in_with_x.info, domain: goodOrigin.host, uri: `${goodOrigin.origin}${goodOrigin.pathname}` },
-    }
-    const goodProof = await buyer.signIn(goodChallenge, goodResource)
-    const forwarded = await post(h.base, soldPath('good'), { 'payment-signature': paid.header, 'sign-in-with-x': goodProof })
+    // The very same proof forwards once the check accepts again: the refusal
+    // did not retire the nonce it was signed over.
+    h.upstream.routes[checkPath('good')] = SELL
+    const forwarded = await post(h.base, soldPath('good'), { 'payment-signature': paid.header, 'sign-in-with-x': proof })
     expect(forwarded.status).toBe(200)
     const forwardedBody = (await forwarded.json()) as { error: string; retry: { forwards_left: number } }
     expect(forwardedBody.error).toBe('upstream_failed_after_settlement')

@@ -145,7 +145,7 @@ describe('the worked example: a credit top-up that grants once per payment (#518
     expect(await standIn.grants()).toHaveLength(1)
   })
 
-  it("the same payment presented on another account's path is refused by the stand-in, and exactly one grant exists", async () => {
+  it("the same payment presented on another account's path is refused by the proxy, and exactly one grant exists", async () => {
     ;({ h, standIn } = await startExample())
     await standIn.setFailAfterGrant(true)
     const buyer = newBuyer()
@@ -154,11 +154,10 @@ describe('the worked example: a credit top-up that grants once per payment (#518
     const firstBody = (await first.json()) as Record<string, any>
     expect(firstBody.error).toBe('upstream_failed_after_settlement')
 
-    // #5184's check has not shipped, so the stand-in is what refuses the second
-    // target. The buyer presents the same payment on the other account's path,
-    // is asked for a proof bound to that path, signs it, and the proxy forwards
-    // the payment there; the stand-in answers 409 because the reference was
-    // applied to the first account.
+    // #5197: a settled payment is forwarded only on the path it was first
+    // presented on. The buyer presents the same payment on the other account's
+    // path, is asked for a proof bound to that path, signs it, and the proxy
+    // refuses, so the stand-in is not called for the second account.
     const otherPath = `/v1/accounts/${OTHER_ACCOUNT}/credits/small`
     const asked = await fetch(`${h.base}${otherPath}`, { method: 'POST', headers: { 'payment-signature': paid.header } })
     const askedBody = (await asked.json()) as Record<string, any>
@@ -172,8 +171,20 @@ describe('the worked example: a credit top-up that grants once per payment (#518
     })
     expect(second.status).toBe(200)
     const secondBody = (await second.json()) as Record<string, any>
-    expect(secondBody).toMatchObject({ error: 'upstream_answered', upstream_status: 409 })
-    expect(secondBody.upstream_body).toMatchObject({ error: 'payment_reference_already_applied', account: ACCOUNT })
+    expect(secondBody.error).toBe('payment_bound_to_other_path')
+    expect(secondBody.retry.forwards_left).toBe(firstBody.retry.forwards_left)
+
+    // The stand-in's own guard is still there, and still needed: a payment the
+    // proxy recorded before it kept the path is forwarded on any path of its
+    // product. Called directly, as the proxy would call it for such a payment,
+    // the stand-in refuses a reference it applied to another account.
+    const [grant] = await standIn.grants()
+    const direct = await fetch(`${standIn.url}${otherPath}`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${standIn.key}`, 'payment-reference': grant!.reference },
+    })
+    expect(direct.status).toBe(409)
+    expect(await direct.json()).toMatchObject({ error: 'payment_reference_already_applied', account: ACCOUNT })
 
     expect(await balanceOf(standIn, ACCOUNT)).toBe(100)
     expect(await balanceOf(standIn, OTHER_ACCOUNT)).toBe(0)

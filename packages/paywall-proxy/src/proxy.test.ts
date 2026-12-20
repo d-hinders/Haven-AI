@@ -1513,31 +1513,9 @@ describe('#5129: path parameters in a product route', () => {
     expect(receipt.rader[0]!.beskrivning).toContain(ITEM.description)
   })
 
-  it('a settled payment is not bound to the first path it was presented on', async () => {
-    h = await startHarness({ products: [ITEM], upstream: { status: 503 } })
-    const buyer = newBuyer()
-    const paid = await buyer.pay(h, '/v1/items/1', { method: 'GET' })
-    const failed = await fetch(`${h.base}/v1/items/1`, { headers: { 'payment-signature': paid.header } })
-    expect(failed.status).toBe(200)
-    const body = (await failed.json()) as { error: string; sign_in_with_x: SiwxChallenge }
-    expect(body.error).toBe('upstream_failed_after_settlement')
-    expect(h.upstream.seen).toHaveLength(1)
-
-    h.upstream.behaviour.status = 200
-    const resource = `${h.base}/v1/items/2`
-    const challenge: SiwxChallenge = { ...body.sign_in_with_x, info: { ...body.sign_in_with_x.info, uri: resource } }
-    const proof = await buyer.signIn(challenge, resource)
-    const again = await fetch(resource, { headers: { 'payment-signature': paid.header, 'sign-in-with-x': proof } })
-    expect(again.status).toBe(200)
-    expect(h.upstream.seen).toHaveLength(2)
-    expect(h.upstream.seen[1]!.url).toBe('/v1/items/2')
-    expect(h.facilitator.settleCalls).toBe(1)
-
-    const third = await fetch(resource, { headers: { 'payment-signature': paid.header, 'sign-in-with-x': proof } })
-    expect(third.status).toBe(200)
-    expect(((await third.json()) as { error: string }).error).toBe('payment_already_delivered')
-    expect(h.upstream.seen).toHaveLength(2)
-  })
+  // #5197: the test that stood here pinned the opposite of today's rule (a
+  // settled payment forwarded, with a proof, on another path of its product).
+  // The rule and its edges are in path-binding.test.ts.
 
   it('the discovery document lists the route as written, template included, with BASE_PATH in front, and version stays 1', async () => {
     h = await startHarness({ products: [ITEM], env: { BASE_PATH: '/api' } })

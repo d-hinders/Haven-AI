@@ -1013,6 +1013,27 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
       return answerNeedsProof(ctx, record)
     }
 
+    // #5197: a settled payment is forwarded only on the path it was first
+    // presented on. The path was written by the reservation and is compared as
+    // received, without the query string: the same value the `payment_settled`
+    // line carries. It is compared here, after the payer's proof and before
+    // the product's check and the upstream slot, so that only the payer learns
+    // that the path differs (someone holding the header and no proof is asked
+    // for a proof on every path alike), no check call is made for a request
+    // that will not forward, no forward is used and the nonce is not retired.
+    // The answer never names the recorded path. A record with none was made
+    // before the path was kept, and is forwarded on any path of its product,
+    // as it was then (owner decision 2 on #5197).
+    if (record.firstPath !== undefined && record.firstPath !== ctx.subPath) {
+      return answerSettled(
+        res,
+        record,
+        'payment_bound_to_other_path',
+        'This payment settled for another path of this product and is forwarded only there. Nothing was forwarded and no forward was used. Present the same payment header on the path it was first presented on, with a SIGN-IN-WITH-X proof signed by the payer for that path.',
+        { retry: retryInfo(record), sign_in_with_x: siwxChallengeFor(ctx, record) },
+      )
+    }
+
     // #5184: the check runs on every forward of a settled payment, against this
     // request's path. A settled payment is not bound to its path, so without
     // this a payment checked for one target could be forwarded to an unchecked
@@ -1368,6 +1389,11 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
       merchantReference: newMerchantReference(),
         authorizationDigest: pay.digest,
         now: now().toISOString(),
+        // #5197: the path this payment is first presented on, as received and
+        // without the query string. Written here, by the one write the first
+        // presenter always makes, and not at settlement: a settlement recorded
+        // by a later request may have arrived on another path.
+        path: ctx.subPath,
       })
     } catch (err) {
       verifyPermit.release()

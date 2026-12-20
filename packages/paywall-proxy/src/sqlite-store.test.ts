@@ -258,6 +258,198 @@ describe('sqlite consumed-payment store (real database)', () => {
   })
 })
 
+/**
+ * #5197: the first change to the store's schema. The statements below are the
+ * schema and the insert of the image before it (`payments` as created at
+ * 57e75091c), frozen here on purpose: they must not follow the source, because
+ * what they stand for is a file a merchant already has.
+ */
+const FROZEN_PAYMENTS_BEFORE_5197 = `
+  CREATE TABLE IF NOT EXISTS payments (
+    key TEXT PRIMARY KEY,
+    state TEXT NOT NULL,
+    product_id TEXT NOT NULL,
+    chain TEXT NOT NULL,
+    payer TEXT NOT NULL,
+    amount TEXT NOT NULL,
+    valid_before INTEGER NOT NULL,
+    reserved_at TEXT NOT NULL,
+    merchant_reference TEXT NOT NULL,
+    authorization_digest TEXT NOT NULL,
+    reservation_token_hash TEXT,
+    tx_hash TEXT,
+    settled_at TEXT,
+    forwarding_started_at TEXT,
+    forward_count INTEGER NOT NULL DEFAULT 0,
+    delivered_at TEXT,
+    failed_at TEXT,
+    failure_reason TEXT,
+    upstream_status INTEGER,
+    sale_reported INTEGER NOT NULL DEFAULT 0
+  )
+`
+const FROZEN_NONCES_BEFORE_5197 = `
+  CREATE TABLE IF NOT EXISTS siwx_nonces (
+    key TEXT PRIMARY KEY,
+    nonce TEXT NOT NULL,
+    issued_at TEXT NOT NULL,
+    expiration_time TEXT NOT NULL,
+    expires_ms INTEGER NOT NULL,
+    retired INTEGER NOT NULL DEFAULT 0
+  )
+`
+const FROZEN_INSERT_BEFORE_5197 = `
+  INSERT INTO payments (key, state, product_id, chain, payer, amount, valid_before, reserved_at,
+    merchant_reference, authorization_digest, reservation_token_hash, forward_count, sale_reported)
+  VALUES (?, 'settling', ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0)
+  ON CONFLICT(key) DO NOTHING
+`
+
+/** The store file as the image before #5197 left it: one payment whose forward failed, one live nonce. */
+function writeStoreFromBefore5197(path: string): void {
+  const db = new DatabaseSync(path)
+  db.exec(FROZEN_PAYMENTS_BEFORE_5197)
+  db.exec(FROZEN_NONCES_BEFORE_5197)
+  db.prepare(FROZEN_INSERT_BEFORE_5197).run('old-key', 'p1', 'eip155:84532', '0xpayer', '10000', 1_900_000_000, T0, 'ref-old', 'd'.repeat(64), null)
+  db.prepare(
+    `UPDATE payments SET state = 'failed', forward_count = 1, tx_hash = '0xabc', settled_at = ?, forwarding_started_at = ?,
+       failed_at = ?, failure_reason = 'upstream_error', upstream_status = 503, sale_reported = 1 WHERE key = 'old-key'`,
+  ).run(iso(1000), iso(1000), iso(2000))
+  db.prepare('INSERT INTO siwx_nonces (key, nonce, issued_at, expiration_time, expires_ms) VALUES (?, ?, ?, ?, ?)').run(
+    'old-key',
+    'nonce-old',
+    T0,
+    iso(300_000),
+    Date.parse(T0) + 300_000,
+  )
+  db.close()
+}
+
+/** `PRAGMA table_info`, read from a file no store has open. */
+function columnsOf(path: string, table: string): unknown[] {
+  const db = new DatabaseSync(path)
+  try {
+    return db.prepare(`PRAGMA table_info(${table})`).all().map((row) => ({ ...row }))
+  } finally {
+    db.close()
+  }
+}
+
+describe('#5197: the path a payment was first presented on, and the store upgrade that adds it', () => {
+  it('keeps the path the reservation gives, returns it on the record, and keeps it across a restart', async () => {
+    const store = open()
+    await store.reserve({ ...input(), path: '/v1/items/1' })
+    expect((await store.get(input().key))?.firstPath).toBe('/v1/items/1')
+    const known = await store.reserve({ ...input(), path: '/v1/items/2' })
+    // A known key is never rewritten: the path stays the first one.
+    expect(known).toMatchObject({ reserved: false, record: { firstPath: '/v1/items/1' } })
+    store.close()
+    expect((await open().get(input().key))?.firstPath).toBe('/v1/items/1')
+  })
+
+  it('a reservation that gives no path has none on its record', async () => {
+    const store = open()
+    await store.reserve(input())
+    const record = await store.get(input().key)
+    expect(record).not.toBeNull()
+    expect(record).not.toHaveProperty('firstPath')
+  })
+
+  it('no later transition changes the path', async () => {
+    const store = open()
+    const reserved = await store.reserve({ ...input(), path: '/v1/items/1' })
+    if (!reserved.reserved) throw new Error('expected a reservation')
+    await store.markSettled(input().key, { txHash: '0xabc', settledAt: iso(1000), reservationToken: reserved.reservationToken })
+    await store.markFailed(input().key, { failedAt: iso(2000), reason: 'upstream_error' })
+    await store.beginForwarding(input().key, iso(3000))
+    await store.markDelivered(input().key, { upstreamStatus: 200, deliveredAt: iso(4000) })
+    expect(await store.get(input().key)).toMatchObject({ state: 'delivered', firstPath: '/v1/items/1' })
+    expect((await store.findByTxHash('0xabc'))?.firstPath).toBe('/v1/items/1')
+  })
+
+  it('opens a store made before the column existed, keeps every payment and nonce, and leaves their path empty', async () => {
+    writeStoreFromBefore5197(file)
+    const store = open()
+    expect(store.count()).toBe(1)
+    const record = await store.get('old-key')
+    expect(record).toEqual({
+      key: 'old-key',
+      state: 'failed',
+      productId: 'p1',
+      chain: 'eip155:84532',
+      payer: '0xpayer',
+      amount: '10000',
+      validBefore: 1_900_000_000,
+      reservedAt: T0,
+      merchantReference: 'ref-old',
+      authorizationDigest: 'd'.repeat(64),
+      txHash: '0xabc',
+      settledAt: iso(1000),
+      forwardingStartedAt: iso(1000),
+      forwardCount: 1,
+      failedAt: iso(2000),
+      failureReason: 'upstream_error',
+      upstreamStatus: 503,
+      saleReported: true,
+    })
+    expect(store.siwxNonces.current('old-key', Date.parse(T0) + 1000)?.nonce).toBe('nonce-old')
+
+    // The old payment still moves, and a new one is written with its path.
+    expect(await store.beginForwarding('old-key', iso(5000))).toBe('forward')
+    await store.reserve({ ...input('new-key'), path: '/v1/items/9' })
+    expect((await store.get('new-key'))?.firstPath).toBe('/v1/items/9')
+    expect(store.count()).toBe(2)
+  })
+
+  it('an upgraded store has exactly the columns of a new one, in the same order', () => {
+    writeStoreFromBefore5197(file)
+    const before = columnsOf(file, 'payments')
+    open().close()
+    const upgraded = columnsOf(file, 'payments')
+
+    const freshFile = join(dir, 'fresh.sqlite')
+    openSqliteConsumedPaymentStore(freshFile, { takeoverAfterMs: TAKEOVER_MS }).close()
+    const fresh = columnsOf(freshFile, 'payments')
+
+    expect(upgraded).toEqual(fresh)
+    expect(columnsOf(file, 'siwx_nonces')).toEqual(columnsOf(freshFile, 'siwx_nonces'))
+    // The upgrade added one column, at the end, nullable and with no default.
+    expect(upgraded).toHaveLength(before.length + 1)
+    expect(upgraded.slice(0, before.length)).toEqual(before)
+    expect(upgraded.at(-1)).toMatchObject({ name: 'first_path', type: 'TEXT', notnull: 0, dflt_value: null, pk: 0 })
+  })
+
+  it('opening an upgraded store again changes nothing', async () => {
+    writeStoreFromBefore5197(file)
+    open().close()
+    const once = columnsOf(file, 'payments')
+    const store = open()
+    expect(store.count()).toBe(1)
+    store.close()
+    expect(columnsOf(file, 'payments')).toEqual(once)
+  })
+
+  it('the image before the upgrade can still write to an upgraded store: its insert names its own columns', async () => {
+    const store = open()
+    await store.reserve({ ...input(), path: '/v1/items/1' })
+    store.close()
+
+    // What a rollback to the earlier image runs against the file.
+    const db = new DatabaseSync(file)
+    db.exec(FROZEN_PAYMENTS_BEFORE_5197)
+    const changes = db
+      .prepare(FROZEN_INSERT_BEFORE_5197)
+      .run('rollback-key', 'p1', 'eip155:84532', '0xpayer', '10000', 1_900_000_000, T0, 'ref-2', 'e'.repeat(64), null).changes
+    db.close()
+    expect(Number(changes)).toBe(1)
+
+    // Back on this image: the payment the earlier image wrote has no path.
+    const again = open()
+    expect(await again.get('rollback-key')).not.toHaveProperty('firstPath')
+    expect((await again.get(input().key))?.firstPath).toBe('/v1/items/1')
+  })
+})
+
 describe('the challenge nonces (§6, the proxy\'s own table in PAYMENTS_DB)', () => {
   const NOW = Date.parse(T0)
   const KEY = 'eip3009:84532:0xpayer:0xnonce'

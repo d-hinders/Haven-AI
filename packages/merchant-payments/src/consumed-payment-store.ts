@@ -36,6 +36,14 @@ export interface ConsumedPaymentRecord {
    * validAfter, validBefore, nonce and the signature.
    */
   authorizationDigest: string
+  /**
+   * #5197: what the payment was first presented on, written by the reservation
+   * and never changed. The merchant kit's proxy records the request's path here
+   * and forwards a settled payment only on that path. Absent when the caller of
+   * `reserve` gave none (the demo merchant), and on a record made before the
+   * field existed.
+   */
+  firstPath?: string
   txHash?: string
   settledAt?: string
   forwardingStartedAt?: string
@@ -62,6 +70,8 @@ export interface ConsumedPaymentStore {
     merchantReference: string
     authorizationDigest: string
     now: string
+    /** #5197: what the payment is first presented on. Optional: a store keeps it when given. */
+    path?: string
   }): Promise<
     // The token is returned here and nowhere else. The store keeps only its
     // SHA-256, in a column ConsumedPaymentRecord omits, so neither reserve's
@@ -179,6 +189,7 @@ export function createInMemoryConsumedPaymentStore(
           reservedAt: input.now,
           merchantReference: input.merchantReference,
           authorizationDigest: input.authorizationDigest,
+          ...(input.path !== undefined ? { firstPath: input.path } : {}),
           forwardCount: 0,
           saleReported: false,
         },

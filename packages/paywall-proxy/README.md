@@ -139,20 +139,23 @@ Then:
    ([Sales reporting](#sales-reporting)).
    What you should see: `sales key: ok (the key was accepted)` when you run the
    check in step 6.
-4. **Write the products file.** Running the image, print the example the image
-   carries — the one that matches the build you pinned — and edit it:
+4. **Write the products file.** `<short-sha>` below is the tag you pin
+   ([Which tag to pin](#which-tag-to-pin)). **Look at the tag before you run
+   the command.** An image older than `dev-44b1e80`, `pilot-48a6ea0` among
+   them, does not carry its examples: the command below answers
+   `Unknown command`, exits 2 and leaves an empty `products.json`, and step 5's
+   command has no settings example to print either. For such an image, skip
+   both commands and take the two files from the repository at the image's
+   commit instead
+   ([The files that match your image](#the-files-that-match-your-image)). On a
+   newer image, print the example the image carries — the one that matches the
+   build you pinned — and edit it:
 
    ```bash
    docker run --rm ghcr.io/d-hinders/haven-paywall-proxy:dev-<short-sha> \
      example-products > products.json
    ```
 
-   `<short-sha>` is the tag you pin ([Which tag to pin](#which-tag-to-pin)).
-   An image older than `dev-44b1e80`, `pilot-48a6ea0` among them, does not
-   carry its examples: it answers `Unknown command`, exits 2 and leaves an empty
-   `products.json`. Delete that file and take the files from the repository at
-   the image's commit instead
-   ([The files that match your image](#the-files-that-match-your-image)).
    Running from source, copy [`products.example.json`](products.example.json)
    instead. Then set your routes, prices and descriptions
    ([The products file](#the-products-file)).
@@ -252,7 +255,9 @@ Then:
      again). The address changes every time
      the tunnel starts, so update `PUBLIC_BASE_URL` and recreate the proxy each
      time. The tunnel works only while your machine runs: use it to test, never
-     for real traffic.
+     for real traffic. `CLIENT_IP_HEADER` can stay set when you later call the
+     proxy on `localhost`: a request that carries no such header is counted
+     against the connection's own address.
    - **Your own host.** Put your HTTPS front (your host's edge, or a reverse
      proxy) in front of port 8080 at `PUBLIC_BASE_URL`.
    - **Railway.** Railway runs the image itself, with its own recipe: a
@@ -273,14 +278,32 @@ Then:
    ```
 
    For a `POST` route, send a body shaped like the product's `input_example`.
+   On the machine the proxy runs on, the same three checks work without a
+   public address:
+
+   ```bash
+   curl -s http://localhost:8080/healthz
+   curl -s http://localhost:8080/.well-known/x402
+   curl -s -i http://localhost:8080/<one-of-your-routes>
+   ```
 8. **See a first sale with the test buyer.** One command pays one of your
    products once, from a test wallet of your own, with x402's own client. It
    needs no second Haven user and, pointed at `http://localhost:8080`, no public
    address. [The test buyer](#the-test-buyer) has the three steps: a test key,
-   faucet money, the command. What you should see:
+   faucet money, the command. For this run on `localhost`, leave
+   `PUBLIC_BASE_URL` out, or set it to the loopback origin you call, such as
+   `http://localhost:8080`: the challenge then names the address the test buyer
+   calls. The proxy reads its settings when it starts, so restart it
+   after you change it (in the container: recreate it, step 7), and set the public `https` origin of
+   step 5 again before step 9: a Haven agent still needs it. A live run of the
+   test buyer against `localhost` with `PUBLIC_BASE_URL` set to a public address
+   has not been made. What you should see:
    - The script prints the product, the amount, the transaction hash and the
      status of the answer.
    - The proxy logs `payment_settled` and `payment_delivered` for that payment.
+     A `sales_report_retry` line with status 425 may follow before
+     `sales_report_accepted`; that is expected
+     ([Sales reporting](#sales-reporting)).
    - The sale on your Sales page.
 
    This is your own test money and it counts as a sale. It did not come from a
@@ -954,6 +977,14 @@ environment; it does not load a `.env` file itself. In the container, Docker's
 ([Running from source](#running-from-source)). The file is not a shell file: do
 not `source` it.
 
+To the proxy, an empty value is the same as an unset one, for every setting
+except `UPSTREAM_AUTH_SCHEME` and `UPSTREAM_<NAME>_AUTH_SCHEME`: there an empty
+value counts as set: the key is then sent bare, with no scheme in front of it,
+and where the scheme must be unset (with `UPSTREAM_AUTH=none`) an empty one
+refuses startup ([All settings](#all-settings)). In the container, delete the `PRODUCTS_FILE`
+and `PAYMENTS_DB` lines rather than emptying them: the image sets both, and an
+empty line replaces the image's value, so the proxy refuses to start.
+
 Required:
 
 | Variable | Meaning |
@@ -1515,7 +1546,10 @@ done | sort | tail -1
 
 It prints the build time and the tag, for example
 `2026-11-26 11:42:35.540553599 +0000 UTC pilot-48a6ea0`. It looks at `dev-`
-tags only when no `pilot-` tag is listed. If it prints nothing, the tag list
+tags only when no `pilot-` tag is listed. It asks the registry about each tag
+of the kind it selected, one at a time, and prints only when it has finished:
+with dozens of tags that can take a minute or more, with nothing on the screen
+meanwhile. If it prints nothing, the tag list
 could not be read: pick the tag from the package page by the rule above.
 
 ### The files that match your image
@@ -1724,8 +1758,9 @@ curl -s -i -X POST http://127.0.0.1:8080/v1/chat/completions \
   -d '{"model":"your-provider/your-model","messages":[{"role":"user","content":"hi"}]}'
 # HTTP/1.1 402 Payment Required
 # PAYMENT-REQUIRED: <base64 challenge>
-# {"x402Version":2,"resource":{...},"accepts":[{"scheme":"exact","network":"eip155:84532",
-#  "amount":"10000","payTo":"0x...","asset":"0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+# {"error":"payment_required","message":"Payment required","x402Version":2,
+#  "resource":{...},"accepts":[{"scheme":"exact","network":"eip155:84532",
+#  "amount":"10000","payTo":"0x...","maxTimeoutSeconds":300,"asset":"0x036CbD53842c5426634e7929541eC2318f3dCF7e",
 #  "extra":{"name":"USDC","version":"2"}}],...}
 ```
 
@@ -2349,7 +2384,10 @@ the proxy from source; the script works against the container too.
    ```
 
    For a `POST` route add `--data` with a body shaped like the product's
-   `input_example`; `--method` names any other method. The command is the same
+   `input_example`; `--method` names any other method. `--max-usdc <amount>`
+   sets the most the script pays for the call, in test USDC with at most six
+   decimals; without it the limit is 1 test USDC, and a higher price is refused
+   before anything is signed. The command is the same
    for a public address; a run against one has not been tried.
 
 What you should see:
@@ -2703,7 +2741,8 @@ same store and outbox sends it. The proxy then resends a record Haven answers
 with a 5xx, a timeout, a network failure, or the route's one retry answer (425
 `transaction_not_visible`, which is normal straight after settlement: Haven
 accepts a record once the transaction has three confirmations) after 1 s, 4 s
-and 16 s. A record still undelivered after those three resends stays in the
+and 16 s, or after the wait Haven's answer asks for when that is longer (at
+most 60 s). A record still undelivered after those three resends stays in the
 outbox, which replays it at growing intervals — every 60 s at first, then 2, 4,
 8, 16 and 32 minutes, and every hour after that — until it is 24 hours old.
 **The outbox drops a record only after an attempt made by the running proxy
@@ -2786,9 +2825,20 @@ how revocation works, are in
 
 **What you should see.** After a paid call, one `sales_report_accepted` line
 with the transaction hash and the merchant reference, and the sale on your
-Sales account's Sales page. A refused record logs `sales_report_refused` with
-the status and error code; a record whose first delivery round ended without an
-answer logs `sales_outbox_queued` and then, on a later replay,
+Sales account's Sales page. A `sales_report_retry` line may come first: each
+resend described above logs one, with the status (`null` when there was no
+answer), the attempt number and `delay_ms`, the wait before the next attempt
+(after a 425, 10000 on the first two resends and 16000 on the third: Haven asks
+for ten seconds, and the proxy waits the longer of that and its own delay). One with status 425 straight after a sale is
+expected, because Haven accepts the record once the transaction has three
+confirmations, and it is normally followed by `sales_report_accepted`. When the
+three resends run out the proxy logs `sales_report_gave_up` and the record
+stays in the outbox, whose lines follow. Each outbox replay that again gets a
+425, a 5xx, a timeout or a network failure logs `sales_report_gave_up` too,
+with `attempts` 1; neither means the record was dropped
+(`sales_outbox_gave_up` does). A refused record logs `sales_report_refused`
+with the status and error code; a record whose first delivery round ended
+without Haven accepting or refusing it logs `sales_outbox_queued` and then, on a later replay,
 `sales_outbox_accepted`. A record Haven accepts or refuses for good logs
 `sales_outbox_removed` with the reason. No line, and no response, ever carries
 the key.

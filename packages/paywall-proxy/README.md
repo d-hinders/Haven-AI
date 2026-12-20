@@ -291,11 +291,13 @@ Then:
    needs no second Haven user and, pointed at `http://localhost:8080`, no public
    address. [The test buyer](#the-test-buyer) has the three steps: a test key,
    faucet money, the command. For this run on `localhost`, leave
-   `PUBLIC_BASE_URL` out, or set it to a loopback origin such as
+   `PUBLIC_BASE_URL` out, or set it to the loopback origin you call, such as
    `http://localhost:8080`: the challenge then names the address the test buyer
-   calls. A Haven agent still needs the public `https` origin of step 5, and a
-   run against `localhost` with `PUBLIC_BASE_URL` set to a public address has
-   not been tried. What you should see:
+   calls. The proxy reads its settings when it starts, so recreate the
+   container after you change it (step 7), and set the public `https` origin of
+   step 5 again before step 9: a Haven agent still needs it. A live run of the
+   test buyer against `localhost` with `PUBLIC_BASE_URL` set to a public address
+   has not been made. What you should see:
    - The script prints the product, the amount, the transaction hash and the
      status of the answer.
    - The proxy logs `payment_settled` and `payment_delivered` for that payment.
@@ -975,10 +977,12 @@ environment; it does not load a `.env` file itself. In the container, Docker's
 ([Running from source](#running-from-source)). The file is not a shell file: do
 not `source` it.
 
-An empty value is the same as an unset one, for every setting except
-`UPSTREAM_AUTH_SCHEME` and `UPSTREAM_<NAME>_AUTH_SCHEME`: there an empty value
-sends the key bare, with no scheme in front of it
-([All settings](#all-settings)).
+To the proxy, an empty value is the same as an unset one, for every setting
+except `UPSTREAM_AUTH_SCHEME` and `UPSTREAM_<NAME>_AUTH_SCHEME`: there an empty
+value counts as set, and sends the key bare, with no scheme in front of it
+([All settings](#all-settings)). In the container, delete the `PRODUCTS_FILE`
+and `PAYMENTS_DB` lines rather than emptying them: the image sets both, and an
+empty line replaces the image's value, so the proxy refuses to start.
 
 Required:
 
@@ -1755,7 +1759,7 @@ curl -s -i -X POST http://127.0.0.1:8080/v1/chat/completions \
 # PAYMENT-REQUIRED: <base64 challenge>
 # {"error":"payment_required","message":"Payment required","x402Version":2,
 #  "resource":{...},"accepts":[{"scheme":"exact","network":"eip155:84532",
-#  "amount":"10000","payTo":"0x...","asset":"0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+#  "amount":"10000","payTo":"0x...","maxTimeoutSeconds":300,"asset":"0x036CbD53842c5426634e7929541eC2318f3dCF7e",
 #  "extra":{"name":"USDC","version":"2"}}],...}
 ```
 
@@ -2736,7 +2740,8 @@ same store and outbox sends it. The proxy then resends a record Haven answers
 with a 5xx, a timeout, a network failure, or the route's one retry answer (425
 `transaction_not_visible`, which is normal straight after settlement: Haven
 accepts a record once the transaction has three confirmations) after 1 s, 4 s
-and 16 s. A record still undelivered after those three resends stays in the
+and 16 s, or after the wait Haven's answer asks for when that is longer (at
+most 60 s). A record still undelivered after those three resends stays in the
 outbox, which replays it at growing intervals — every 60 s at first, then 2, 4,
 8, 16 and 32 minutes, and every hour after that — until it is 24 hours old.
 **The outbox drops a record only after an attempt made by the running proxy
@@ -2820,14 +2825,19 @@ how revocation works, are in
 **What you should see.** After a paid call, one `sales_report_accepted` line
 with the transaction hash and the merchant reference, and the sale on your
 Sales account's Sales page. A `sales_report_retry` line may come first: each
-resend described above logs one, with the status, the attempt number and
-`delay_ms`, the wait before the next attempt. One with status 425 straight
-after a sale is expected, because Haven accepts the record once the transaction
-has three confirmations, and it is normally followed by
-`sales_report_accepted`. When the three resends run out the proxy logs
-`sales_report_gave_up` and the record stays in the outbox, whose lines follow. A refused record logs `sales_report_refused` with
-the status and error code; a record whose first delivery round ended without an
-answer logs `sales_outbox_queued` and then, on a later replay,
+resend described above logs one, with the status (`null` when there was no
+answer), the attempt number and `delay_ms`, the wait before the next attempt
+(10000 after a 425: Haven asks for ten seconds, and the proxy waits the longer
+of that and its own delay). One with status 425 straight after a sale is
+expected, because Haven accepts the record once the transaction has three
+confirmations, and it is normally followed by `sales_report_accepted`. When the
+three resends run out the proxy logs `sales_report_gave_up` and the record
+stays in the outbox, whose lines follow. Each outbox replay that again gets a
+425, a 5xx, a timeout or a network failure logs `sales_report_gave_up` too,
+with `attempts` 1; neither means the record was dropped
+(`sales_outbox_gave_up` does). A refused record logs `sales_report_refused`
+with the status and error code; a record whose first delivery round ended
+without Haven accepting or refusing it logs `sales_outbox_queued` and then, on a later replay,
 `sales_outbox_accepted`. A record Haven accepts or refuses for good logs
 `sales_outbox_removed` with the reason. No line, and no response, ever carries
 the key.

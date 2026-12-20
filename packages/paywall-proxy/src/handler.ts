@@ -60,6 +60,7 @@ import {
 } from '@haven_ai/merchant-payments'
 import { buildVersion } from './build.js'
 import { buildChallenge, refusalWithChallenge } from './challenge.js'
+import { encodeV1PaymentResponse, isV1Payment, normalizeV1Payment, refusalWithV1Challenge } from './x402-v1.js'
 import { isLoopbackHost, secretValues, upstreamFor, type ProxyConfig } from './config.js'
 import { DISCOVERY_PATH, buildDiscoveryDocument } from './discovery.js'
 import { applyOutputTokenCap, callSellCheck, callUpstream, SELL_CHECK_TIMEOUT_MS, type PaymentHeaders, type SellCheckCode, type UpstreamFailureReason } from './forward.js'
@@ -346,10 +347,14 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
   function send402(ctx: RequestContext, product: Product | undefined, error: string | undefined, message: string, extra: Record<string, unknown> = {}): void {
     if (!product) return refuse(ctx.res, 402, error ?? 'payment_required', message, extra)
     const challenge = challengeFor(ctx, product)
+    // #5161: with version 1 on, the body is the version 1 challenge, which is
+    // where a version 1 client reads it. The header is the version 2 challenge
+    // either way, encoded from the same object as before.
+    const body = config.x402V1 ? refusalWithV1Challenge : refusalWithChallenge
     send(
       ctx.res,
       402,
-      refusalWithChallenge(error ?? 'payment_required', message, challenge, extra),
+      body(error ?? 'payment_required', message, challenge, extra),
       { 'PAYMENT-REQUIRED': encodePaymentRequiredHeader(challenge) },
     )
   }
@@ -600,7 +605,17 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
     }
   }
 
-  function paymentResponseHeader(record: Pick<ConsumedPaymentRecord, 'txHash' | 'payer' | 'chain' | 'amount'>): Record<string, string> {
+  /**
+   * #5161: the responses whose request presented a version 1 payment while the
+   * setting is on. Their answer carries `X-PAYMENT-RESPONSE` beside
+   * `PAYMENT-RESPONSE`; no other answer does.
+   */
+  const v1Answers = new WeakSet<ServerResponse>()
+
+  function paymentResponseHeader(
+    record: Pick<ConsumedPaymentRecord, 'txHash' | 'payer' | 'chain' | 'amount'>,
+    res: ServerResponse,
+  ): Record<string, string> {
     if (!record.txHash) return {}
     const settlement: SettleResponse = {
       success: true,
@@ -609,7 +624,12 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
       network: record.chain as SettleResponse['network'],
       amount: record.amount,
     }
-    return { 'PAYMENT-RESPONSE': encodePaymentResponseHeader(settlement) }
+    return {
+      'PAYMENT-RESPONSE': encodePaymentResponseHeader(settlement),
+      ...(v1Answers.has(res)
+        ? { 'X-PAYMENT-RESPONSE': encodeV1PaymentResponse({ transaction: record.txHash, network: record.chain, payer: record.payer }) }
+        : {}),
+    }
   }
 
   /** A 2xx answer about a settled payment: `error` in the body, never `isError`, a challenge or `success: false`. */
@@ -623,7 +643,7 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
         ...(record.txHash ? { payment: { tx_hash: record.txHash, chain: record.chain } } : {}),
         ...extra,
       },
-      paymentResponseHeader(record),
+      paymentResponseHeader(record, res),
     )
   }
 
@@ -1206,8 +1226,11 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
     return { kind: 'unknown' }
   }
 
-  async function handleUnknownKey(ctx: RequestContext, pay: PaymentContext, trial?: TrialPermit): Promise<void> {
+  async function handleUnknownKey(ctx: RequestContext, presented: PaymentContext, trial?: TrialPermit): Promise<void> {
     const { res } = ctx
+    // #5161: the payment as the checks read it. For a version 1 payment it is
+    // replaced below, once its envelope has been checked against the challenge.
+    let pay = presented
     const product = ctx.body.product
     if (ctx.body.problem || !product) {
       return refuseProblem(res, ctx.body.problem!)
@@ -1231,6 +1254,16 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
       // (the resource is not signed). A fresh payment is bound by the amount
       // and payee it signed, a known one by its recorded product. Haven's SDK
       // always sends it (packages/sdk/src/x402.ts).
+      //
+      // #5161: a version 1 payment echoes no option and names no resource. Its
+      // envelope is checked against the version 1 option this request was
+      // quoted, and it then carries the quoted option and resource through the
+      // same checks, verify call and settle call as a version 2 payment. With
+      // the setting off this branch is never taken, and a version 1 payment is
+      // refused by the resource check below, as before.
+      if (config.x402V1 && isV1Payment(pay.payload)) {
+        pay = { ...pay, payload: normalizeV1Payment(pay.payload, challenge) }
+      }
       if (!pay.payload.resource?.url) {
         throw new PaymentError('Payment resource does not match quoted resource: the payment names no resource', undefined, {
           code: 'payment_mismatch',
@@ -1521,7 +1554,7 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
     logOverage(record, product, result)
     logEmptyAnswer(record, product, result)
 
-    const paymentHeader = paymentResponseHeader(record)
+    const paymentHeader = paymentResponseHeader(record, ctx.res)
     // §11: the receipt goes on the response headers of a delivered call — a
     // 2xx passed through, or a 3xx/4xx wrapped into a 200 (§6's definition of
     // delivered). The upstream's own receipt headers were stripped in
@@ -2024,6 +2057,12 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
         err instanceof PaymentError ? paymentErrorDetails(err) : {},
       )
     }
+
+    // #5161: a version 1 payment, on a deployment that accepts them. Marked
+    // here, once the header has decoded, so every answer about this payment —
+    // a first delivery or a known payment presented again — carries the
+    // version 1 settlement header too.
+    if (config.x402V1 && isV1Payment(pay.payload)) v1Answers.add(res)
 
     const known = await store.get(pay.key)
     if (known) return answerKnown(ctx, pay, known)

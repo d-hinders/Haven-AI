@@ -126,6 +126,15 @@ export interface ProxyConfig {
    * at all.
    */
   preview: boolean
+  /**
+   * #5161: accept x402 version 1 clients beside version 2. Off by default; off,
+   * the proxy answers exactly as it did before the setting existed. On, the
+   * JSON body of a 402 carries the version 1 challenge (the `PAYMENT-REQUIRED`
+   * header keeps the version 2 challenge unchanged), a version 1 payment is
+   * checked and settled like a version 2 one, and its answer also carries
+   * `X-PAYMENT-RESPONSE` (`x402-v1.ts`).
+   */
+  x402V1: boolean
   cdp: { apiKeyId: string; apiKeySecret: string }
   /** §12: the chain reads that resolve a lost settle answer and a used authorization. */
   rpcUrl: string
@@ -384,6 +393,13 @@ export function loadConfig(env: Env): ProxyConfig {
   if (previewRaw !== undefined) {
     if (previewRaw === 'on') preview = true
     else if (previewRaw !== 'off') problems.push('PREVIEW must be "on" or "off"')
+  }
+  // #5161: x402 version 1 beside version 2. One explicit setting, off by default.
+  const x402V1Raw = text('X402_V1')
+  let x402V1 = false
+  if (x402V1Raw !== undefined) {
+    if (x402V1Raw === 'on') x402V1 = true
+    else if (x402V1Raw !== 'off') problems.push('X402_V1 must be "on" or "off"')
   }
   let chain: ProxyChain | undefined
   if (networkRaw) {
@@ -680,6 +696,7 @@ export function loadConfig(env: Env): ProxyConfig {
     ...(publicBaseUrl ? { publicBaseUrl } : {}),
     ...(clientIpHeader ? { clientIpHeader } : {}),
     preview,
+    x402V1,
     cdp: { apiKeyId, apiKeySecret },
     rpcUrl,
     rpcUrlDefault,

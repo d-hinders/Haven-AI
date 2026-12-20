@@ -207,6 +207,18 @@ describe('the pre-flight check (#5008)', () => {
     expect(printed[7]).toBe(`outbox: ok (will be created at ${join(env.PAYMENTS_DB!.replace(/payments\.sqlite$/, ''), 'sales-outbox.jsonl')})`)
   })
 
+  it('says so when x402 version 1 is on, and prints no such line when it is off (#5161)', async () => {
+    const on = await run(workspace({ UPSTREAM_CHECK_PATH: CHECK_PATH, X402_V1: 'on' }).env, { fetch: probeFetch({ status: 200 }).fetch })
+    expect(on.exitCode).toBe(0)
+    expect(on.printed).toContain(
+      'x402 version 1: ok (X402_V1=on: version 1 clients can pay, and the JSON body of a 402 carries the version 1 challenge)',
+    )
+    expect(on.lines.map((l) => l.name)).toEqual([...CHECK_NAMES.slice(0, 5), 'x402 version 1', ...CHECK_NAMES.slice(5)])
+
+    const off = await run(workspace({ UPSTREAM_CHECK_PATH: CHECK_PATH, X402_V1: 'off' }).env, { fetch: probeFetch({ status: 200 }).fetch })
+    expect(off.lines.map((l) => l.name)).toEqual([...CHECK_NAMES])
+  })
+
   it('creates no ledger: a missing PAYMENTS_DB stays missing', async () => {
     const { env } = workspace()
     const { existsSync } = await import('node:fs')

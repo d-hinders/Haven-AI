@@ -574,6 +574,16 @@ export async function runChecks(
         ? { name: 'coinbase key', status: 'skipped', reason: 'PREVIEW=on: preview takes no payment, so it needs no Coinbase key' }
         : await checkCoinbaseKey(config, build, preflight),
     )
+    // #5161: a line only when version 1 is on, so the report of a deployment
+    // that never set it is unchanged. It checks nothing: it says what the
+    // setting does, because it changes what every unpaid caller receives.
+    if (config.x402V1) {
+      lines.push({
+        name: 'x402 version 1',
+        status: 'ok',
+        reason: 'X402_V1=on: version 1 clients can pay, and the JSON body of a 402 carries the version 1 challenge',
+      })
+    }
     lines.push(
       config.sales === undefined
         ? { name: 'sales key', status: 'skipped', reason: 'HAVEN_MERCHANT_KEY is not set' }

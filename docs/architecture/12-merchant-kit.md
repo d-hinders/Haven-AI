@@ -335,13 +335,14 @@ buyer sent: the answer carries one code from that set.
 
 **Where it decides.** Wherever `input_schema` decides: on the unpaid request,
 before the challenge; on a payment the proxy has not seen before it is verified;
-and on a settled payment that is forwarded again. The last matters because a
-settled payment is not bound to its path (section 3, *Path parameters*): without
-it, a payment checked for one target could be forwarded to an unchecked one. On
-the re-forward it runs after the payer's proof and before the upstream slot, so
-a request that will not forward costs no check call and the check never holds
-one of the 32 slots a paid forward uses; a refusal does not retire the nonce, so
-the buyer can sign a proof for a path the check accepts. A check that times out
+and on a settled payment that is forwarded again. The last matters because the
+check's answer can change between the sale and the retry, and because a payment
+recorded before the path was kept (#5197; section 3, *Path parameters*) has no
+path and can arrive on a path it was not checked for. On the re-forward it runs
+after the payer's proof and the path comparison and before the upstream slot,
+so a request that will not forward costs no check call and the check never
+holds one of the 32 slots a paid forward uses; a refusal does not retire the
+nonce, so the same proof forwards once the check accepts. A check that times out
 or errors refuses the sale (owner decision 3), so nothing settles and nothing is
 forwarded without a `sell` from the check made for that request.
 
@@ -459,11 +460,50 @@ and wherever either shows a route it is the route as listed, template included.
 The `payment_settled` and `payment_delivered` log lines carry the concrete path,
 without the query, so the merchant can see which path a payment bought.
 
-A settled payment is not bound to the first path it was presented on: a payment
-that settled on `/v1/items/1` and whose upstream call failed can be presented
-again with its proof on `/v1/items/2` and is forwarded there once, and it still
-buys one delivered call of that product (section 6). Binding it would need a
-place to keep the path, and the store's schema has no migration path (#5032).
+**A settled payment is bound to the path it was first presented on (#5197).**
+Owner decisions of 2026-12-20 on the issue. Before this, a payment that settled
+on `/v1/items/1` and whose upstream call failed could be presented again with
+its proof on `/v1/items/2` and was forwarded there once.
+
+- **What is kept.** `reserve` takes an optional `path` and the record carries it
+  as `firstPath`. The proxy passes the request's path after `BASE_PATH`, without
+  the query string and as received: the same value the `payment_settled` line
+  logs. It is written by the reservation because that is the one write the first
+  presenter always makes; a settlement can be recorded by a later request (found
+  on the chain), which may be on another path. No transition changes it, and a
+  second `reserve` for a known key does not rewrite it.
+- **Where it is compared.** In the forward with proof only, which is every
+  forward other than the reserving request's first. The order there is: the body
+  checks, the payer's proof, **the path**, the product's `sell_check`, the
+  upstream slot, the nonce's retirement, `beginForwarding`. After the proof, so
+  that a request without a valid proof gets `payment_retry_needs_proof` on every
+  path alike and only the payer learns that the path differs. Before the check
+  and the slot, so that a request that will not forward costs no check call and
+  holds no slot.
+- **The refusal.** 200 `payment_bound_to_other_path`, with `retry` and the
+  challenge. Nothing is forwarded, no forward is used and the nonce is not
+  retired, so a proof for the right path over the same nonce still forwards.
+  The answer does not carry the recorded path.
+- **Exact comparison.** Two strings, compared as received. A different
+  percent-encoding of the same value is another path: a buyer retries on the
+  URL it paid on. The query string is not part of
+  it, since a product is priced by its route and the query is not in the route.
+- **A record with no path** is forwarded on any path of its product, as before
+  (owner decision 2). That is every payment recorded by an image before this
+  one, and every payment recorded while an operator has gone back to such an
+  image.
+- **"First" is first to this store.** A payment the store does not know (README,
+  *What a restore loses*) is reserved by the request that presents it. That
+  request is on the path the payment's payload names: an older check answers a
+  payment the store does not know 402 `payment_mismatch` (`field:
+  resource.url`) on any other path, before anything is reserved. The path
+  binding is what holds from the reservation on, when that check no longer
+  runs.
+- **The demo merchant is unchanged.** `path` is optional in the core's contract
+  and the demo merchant does not pass it; its products have no path parameters.
+
+The states `delivered`, `exhausted` and `forwarding` within its window answer
+as before on every path: none of them forwards.
 
 ### Refused routes (#5149)
 
@@ -1177,6 +1217,13 @@ export interface ConsumedPaymentRecord {
    * encoding would turn every known key into `payment_mismatch`.
    */
   authorizationDigest: string
+  /**
+   * #5197: what the payment was first presented on, written by the
+   * reservation and never changed. The proxy records the request's path here
+   * and forwards a settled payment only on it. Absent when `reserve` was given
+   * none (the demo merchant) and on a record made before the field existed.
+   */
+  firstPath?: string
   txHash?: string
   settledAt?: string
   forwardingStartedAt?: string
@@ -1203,6 +1250,8 @@ export interface ConsumedPaymentStore {
     merchantReference: string
     authorizationDigest: string
     now: string
+    /** #5197: what the payment is first presented on. Optional: a store keeps it when given. */
+    path?: string
   }): Promise<
     // The token is returned here and nowhere else. The store keeps only its
     // SHA-256, in a column ConsumedPaymentRecord omits, so neither reserve's
@@ -1382,6 +1431,25 @@ does a holder whose hash a restart cleared. **On `not_settleable` the holder
 reads the record again and answers by its state, as any later request would:**
 its own buyer then needs a proof, the same loss path as a restart mid-settle.
 
+**The store's schema and its upgrade (#5197).** The `payments` table had one
+shape from the first image until #5197, which adds `first_path TEXT`, nullable
+and with no default. A new file gets the column from `CREATE TABLE`. An existing
+file gets it at startup: inside the startup transaction, after `CREATE TABLE IF
+NOT EXISTS` (which does nothing to an existing table), the store reads `PRAGMA
+table_info(payments)` and runs `ALTER TABLE payments ADD COLUMN` for each added
+column the table lacks. `ADD COLUMN` appends, so an upgraded file and a new one
+have the same columns in the same order; a test compares the two `table_info`
+results, from a file written with the schema frozen as it was before the
+change. A failure rolls the transaction back and the proxy does not start.
+There is no schema version number: the columns present are the version, and
+every added column must be nullable without a default, so that an earlier image,
+which names its columns in every statement and never the new ones, still reads
+and writes the file. That is what makes going back to an earlier tag work on
+the same volume; it was tested with the earlier image's insert statement against
+an upgraded file, not by running the earlier image. A change that cannot be an
+added nullable column (a new constraint, a changed type, a dropped column) is
+not covered by this and needs its own design.
+
 **One proxy process per `PAYMENTS_DB`.** Clearing every token hash at startup
 is safe only because no other process holds one. The proxy opens the database with
 `PRAGMA locking_mode=EXCLUSIVE` and a write transaction at startup, and refuses
@@ -1402,6 +1470,8 @@ log.
 **The challenge.** The answers that leave a record a proof could forward
 (`upstream_failed_after_settlement`, `payment_retry_needs_proof`,
 `payment_in_flight`, `bad_request_after_settlement`,
+`payment_bound_to_other_path`, `sell_check_refused` and
+`sell_check_rate_limited` on a settled payment,
 `at_capacity_after_settlement`) carry a challenge under
 `sign_in_with_x`. Any other answer whose retry would need a proof (503
 `settlement_unknown`, when the settle lands later) is followed by one
@@ -1648,13 +1718,16 @@ only to the product's own upstream, a named upstream included. A free call
 passes no payment and carries none of them. The reference is never disclosed to
 the buyer: it appears in no answer, paid or unpaid.
 
-**A limit this does not remove.** A settled payment is not bound to the first
-path it was presented on (§6): after a failed forward it can be presented again,
-with a proof, on another path of the same product, so the same reference can
-arrive for a different target. An API that keys on the reference alone grants
-once; an API that keys on reference plus target grants twice. The README tells a
-merchant's API to key on the reference alone and refuse a repeat whose target
-differs.
+**What the path binding does and does not remove (#5197).** The proxy forwards a
+settled payment only on the path it was first presented on (section 3), so the
+same reference no longer arrives for a different path target. It can still
+arrive for a different target in three cases: the payment was recorded before
+the path was kept, or while an earlier image ran; the merchant's API takes its
+target from the query string or the body, which the binding does not cover; or
+the merchant's API is called by something other than this proxy. An API that
+keys on the reference alone grants once; an API that keys on reference plus
+target grants twice. The README still tells a merchant's API to key on the
+reference alone and refuse a repeat whose target differs.
 
 ### A worked example: a credit top-up (#5185)
 
@@ -2141,9 +2214,11 @@ The order of checks on a paid request is: the body checks (the size, JSON,
 `model`, the product's `input_schema` on the body as sent, then the cap); then
 derive the key and look it up in the store. A known key is answered by the table
 *For a known key* below (a body-check failure on a settled key is 200
-`bad_request_after_settlement`), and a re-forward of a settled payment runs the
-product's `sell_check` after the payer's proof and before the upstream slot
-(#5184), so a refusal is 200 `sell_check_refused` with no forward used. An
+`bad_request_after_settlement`), and a re-forward of a settled payment, after
+the payer's proof, first compares its path with the one the payment was first
+presented on (#5197; 200 `payment_bound_to_other_path`, no forward used) and
+then runs the product's `sell_check`, before the upstream slot (#5184), so a
+refusal is 200 `sell_check_refused` with no forward used. An
 unknown key runs the product's `sell_check` before the payment checks below
 (#5184), so a refusal is 400 `sell_check_refused` and nothing is verified or
 settled; then the payment checks, the per-IP rate limit and the verify cap
@@ -2438,6 +2513,7 @@ end of the table. The body's `error` field carries the outcome:
 | Any forward other than the reserving request's first (a retry, a stale takeover, a settlement found on the chain by a later request) without a valid `SIGN-IN-WITH-X` from the payer (section 6) | 200 | `payment_retry_needs_proof`, with the challenge; nothing forwarded, no forward used |
 | Header matches a known key but not its `authorizationDigest`, or the authorization was used in a transaction that did not pay this merchant, or no transfer for it was found in the time this proxy could have settled it (a cancellation, a nonce spent elsewhere, or a transfer before `validBefore - 1,200 s`, #5132) | 402 | `payment_mismatch`: not this payment, so a refusal; the record is untouched. The chain refusal's `message` says what the search proved — no transfer found in that time — never that the authorization was not used to pay this merchant |
 | Payment settled for a different product | 200 | `payment_used_for_other_product` |
+| A settled payment presented with a valid proof on another path than the one it was first presented on (#5197, section 3); a record with no path is not refused | 200 | `payment_bound_to_other_path`, with the challenge and `retry`; not forwarded, no forward used, the nonce not retired, the product's `sell_check` not called |
 | A settled payment whose re-presented body fails the body checks | 200 | `bad_request_after_settlement`, with the challenge, and `errors` when the failure is the product's `input_schema`; not forwarded, no forward used |
 | A settled payment whose re-forward the product's `sell_check` refused (#5184) | 200 | `sell_check_refused`, with `code` (`not_found`, `not_allowed` or `unavailable`), the challenge and `retry`; not forwarded, no forward used |
 | A settled payment whose re-forward the check's allowance or in-flight cap stopped (#5184) | 200 | `sell_check_rate_limited`, with `retry_after_seconds`, the challenge and `retry`; not forwarded, no forward used |

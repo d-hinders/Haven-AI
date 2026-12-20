@@ -106,6 +106,13 @@ describe('#5197: a settled payment is bound to the path it was first presented o
     expect(h.upstream.seen).toHaveLength(2)
     expect(h.upstream.seen[1]!.url).toBe('/v1/items/1')
     expect(h.facilitator.settleCalls).toBe(1)
+
+    // The forward counted toward delivery, and the log lines carry the concrete path.
+    const third = await get('/v1/items/1', { 'payment-signature': header })
+    expect(((await third.json()) as Refusal).error).toBe('payment_already_delivered')
+    expect(h.upstream.seen).toHaveLength(2)
+    expect(h.logs.find((line) => line.event === 'payment_settled')).toMatchObject({ path: '/v1/items/1' })
+    expect(h.logs.find((line) => line.event === 'payment_delivered')).toMatchObject({ path: '/v1/items/1' })
   })
 
   it('answers a request with no proof the same on every path, so only the payer learns the path differs', async () => {
@@ -245,6 +252,39 @@ describe('#5197: a settled payment is bound to the path it was first presented o
     expect(res.headers.get('payment-response')).not.toBeNull()
     expect(h.upstream.seen).toHaveLength(2)
     expect(h.upstream.seen[1]!.url).toBe('/v1/items/2')
+  })
+
+  it('"first" is first to this store: a payment the store does not know is reserved on the path its payload names, and bound to it', async () => {
+    h = await startHarness({ products: [ITEM] })
+    const buyer = newBuyer()
+    // Signed for a challenge fetched on /v1/items/1. The store has never seen it
+    // (a store restored from a backup taken before the payment); the chain has.
+    const paid = await buyer.pay(h, '/v1/items/1', { method: 'GET' })
+    const auth = paid.payload.payload.authorization as { from: `0x${string}`; nonce: `0x${string}` }
+    const key = storeKey(buyer, paid.header)
+    h.chain.markUsed(auth.from, auth.nonce)
+    h.chain.outcome = { kind: 'settled', txHash: TX as `0x${string}` }
+
+    // An older check, not this change: a payment the store does not know is
+    // refused on a path other than the one its payload names, before anything
+    // is reserved. So the reservation, and with it the path, is made on that path.
+    const elsewhere = await get('/v1/items/2', { 'payment-signature': paid.header })
+    expect(elsewhere.status).toBe(402)
+    expect(await elsewhere.json()).toMatchObject({ error: 'payment_mismatch', field: 'resource.url' })
+    expect(await h.proxy.store.get(key)).toBeNull()
+
+    const found = await get('/v1/items/1', { 'payment-signature': paid.header })
+    const asked = (await found.json()) as Refusal
+    expect(asked.error).toBe('payment_retry_needs_proof')
+    expect(await h.proxy.store.get(key)).toMatchObject({ state: 'settled', firstPath: '/v1/items/1' })
+    expect(h.facilitator.settleCalls).toBe(0)
+
+    const other = await get('/v1/items/2', {
+      'payment-signature': paid.header,
+      'sign-in-with-x': await proofFor(buyer, asked.sign_in_with_x, '/v1/items/2'),
+    })
+    expect(((await other.json()) as Refusal).error).toBe('payment_bound_to_other_path')
+    expect(h.upstream.seen).toHaveLength(0)
   })
 
   it('a delivered payment answers as delivered on every path, as before', async () => {

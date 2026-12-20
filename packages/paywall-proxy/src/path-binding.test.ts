@@ -80,6 +80,80 @@ describe('#5197: a settled payment is bound to the path it was first presented o
     expect(body.sign_in_with_x.info.uri).toBe(`${h.base}/v1/items/second-2`)
     expect(text).not.toContain('first-1')
     expect(h.facilitator.settleCalls).toBe(1)
+    // The log names the payment, and neither path.
+    const line = h.logs.find((entry) => entry.event === 'payment_path_refused')
+    expect(line).toMatchObject({ key: storeKey(buyer, header), product_id: ITEM.id })
+    expect(JSON.stringify(line)).not.toContain('/v1/items')
+  })
+
+  it.each([
+    ['a path that only extends the recorded one', '/v1/items/1', '/v1/items/12'],
+    ['a path the recorded one extends', '/v1/items/12', '/v1/items/1'],
+    ['the same path in another case', '/v1/items/abc', '/v1/items/ABC'],
+  ])('the comparison is exact: %s is another path', async (_name, first, other) => {
+    h = await startHarness({ products: [ITEM], upstream: { status: 503 } })
+    const buyer = newBuyer()
+    const { header, failure } = await payAndFail(buyer, first)
+    h.upstream.behaviour.status = 200
+    const res = await get(other, {
+      'payment-signature': header,
+      'sign-in-with-x': await proofFor(buyer, failure.sign_in_with_x, other),
+    })
+    expect(((await res.json()) as Refusal).error).toBe('payment_bound_to_other_path')
+    expect(h.upstream.seen).toHaveLength(1)
+  })
+
+  it('under BASE_PATH the recorded path is the one after it: the own path forwards and another is refused', async () => {
+    h = await startHarness({ products: [ITEM], upstream: { status: 503 }, env: { BASE_PATH: '/api' } })
+    const buyer = newBuyer()
+    const { header, failure } = await payAndFail(buyer, '/api/v1/items/1')
+    expect((await h.proxy.store.get(storeKey(buyer, header)))?.firstPath).toBe('/v1/items/1')
+    h.upstream.behaviour.status = 200
+
+    const other = await get('/api/v1/items/2', {
+      'payment-signature': header,
+      'sign-in-with-x': await proofFor(buyer, failure.sign_in_with_x, '/api/v1/items/2'),
+    })
+    expect(((await other.json()) as Refusal).error).toBe('payment_bound_to_other_path')
+    const own = await get('/api/v1/items/1', {
+      'payment-signature': header,
+      'sign-in-with-x': await proofFor(buyer, failure.sign_in_with_x, '/api/v1/items/1'),
+    })
+    expect(own.status).toBe(200)
+    expect(own.headers.get('payment-response')).not.toBeNull()
+    expect(h.upstream.seen).toHaveLength(2)
+  })
+
+  it('a stale forwarding record taken over with a proof is bound too', async () => {
+    h = await startHarness({ products: [ITEM], upstream: { status: 503 } })
+    const buyer = newBuyer()
+    const { header, failure } = await payAndFail(buyer, '/v1/items/1')
+    const key = storeKey(buyer, header)
+
+    // What a proxy that died mid-forward leaves: `forwarding`, started long ago.
+    await h.proxy.close()
+    const db = new DatabaseSync(join(h.dir, 'payments.sqlite'))
+    const stale = new Date(Date.now() - 24 * 3600 * 1000).toISOString()
+    expect(Number(db.prepare("UPDATE payments SET state = 'forwarding', forwarding_started_at = ? WHERE key = ?").run(stale, key).changes)).toBe(1)
+    db.close()
+    await h.restart()
+    h.upstream.behaviour.status = 200
+
+    const other = await get('/v1/items/2', {
+      'payment-signature': header,
+      'sign-in-with-x': await proofFor(buyer, failure.sign_in_with_x, '/v1/items/2'),
+    })
+    expect(((await other.json()) as Refusal).error).toBe('payment_bound_to_other_path')
+    expect(await h.proxy.store.get(key)).toMatchObject({ state: 'forwarding', forwardCount: 1 })
+    expect(h.upstream.seen).toHaveLength(1)
+
+    const own = await get('/v1/items/1', {
+      'payment-signature': header,
+      'sign-in-with-x': await proofFor(buyer, failure.sign_in_with_x, '/v1/items/1'),
+    })
+    expect(own.status).toBe(200)
+    expect(await h.proxy.store.get(key)).toMatchObject({ state: 'delivered', forwardCount: 2, firstPath: '/v1/items/1' })
+    expect(h.upstream.seen[1]!.url).toBe('/v1/items/1')
   })
 
   it('does not retire the proof nonce it refuses: the same payment then forwards on its own path', async () => {
@@ -285,6 +359,37 @@ describe('#5197: a settled payment is bound to the path it was first presented o
     })
     expect(((await other.json()) as Refusal).error).toBe('payment_bound_to_other_path')
     expect(h.upstream.seen).toHaveLength(0)
+  })
+
+  it('a payment recorded before the path was kept is still checked for the path it arrives on', async () => {
+    const CHECKED: ProductFixture = { ...ITEM, sell_check: 'GET /v1/items/{id}/check' }
+    h = await startHarness({
+      products: [CHECKED],
+      upstream: { status: 503 },
+      upstreamRoutes: { '/v1/items/1/check': { status: 200, body: 'sell' }, '/v1/items/2/check': { status: 404 } },
+    })
+    const buyer = newBuyer()
+    const { header, failure } = await payAndFail(buyer, '/v1/items/1')
+    await h.proxy.close()
+    const db = new DatabaseSync(join(h.dir, 'payments.sqlite'))
+    db.prepare('UPDATE payments SET first_path = NULL WHERE key = ?').run(storeKey(buyer, header))
+    db.close()
+    await h.restart()
+    h.upstream.behaviour.status = 200
+    const checksFor2 = (): number => h.upstream.seen.filter((seen) => seen.url === '/v1/items/2/check').length
+    expect(checksFor2()).toBe(0)
+
+    // No path is recorded, so the path does not refuse it; the check for the path it arrived on does.
+    const res = await get('/v1/items/2', {
+      'payment-signature': header,
+      'sign-in-with-x': await proofFor(buyer, failure.sign_in_with_x, '/v1/items/2'),
+    })
+    const body = (await res.json()) as Refusal & { code: string }
+    expect(body.error).toBe('sell_check_refused')
+    expect(body.code).toBe('not_found')
+    expect(body.retry.forwards_left).toBe(2)
+    expect(checksFor2()).toBe(1)
+    expect(h.upstream.seen.filter((seen) => seen.url === '/v1/items/2')).toHaveLength(0)
   })
 
   it('a delivered payment answers as delivered on every path, as before', async () => {

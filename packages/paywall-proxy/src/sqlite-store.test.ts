@@ -429,7 +429,11 @@ describe('#5197: the path a payment was first presented on, and the store upgrad
     expect(columnsOf(file, 'payments')).toEqual(once)
   })
 
-  it('the image before the upgrade can still write to an upgraded store: its insert names its own columns', async () => {
+  it.each([
+    ['a store this image created', (): void => undefined],
+    ['a store this image upgraded', (): void => writeStoreFromBefore5197(file)],
+  ])('the image before the upgrade can still write to %s: its insert names its own columns', async (_name, prepare) => {
+    prepare()
     const store = open()
     await store.reserve({ ...input(), path: '/v1/items/1' })
     store.close()
@@ -447,6 +451,15 @@ describe('#5197: the path a payment was first presented on, and the store upgrad
     const again = open()
     expect(await again.get('rollback-key')).not.toHaveProperty('firstPath')
     expect((await again.get(input().key))?.firstPath).toBe('/v1/items/1')
+  })
+
+  it('a takeover of a stale forwarding record keeps the path', async () => {
+    const store = open()
+    const reserved = await store.reserve({ ...input(), path: '/v1/items/1' })
+    if (!reserved.reserved) throw new Error('expected a reservation')
+    await store.markSettled(input().key, { txHash: '0xabc', settledAt: iso(1000), reservationToken: reserved.reservationToken })
+    expect(await store.beginForwarding(input().key, iso(1000 + TAKEOVER_MS + 1000))).toBe('forward')
+    expect(await store.get(input().key)).toMatchObject({ state: 'forwarding', forwardCount: 2, firstPath: '/v1/items/1' })
   })
 })
 

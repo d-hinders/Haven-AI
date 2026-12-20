@@ -719,16 +719,18 @@ bought.
 A payment that settled on `/v1/items/1` and whose upstream call failed can be
 presented again, with its proof, on `/v1/items/1`. Presented with a valid proof
 on `/v1/items/2` it is answered 200 `payment_bound_to_other_path`: nothing is
-forwarded, no forward is used, and the answer carries `retry` and a new
-challenge but not the path the payment belongs to. Without a valid proof the
+forwarded, no forward is used, and the answer carries `retry` and the proof
+challenge but not the path the payment belongs to. Your log gets a
+`payment_path_refused` line with the payment's key. Without a valid proof the
 answer is `payment_retry_needs_proof` on every path alike, so only the payer
 learns that the path differs. What is compared:
 
 - The path as the request carried it, after `BASE_PATH` and without the query
   string: the value the `payment_settled` log line carries. A retry may change
   the query.
-- The path is compared as written, not decoded: `/v1/items/a%62c` and
-  `/v1/items/abc` are two paths. A buyer retries on the URL it paid on.
+- The path is not percent-decoded before it is compared, and the comparison is
+  exact, case included: `/v1/items/a%62c` and `/v1/items/abc` are two paths,
+  and so are `/v1/items/1` and `/v1/items/12`. A buyer retries on the URL it paid on.
 - The path is the one on the first request that presented the payment to this
   store, whether or not that request is the one that recorded the settlement.
 
@@ -792,14 +794,14 @@ before the proxy kept the path, which can arrive on another path of its product
 and is checked for that one. The check runs after the payer's proof and before
 the upstream slot, so a request that will not forward costs you no check call,
 and a refusal does not retire the proof: the same proof forwards once the check
-accepts.a path the check accepts. Nothing settles and nothing is forwarded without a
+accepts. Nothing settles and nothing is forwarded without a
 `sell` from the check made for that request.
 
 **What a refused caller is answered.** Before settlement it is `400`
 `sell_check_refused` with `code` and no challenge: the proxy does not ask for a
 payment it would refuse. On a settled payment it is `200` `sell_check_refused`
 with `code`, the challenge and `retry`: nothing was forwarded and no forward was
-used, so the same payment can be presented again on a path the check accepts.
+used, so the same payment can be presented again once the check accepts.
 
 **The limits.** The check has its own bounds, separate from the paid path's:
 
@@ -2135,8 +2137,9 @@ things follow while the earlier image runs. It does not know the rule the
 column carries, so it forwards a settled payment on any path of its product,
 as it always did. And a payment it records has no path, so that payment is
 forwarded on any path of its product after you move forward again too. This
-was tested by running the earlier image's own write statement against an
-upgraded store, not by running the earlier image.
+was tested by running the earlier image's own write statement against a store
+this image created and against one it upgraded, and in review by running the
+earlier image's store code against both. The earlier image itself was not run.
 
 **On Railway**, run step 1 on your own machine, with a local `.env` holding the
 service's variables and no `/data` volume

@@ -467,8 +467,8 @@ its proof on `/v1/items/2` and was forwarded there once.
 
 - **What is kept.** `reserve` takes an optional `path` and the record carries it
   as `firstPath`. The proxy passes the request's path after `BASE_PATH`, without
-  the query string and as received: the same value the `payment_settled` line
-  logs. It is written by the reservation because that is the one write the first
+  the query string and with nothing percent-decoded: the value the
+  `payment_settled` line logs, and the path that is forwarded. It is written by the reservation because that is the one write the first
   presenter always makes; a settlement can be recorded by a later request (found
   on the chain), which may be on another path. No transition changes it, and a
   second `reserve` for a known key does not rewrite it.
@@ -483,8 +483,11 @@ its proof on `/v1/items/2` and was forwarded there once.
 - **The refusal.** 200 `payment_bound_to_other_path`, with `retry` and the
   challenge. Nothing is forwarded, no forward is used and the nonce is not
   retired, so a proof for the right path over the same nonce still forwards.
-  The answer does not carry the recorded path.
-- **Exact comparison.** Two strings, compared as received. A different
+  The answer does not carry the recorded path. The log gets a
+  `payment_path_refused` line with the key and the product, and neither path.
+- **Exact comparison.** Two strings, each the path the URL parser gives for its
+  request (dot segments resolved, nothing percent-decoded), compared exactly,
+  case included; a path that only extends the recorded one is another path. A different
   percent-encoding of the same value is another path: a buyer retries on the
   URL it paid on. The query string is not part of
   it, since a product is priced by its route and the query is not in the route.
@@ -493,12 +496,14 @@ its proof on `/v1/items/2` and was forwarded there once.
   one, and every payment recorded while an operator has gone back to such an
   image.
 - **"First" is first to this store.** A payment the store does not know (README,
-  *What a restore loses*) is reserved by the request that presents it. That
-  request is on the path the payment's payload names: an older check answers a
-  payment the store does not know 402 `payment_mismatch` (`field:
-  resource.url`) on any other path, before anything is reserved. The path
-  binding is what holds from the reservation on, when that check no longer
-  runs.
+  *What a restore loses*) is reserved by the request that presents it. For a
+  version 2 payment that request is on the path the payment's payload names: an
+  older check answers a payment the store does not know 402 `payment_mismatch`
+  (`field: resource.url`) on any other path, before anything is reserved. The
+  payload's resource is not covered by the payer's signature, and a version 1
+  payment names none, so that check does not fix the path to anything the payer
+  signed; it need not, since where a payment is first presented is the payer's
+  choice. The path binding is what holds from the reservation on.
 - **The demo merchant is unchanged.** `path` is optional in the core's contract
   and the demo merchant does not pass it; its products have no path parameters.
 
@@ -1445,8 +1450,10 @@ There is no schema version number: the columns present are the version, and
 every added column must be nullable without a default, so that an earlier image,
 which names its columns in every statement and never the new ones, still reads
 and writes the file. That is what makes going back to an earlier tag work on
-the same volume; it was tested with the earlier image's insert statement against
-an upgraded file, not by running the earlier image. A change that cannot be an
+the same volume. It was tested with the earlier image's insert statement
+against a file this image created and against one it upgraded, and in the
+review of #5197 by running the earlier store module against both; the earlier
+image itself was not run. A change that cannot be an
 added nullable column (a new constraint, a changed type, a dropped column) is
 not covered by this and needs its own design.
 

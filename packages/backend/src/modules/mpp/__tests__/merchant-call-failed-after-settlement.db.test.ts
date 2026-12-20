@@ -250,6 +250,19 @@ describeDb('#5199: a payment the merchant took and whose call failed', () => {
     const s = await seed({ events: [CALL_FAILED] })
     await db.query(`UPDATE machine_payment_reconciliation_events SET status = 'resolved' WHERE payment_intent_id = $1`, [s.paymentId])
     expect(await countAgentPaymentsFiltered(s.agent.id, NEEDS_ATTENTION)).toBe(0)
+    expect(await listAgentPaymentsFiltered(s.agent.id, NEEDS_ATTENTION, 50, 0)).toEqual([])
+    // Every read still returns the payment, once, with no attention reason.
+    const everything: AgentPaymentActivityFilter = { ...NEEDS_ATTENTION, status: null }
+    for (const rows of [
+      await listAgentPayments(s.agent.id, 50, 0),
+      await listAgentPaymentsFiltered(s.agent.id, everything, 50, 0),
+      await listFeedPayments([s.agent.id], 50, 0),
+      await findPaymentIntentAgentMatches([s.txHash.toLowerCase()], s.userId, [s.accountId]),
+      await findConfirmedX402PaymentIntents(s.userId, [s.accountId]),
+    ]) {
+      expect(rows).toHaveLength(1)
+      expect((rows[0] as { payment_reconciliation_event_type: string | null }).payment_reconciliation_event_type).toBeNull()
+    }
     expect((await findIntentStatusRow(s.paymentId, s.agent.id))?.call_failed_after_settlement).toBe(false)
   })
 
@@ -281,8 +294,13 @@ describeDb('#5199: a payment the merchant took and whose call failed', () => {
   })
 
   it('is not the payment the first-payment card shows', async () => {
-    const s = await seed({ events: [CALL_FAILED], evidenceProofStatus: 'payment_confirmed' })
+    // A settlement receipt can be attached to such a payment, and a receipt is
+    // what otherwise qualifies an x402 payment for the card.
+    const s = await seed({ events: [CALL_FAILED], evidenceProofStatus: 'protocol_receipt_attached' })
     expect(await findFirstAgentPayment(s.userId)).toBeNull()
+    // The control: the same payment without the event IS the card's payment.
+    const control = await seed({ evidenceProofStatus: 'protocol_receipt_attached' })
+    expect((await findFirstAgentPayment(control.userId))?.id).toBe(control.paymentId)
   })
 
   // ── what the agent is told ─────────────────────────────────────────────────

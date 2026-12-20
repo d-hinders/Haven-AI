@@ -2160,7 +2160,8 @@ What has been tested: on Haven's own runs, every live paid call but one came
 from a Haven agent. The one, on 2026-12-20, was a single payment of 0.01 test
 USDC on Base Sepolia from a plain-key wallet outside Haven, made with x402's own
 v2 EVM client through [The test buyer](#the-test-buyer) against a proxy on
-`localhost` (the transaction is recorded on #5132). The kit's own tests pay with
+`localhost` (the transaction is recorded on #5132). A buyer outside Haven paying
+a proxy at a public address has not been tried. The kit's own tests pay with
 a plain wallet that signs the authorization, against a stand-in for Coinbase's
 facilitator, and with x402's own v2 EVM client against a stand-in chain.
 
@@ -2255,8 +2256,8 @@ the proxy from source; the script works against the container too.
    ```
 
    For a `POST` route add `--data` with a body shaped like the product's
-   `input_example`; `--method` names any other method. A public address works
-   the same way as `localhost`.
+   `input_example`; `--method` names any other method. The command is the same
+   for a public address; a run against one has not been tried.
 
 What you should see:
 

@@ -67,6 +67,10 @@ interface Seeded {
 interface SeedOptions {
   /** The payment's rail and source; `x402` unless given. */
   rail?: string
+  /** `machine_metadata.settlement_scheme`; `eip3009` unless given, `null` for none recorded. */
+  scheme?: 'eip3009' | 'erc7710' | null
+  /** A merchant settlement Haven verified on-chain and recorded on the payment. */
+  verifiedSettlement?: boolean
   events?: string[]
   evidenceProofStatus?: 'payment_confirmed' | 'merchant_response_observed' | 'protocol_receipt_attached'
   confirmedMinutesAgo?: number
@@ -105,9 +109,22 @@ async function seed(opts: SeedOptions = {}): Promise<Seeded> {
              NOW() - ($7 || ' minutes')::interval,
              NOW() + interval '10 minutes', $8, $8,
              'https://merchant.example/v1/items/1',
-             '0x00000000000000000000000000000000000000c1', '{"settlement_scheme":"eip3009"}'::jsonb)
+             '0x00000000000000000000000000000000000000c1', $9::jsonb)
      RETURNING id`,
-    [agentId, userId, ACCOUNT, CHAIN_ID, DELEGATE, txHash, String(opts.confirmedMinutesAgo ?? 60), opts.rail ?? 'x402'],
+    [
+      agentId,
+      userId,
+      ACCOUNT,
+      CHAIN_ID,
+      DELEGATE,
+      txHash,
+      String(opts.confirmedMinutesAgo ?? 60),
+      opts.rail ?? 'x402',
+      JSON.stringify({
+        ...(opts.scheme === null ? {} : { settlement_scheme: opts.scheme ?? 'eip3009' }),
+        ...(opts.verifiedSettlement ? { merchant_settlement_tx_hash: `0x${'5e'.repeat(32)}` } : {}),
+      }),
+    ],
   )
   const paymentId = intent.rows[0].id
   if (opts.evidenceProofStatus) {
@@ -172,7 +189,7 @@ describeDb('#5199: a payment the merchant took and whose call failed', () => {
 
   it('the event type is one an agent may report, and the report is stored open', async () => {
     expect(RECONCILIATION_EVENT_TYPES.has(CALL_FAILED)).toBe(true)
-    const s = await seed()
+    const s = await seed({ verifiedSettlement: true })
     const result = await handleReconciliationEvent(s.agent.id, s.paymentId, 'x402', CALL_FAILED, s.txHash, 'the call failed', {
       merchant_reported_error: 'upstream_failed_after_settlement',
     })
@@ -188,22 +205,70 @@ describeDb('#5199: a payment the merchant took and whose call failed', () => {
   it.each(['merchant_response_observed', 'protocol_receipt_attached'] as const)(
     'is refused with 409 when a merchant response is already recorded (%s): a delivered call did not fail',
     async (proof) => {
-      const s = await seed({ evidenceProofStatus: proof })
+      const s = await seed({ verifiedSettlement: true, evidenceProofStatus: proof })
       const result = await handleReconciliationEvent(s.agent.id, s.paymentId, 'x402', CALL_FAILED, s.txHash, 'late', undefined)
       expect(result.statusCode).toBe(409)
+      // Refused for the response, not for the settlement: this payment's settlement is verified.
+      expect((result.body as { error_code?: string }).error_code).toBeUndefined()
       expect(await findReconciliationEvent(s.paymentId, s.agent.id, CALL_FAILED)).toBeNull()
     },
   )
 
   it('is recorded beside the server-written base evidence row, which is not a merchant response', async () => {
-    const s = await seed({ evidenceProofStatus: 'payment_confirmed' })
+    const s = await seed({ verifiedSettlement: true, evidenceProofStatus: 'payment_confirmed' })
     const result = await handleReconciliationEvent(s.agent.id, s.paymentId, 'x402', CALL_FAILED, s.txHash, 'failed', undefined)
     expect(result.statusCode).toBeLessThan(300)
     expect(await eventStatus(s.paymentId, CALL_FAILED)).toBe('open')
   })
 
+  // ── the report rests on what Haven knows, not on the merchant's word ───────
+
+  it('is refused for an EIP-3009 payment whose merchant settlement Haven has not verified, and nothing is written', async () => {
+    const s = await seed({ scheme: 'eip3009' })
+    const result = await handleReconciliationEvent(s.agent.id, s.paymentId, 'x402', CALL_FAILED, s.txHash, 'the merchant says so', undefined)
+    expect(result.statusCode).toBe(409)
+    expect(result.body).toMatchObject({ error_code: 'merchant_settlement_not_verified', event_type: CALL_FAILED })
+    expect(await findReconciliationEvent(s.paymentId, s.agent.id, CALL_FAILED)).toBeNull()
+    // The stranded type on the same payment is not held to that rule.
+    const other = await handleReconciliationEvent(s.agent.id, s.paymentId, 'x402', REJECTED, s.txHash, 'refused', undefined)
+    expect(other.statusCode).toBeLessThan(300)
+  })
+
+  it('is accepted for that payment once the settlement is verified and recorded', async () => {
+    const s = await seed({ scheme: 'eip3009' })
+    expect((await handleReconciliationEvent(s.agent.id, s.paymentId, 'x402', CALL_FAILED, s.txHash, 'early', undefined)).statusCode).toBe(409)
+    await db.query(
+      `UPDATE payment_intents SET machine_metadata = machine_metadata || '{"merchant_settlement_tx_hash":"0x5e"}'::jsonb WHERE id = $1`,
+      [s.paymentId],
+    )
+    expect((await handleReconciliationEvent(s.agent.id, s.paymentId, 'x402', CALL_FAILED, s.txHash, 'now', undefined)).statusCode).toBeLessThan(300)
+    expect(await eventStatus(s.paymentId, CALL_FAILED)).toBe('open')
+  })
+
+  it('is accepted for an erc7710 payment, where a confirmed payment is the merchant settlement', async () => {
+    const s = await seed({ scheme: 'erc7710' })
+    expect((await handleReconciliationEvent(s.agent.id, s.paymentId, 'x402', CALL_FAILED, s.txHash, 'failed', undefined)).statusCode).toBeLessThan(300)
+    expect(await eventStatus(s.paymentId, CALL_FAILED)).toBe('open')
+  })
+
+  it('is refused for a payment with no recorded settlement scheme, even with a hash on it', async () => {
+    const s = await seed({ scheme: null, verifiedSettlement: true })
+    const result = await handleReconciliationEvent(s.agent.id, s.paymentId, 'x402', CALL_FAILED, s.txHash, 'failed', undefined)
+    expect(result.statusCode).toBe(409)
+    expect((result.body as { error_code?: string }).error_code).toBe('merchant_settlement_not_verified')
+  })
+
+  it('reads the settlement of the calling agent\'s own payment only', async () => {
+    const mine = await seed({ scheme: 'eip3009' })
+    const theirs = await seed({ verifiedSettlement: true })
+    // Another agent's verified payment does not vouch for mine, and I cannot report on theirs.
+    expect((await handleReconciliationEvent(mine.agent.id, mine.paymentId, 'x402', CALL_FAILED, mine.txHash, 'x', undefined)).statusCode).toBe(409)
+    expect((await handleReconciliationEvent(mine.agent.id, theirs.paymentId, 'x402', CALL_FAILED, theirs.txHash, 'x', undefined)).statusCode).toBe(404)
+    expect(await findReconciliationEvent(theirs.paymentId, theirs.agent.id, CALL_FAILED)).toBeNull()
+  })
+
   it('is refused on a rail other than x402, and the stranded type is not', async () => {
-    const s = await seed({ rail: 'mpp_demo' })
+    const s = await seed({ rail: 'mpp_demo', verifiedSettlement: true })
     const refused = await handleReconciliationEvent(s.agent.id, s.paymentId, 'mpp_demo', CALL_FAILED, s.txHash, 'no', undefined)
     expect(refused.statusCode).toBe(409)
     expect(await findReconciliationEvent(s.paymentId, s.agent.id, CALL_FAILED)).toBeNull()
@@ -317,6 +382,7 @@ describeDb('#5199: a payment the merchant took and whose call failed', () => {
   // ── what the agent is told ─────────────────────────────────────────────────
 
   it('the agent-facing status says stop and tell the user, and never offers a re-signed retry', async () => {
+    // A row with no verified settlement: one that reached the table without the report route.
     const s = await seed({ events: [CALL_FAILED], confirmedMinutesAgo: 600 })
     const row = await findIntentStatusRow(s.paymentId, s.agent.id)
     expect(row).not.toBeNull()
@@ -335,6 +401,21 @@ describeDb('#5199: a payment the merchant took and whose call failed', () => {
     const control = await seed({ confirmedMinutesAgo: 600 })
     expect(isFundedX402AwaitingMerchantLeg((await findIntentStatusRow(control.paymentId, control.agent.id))!)).toBe(true)
     expect((await getAgentPaymentStatus(control.agent, control.paymentId))?.next_action).toBe('retry_original_x402_request')
+  })
+
+  it.each([
+    ['a verified EIP-3009 settlement', { verifiedSettlement: true } as SeedOptions],
+    ['an erc7710 payment', { scheme: 'erc7710' } as SeedOptions],
+  ])('with %s the message says the merchant was paid as Haven\'s own fact, and the failed call as the merchant\'s answer', async (_name, opts) => {
+    const s = await seed({ ...opts, events: [CALL_FAILED] })
+    const status = await getAgentPaymentStatus(s.agent, s.paymentId)
+    expect(status?.next_action).toBe('stop_and_tell_user')
+    expect(status?.message).toMatch(/Haven has this payment's settlement with the merchant on record/)
+    expect(status?.message).toMatch(/merchant's answer as the agent reported it/)
+    expect(status?.message).toMatch(/nothing to sweep/)
+    expect(status?.message).toMatch(/Do not pay again/)
+    expect(status?.message).not.toMatch(/has not verified/)
+    expect(status).not.toHaveProperty('delivered')
   })
 
   it('never says delivered beside it, even with a settlement receipt attached, which alone does say delivered', async () => {

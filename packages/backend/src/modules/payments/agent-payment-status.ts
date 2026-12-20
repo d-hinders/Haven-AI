@@ -758,20 +758,28 @@ function intentStateFor(payment: PaymentIntentStatusRow): {
   // is unsettled); the next action and the message are what change, so an
   // agent polling this payment is not told all is well and is not told to pay
   // again. No new wire value: `stop_and_tell_user` already exists.
-  // The message says whose word this is. The event is recorded from the
-  // agent's report of the merchant's answer, and this branch does not check
-  // whether a merchant settlement was verified, so it does not say "nothing
-  // to sweep". When one WAS verified the answer carries that beside this
-  // message; the writer that follows under #5199 is where the message gets a
-  // verified-settlement wording.
+  // The message says which part Haven knows and which part is the merchant's
+  // word. The report route records the event only for a payment whose
+  // settlement Haven knows of (reconciliation.ts), so the first wording is the
+  // one a reported event gets: the settlement is Haven's own fact, the failed
+  // call is the merchant's answer as the agent reported it. The second wording
+  // stays for a row that reached the table another way: it claims nothing
+  // Haven has not checked, and does not say there is nothing to sweep.
   if (callFailedAfterSettlement(payment)) {
+    const settlementKnown =
+      settlementSchemeOf(payment.machine_metadata) === 'erc7710' ||
+      hasVerifiedMerchantSettlement(payment.machine_metadata)
     return {
       ...paymentIntentState(payment.status),
       nextAction: AgentPaymentNextAction.StopAndTellUser,
-      message:
-        "The merchant answered that it took this payment and that its call then failed, so nothing was delivered. " +
-        "This is recorded from the agent's report of that answer; Haven has not verified it. " +
-        'Do not pay again for this request: tell the user, who can ask the merchant for the call or a refund.',
+      message: settlementKnown
+        ? 'The merchant was paid: Haven has this payment\'s settlement with the merchant on record. ' +
+          'The merchant then answered that its call failed, so nothing was delivered; that part is the ' +
+          "merchant's answer as the agent reported it. The money is with the merchant, so there is nothing to sweep. " +
+          'Do not pay again for this request: tell the user, who can ask the merchant for the call or a refund.'
+        : "The merchant answered that it took this payment and that its call then failed, so nothing was delivered. " +
+          "This is recorded from the agent's report of that answer; Haven has not verified it. " +
+          'Do not pay again for this request: tell the user, who can ask the merchant for the call or a refund.',
     }
   }
   if (isFundedX402AwaitingMerchantLeg(payment)) {

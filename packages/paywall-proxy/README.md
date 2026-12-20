@@ -401,8 +401,9 @@ You monitor:
   asked to pay for each product, and how many requests were answered 404, 405
   or 429 ([Log output](#log-output)). Challenges with no settled calls after
   them mean buyers see your prices and do not pay; a run of
-  `rate_limited.unpaid_per_address` can be hosted Haven buyers, who all reach
-  you from one address.
+  `rate_limited.unpaid_per_address`, or of `rate_limited.sell_check_per_address`
+  on a product with a check, can be hosted Haven buyers, who all reach you from
+  one address.
 - **Retry proofs.** The rate of `payment_retry_needs_proof` answers.
 - **Overage.** `overage` log lines, when an upstream answer runs past the
   product's output-token cap.
@@ -790,19 +791,25 @@ used, so the same payment can be presented again on a path the check accepts.
   payment is in the proxy's store its header is not yet a payment: the payer
   and the nonce in it are whatever the caller wrote. Its check is counted
   against the client address, from the same allowance as an unpaid request's,
-  and one address has at most 10 such checks in flight. Every hosted Haven
-  buyer reaches you from one shared address, so those buyers share that
-  allowance for the check on a first payment: one answered `429` there has paid
-  nothing and can try again.
+  and one address has at most 10 such checks in flight. The unpaid request that
+  fetches the challenge draws from that allowance too, so buying a product with
+  a check takes two checks from the address: at these limits one address buys
+  such a product 5 times in a row, and about 30 times a minute after that.
+  Every hosted Haven buyer reaches you from one shared address, so those buyers
+  share that allowance between them. One answered `429` on its check has had
+  nothing verified or settled and can try again.
 - **A payment the proxy holds draws from its own allowance, of the same size,
-  counted per payment.** That is a settled payment presented again. A payment
-  is forwarded at most three times, so its own allowance cannot be exhausted in
-  practice.
+  counted per payment.** That is a settled payment presented again. An honest
+  payment needs at most three checks, because it is forwarded at most three
+  times.
 - **Each draws from its own cap on checks in flight, taken without waiting.**
   Three gates, one for unpaid checks, one for headers the proxy has not seen and
   one for payments it holds, each holding at most 16 checks at once. So a flood
-  of unpaid checks cannot stop the check of a first payment, and neither can
-  stop the check of a payment the proxy holds. None of them is the 32 upstream
+  of checks from requests with no payment header cannot stop the check of a
+  first payment, and neither can stop the check of a payment the proxy holds.
+  Headers the proxy has not seen share one cap: one address holds at most 10 of
+  its 16, and several addresses together can fill it, in which case a first
+  payment is answered `429` before anything is verified. None of them is the 32 upstream
   slots a paid forward uses, so many checks in flight cannot stop a paid
   forward from getting a slot.
 
@@ -1416,7 +1423,8 @@ The line carries `window_seconds` and, each only when it is not zero:
 It never carries a client address, a path, a query string, a header or a body.
 Every hosted Haven buyer reaches you from Haven's servers, one shared address,
 so `rate_limited.unpaid_per_address` is where Haven buyers being throttled would
-show. The counts are in the log, not on `/healthz`, because `/healthz` is public
+show, and `rate_limited.sell_check_per_address` for the check of a product that
+has one. The counts are in the log, not on `/healthz`, because `/healthz` is public
 and per-product counts there would publish your demand.
 
 **What Haven says about the Sales key.** With `HAVEN_MERCHANT_KEY` set, the

@@ -16,7 +16,9 @@
  * Free traffic therefore cannot take the per-address allowance or the upstream
  * slots that payments use.
  *
- * A header that verifies is never counted against an IP, and a request whose
+ * A header that verifies is never counted against an IP by the limits above
+ * (#5215: a product's check does count it, per address, before it is verified;
+ * see the last paragraph), and a request whose
  * header matches a known key's digest is never answered 429: every hosted
  * Haven buyer reaches the merchant from one shared address.
  *

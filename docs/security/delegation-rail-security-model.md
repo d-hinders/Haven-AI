@@ -1359,6 +1359,18 @@ card cannot claim a payment the merchant never took. The read is a per-user
 `SELECT … LIMIT 1` through `DELEGATION_RAIL_JOIN`; it writes nothing, signs
 nothing, and grants no authority. Re-verified for this document on 2026-11-08.
 
+**A payment whose merchant call failed is excluded too (#5199) — no invariant
+moves.** The card's exclusion of a payment with an open
+`merchant_retry_rejected_after_payment` event now also names
+`merchant_call_failed_after_settlement`: the merchant took the payment and its
+call failed, so nothing was delivered and it is not the payment the card
+shows. A settlement receipt can be attached to such a payment, which would
+otherwise qualify it. The covered `infra/repositories/transaction-history.ts`
+gains a second `LEFT JOIN` on the same events table, for the new type, inside
+the same `pi.user_id` scope and account join as the first; it projects the
+event type only, so a payment reads as needing attention. Both changes are
+reads: they write nothing, sign nothing and grant no authority.
+
 ### 8.1 The settlement child — verified signer, honest bearer semantics (#1061)
 
 Two properties of the erc7710 settlement leg, corrected in #1061:

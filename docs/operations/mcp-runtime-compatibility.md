@@ -91,6 +91,30 @@ covers:
 last-verified: "2026-11-26"
 ---
 
+> **Contract change (#5199, 2026-12-20): a payment status answer for a payment
+> the merchant took and whose call failed.**
+> `packages/backend/src/modules/payments/agent-payment-status.ts` is on this
+> contract's cover list.
+>
+> A confirmed x402 payment that carries an open
+> `merchant_call_failed_after_settlement` reconciliation event now answers
+> next action `stop_and_tell_user`, with the phase the plain mapping gives a
+> confirmed payment (`payment_confirmed`) and a `message` that says the payment
+> settled with the merchant, the call failed, there is nothing to sweep, and
+> not to pay again. Before, such a payment past the merchant-report grace
+> window answered `funded_but_unsettled` / `retry_original_x402_request`, which
+> re-signs a fresh authorization and would pay the merchant a second time. The
+> stranded-funds answer (`sweep_stranded_funds`) still wins when its own event
+> is open on the same payment.
+>
+> No wire value is added: the phase, the next action and the `message` field
+> all exist. No tool name, argument, input schema, strict-input list,
+> expected-context version, consent hash, `tools-list.snapshot.json` entry or
+> `next-arguments-corpus.json` row changes. No runtime writes the event yet
+> (the SDK and the agent tools follow under #5199), so no deployed runtime
+> meets this answer until then. `last-verified` is not re-stamped: this block
+> is the scope.
+
 > **No contract change (#5109, 2026-11-30): the runbook sends every passkey
 > step to the user's default browser.** `packages/sdk/src/agent-guidance.ts` is
 > on this contract's cover list. § The sequence gains one rule — never do a

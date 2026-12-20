@@ -16,7 +16,7 @@ covers:
   - packages/frontend/src/__tests__/fixture-shape-parity.test.ts
   - packages/ui/**
   - .github/workflows/update-visual-baselines.yml
-last-verified: "2026-11-23"
+last-verified: "2026-12-15"
 ---
 
 # Frontend playbook

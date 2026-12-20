@@ -845,7 +845,26 @@ export const GOVERNED_PACKAGE_DOCS = [
     // `docker run --env-file` read every variable in the shipped file to the
     // same value, and the section's commands were run from a fresh clone to
     // `/healthz`.
-    'last-verified': '2026-12-05',
+    // #5218 (weekly staleness audit, 2026-12-15, at dev `44214ab02`):
+    // re-verified, no edit. The answer table's codes were read back out of the
+    // code that emits them — `sell_check_refused`, `sell_check_rate_limited`,
+    // `preview_no_payment`, `preview_local_only`, `stopping`,
+    // `merchant_not_ready`, `free_route_rate_limited`, `free_at_capacity`,
+    // `invalid_path_parameter`, `payment_in_flight`,
+    // `payment_already_delivered` (src/handler.ts, src/main.ts) and
+    // `settlement_unknown` (src/sqlite-store.ts) — and every row's status
+    // matches. The optional-settings table was read against src/config.ts:
+    // `PREVIEW`, `UPSTREAMS` and the per-name `UPSTREAM_<NAME>_CHECK_PATH`
+    // (`${prefix}CHECK_PATH`), `RESERVATION_DEADLINE_MS`,
+    // `DIRECTORY_LISTING`, `SALES_OUTBOX`, `HAVEN_SALES_URL`, `BASE_PATH` and
+    // `CLIENT_IP_HEADER` all exist with the defaults the table states. The
+    // sections the 2026-12-05..12-13 commits added (#5129 path parameters,
+    // #5130 free routes, #5151 --help/--version, #5153 the Sales key,
+    // #5154 the upstream refusal, #5156 stopping, #5160 preview, #5183 the
+    // payment reference, #5184 sell_check, #5185 the credits example, #5198
+    // MERCHANT_CHECK_REFUSED, #5206 the retry note) are those commits' own doc
+    // passes and were re-read against src/ rather than re-derived here.
+    'last-verified': '2026-12-15',
   },
   {
     doc: 'packages/backend/src/modules/accounting/README.md',

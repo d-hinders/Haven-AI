@@ -532,6 +532,13 @@ export class MerchantCompletion {
     paymentRequired: X402PaymentRequired,
     receipt: X402Receipt,
     resend?: { url: string; init: RequestInit | undefined },
+    /**
+     * Set when `retryResponse` is the answer of a #5199 retry: the first
+     * answer, the 200 that said the call failed. If the retry's answer turns
+     * out not to be a delivery after all, THIS is what the caller gets, and
+     * nothing more is recorded.
+     */
+    firstFailedAnswer?: Response,
   ): Promise<Response> {
     // `retryRequest` refused, before anything was sent, a receipt with no
     // payment header, so this cannot be reached without one. Restated for the
@@ -563,6 +570,12 @@ export class MerchantCompletion {
     })
     const reportedSettlementTxHash = answer.settlementTxHash
     const inBandRejection = answer.inBandRejection
+    // #5199: the answer of a retry that is a refusal after all (an in-band
+    // tool error under a 2xx). The payment settled and its failed call is
+    // already recorded, so this is NOT a rejection after funding: writing that
+    // record would say the money is stranded on the delegate, beside a record
+    // that says it is with the merchant. The caller gets the first answer.
+    if (firstFailedAnswer && (!retryResponse.ok || inBandRejection)) return firstFailedAnswer
     if (!retryResponse.ok || inBandRejection) {
       const merchant = await captureMerchantResponse(retryResponse)
       await this.recordRetryRejected({
@@ -629,7 +642,7 @@ export class MerchantCompletion {
     // is retried while Haven answers that it cannot see the transaction yet.
     const callFailed = await this.merchantCallFailedIn(retryResponse, reportedSettlementTxHash)
     if (callFailed) {
-      await this.recordMerchantCallFailed({
+      const recorded = await this.recordMerchantCallFailed({
         paymentId: receipt.paymentId,
         fundingTxHash: receipt.txHash,
         resourceUrl: receipt.resourceUrl,
@@ -638,17 +651,28 @@ export class MerchantCompletion {
         callFailed,
       })
       // #5199 step 2: present the same payment again, with a proof, so the
-      // buyer gets the call it paid for. Only where this SDK holds the payer's
-      // key, and only once per paid request (`resend` is absent on the answer
-      // of a retry). A delivered retry is concluded like any delivered answer:
-      // the accepted record it writes is what closes the event recorded above.
-      // Anything else returns the merchant's last answer; nothing more is
-      // written, and the payment is never paid again.
-      const retried = resend ? await this.retrySettledCallFor(retryResponse, callFailed, receipt, resend) : null
+      // buyer gets the call it paid for.
+      //
+      // - Only when Haven RECORDED the failed call, which it does only for a
+      //   payment whose settlement it has verified. So the proof is signed for
+      //   a payment Haven itself knows the merchant took, not on the merchant's
+      //   word: a merchant that answers "settled, failed" without settling gets
+      //   no signature.
+      // - Only where this SDK holds the payer's key, and only once per paid
+      //   request (`resend` is absent on the answer of a retry).
+      // - A delivered retry is concluded like any delivered answer; the
+      //   accepted record it writes closes the event recorded above.
+      // - In every other case the caller gets THIS answer, the 200 that said
+      //   the call failed, exactly as before the retry existed. Never the
+      //   retry's own answer: a non-2xx handed out of here reads, to every
+      //   caller, as "the paid request was refused", and the local tools act
+      //   on that by paying again.
+      const retried =
+        resend && recorded ? await this.retrySettledCallFor(retryResponse, callFailed, receipt, resend) : null
       if (retried?.outcome === 'delivered') {
-        return this.concludePaidAnswer(retried.response, paymentRequired, receipt)
+        return this.concludePaidAnswer(retried.response, paymentRequired, receipt, undefined, retryResponse)
       }
-      return retried?.response ?? retryResponse
+      return retryResponse
     }
 
     // The receipt the shared decision derived: the PAYMENT-RESPONSE header as

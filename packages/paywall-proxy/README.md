@@ -2206,8 +2206,8 @@ call without a proof that the request comes from the payer: it answers 200
 the call once more, still without a charge, and after that it answers
 `payment_already_delivered`. So each such payment can be served once more than
 it was paid for, and only to its own payer. A Haven agent does not present a
-payment again in this case: it keeps the payment header only for the request
-that paid ([Who can pay](#who-can-pay)).
+payment again in this case: its retry runs only inside the request that paid
+([Who can pay](#who-can-pay)).
 
 A sale record still waiting in the outbox when the backup was taken is restored
 with it and sent. A sale record queued after the backup and not yet accepted by

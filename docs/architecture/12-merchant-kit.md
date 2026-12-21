@@ -2581,10 +2581,16 @@ carries a challenge, it presents the same payment again, in the same call:
   use one validator and one composer; it refuses a URL that is not https and a
   challenge whose domain or URI is another origin's. No new consent is asked of
   the owner (owner decision 2): the signature moves no money.
-- **Its limits.** Only for the host just paid and only for this payment: every
-  answer acted on must name the same settlement transaction. At most two
-  retries, whatever `forwards_left` the answer claims. The same request to the
-  same URL, through the same send path as the paid request.
+- **Its limits.** Only for the host just paid and only for this payment. "This
+  payment" is Haven's fact, not the merchant's: the retry starts only after
+  Haven recorded the failed call, which it does only for a payment whose
+  settlement it verified, and every answer acted on must name the same
+  settlement transaction. At most two retries, and at most two signatures,
+  whatever `forwards_left` the answer claims; the cap is per paid request. The
+  same request to the same URL, through the same send path as the paid request.
+  The sign-in signed is the bare one: a challenge carrying `statement`,
+  `resources`, `requestId` or `notBefore` is refused on this unattended path
+  (the signer's tool, where an agent asks, still accepts them).
 - **Where it stops, by name.** `payment_exhausted`,
   `bad_request_after_settlement`, `sell_check_refused`,
   `sell_check_rate_limited`, `payment_bound_to_other_path` and
@@ -2604,16 +2610,25 @@ carries a challenge, it presents the same payment again, in the same call:
   unchanged. A test walks the client after a call with a retry and after one
   without, and finds the header in that one place both times. It is not
   logged, and it is not put in any answer beyond what was returned before.
-- **What is recorded.** A delivered retry is recorded as any delivered answer,
-  and that record closes the failed-call event written before the retry
-  (section 8 of the payment-sequence document). A retry that does not deliver
-  leaves the event open and returns the merchant's last answer.
+- **What is recorded and returned.** A delivered retry is recorded as any
+  delivered answer, and that record closes the failed-call event written
+  before the retry (section 8 of the payment-sequence document). A retry that
+  does not deliver leaves the event open and the caller gets the FIRST answer,
+  the 200 that said the call failed. The retry's own answer is never returned:
+  a non-2xx out of a paid request reads to every caller as a refusal of the
+  paid request, and the local tools act on that by paying again. A retry
+  answer that is an in-band refusal under a 2xx is likewise not recorded as a
+  rejection after funding.
+- **What counts as delivered.** Any 2xx that is not a settled wrapper. A
+  merchant can therefore make a retry read as delivered with an empty or
+  non-JSON 2xx, as it could on the first answer: the cost is a wrong
+  "delivered" on the owner's record, not money.
 
 **What it does not cover.** The retry runs inside the one paid request. It does
 not run for a payment whose settle outcome was unknown (503
 `settlement_unknown`), for a proxy that restarted mid-settle or crashed
-mid-forward, or in a later process: the payment header is not kept past the
-call. `resumeX402Payment` does not present the kept header either; it re-signs
+mid-forward, or in a later call. `resumeX402Payment` does not present the kept
+header either; it re-signs
 the same nonce, which the proxy refuses with 402 `payment_mismatch`. For those
 cases the 2026-12-03 decision stands (section 13): the merchant's log
 (`upstream_failed_after_settlement`) is where the merchant sees it, and the

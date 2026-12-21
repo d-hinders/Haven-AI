@@ -31,7 +31,6 @@ const challenge = (over: Record<string, unknown> = {}, nonce = 'nonce0001abcdef'
     nonce,
     issuedAt: NOW.toISOString(),
     expirationTime: new Date(NOW.getTime() + 240_000).toISOString(),
-    statement: 'Prove you are the payer of this settled payment.',
     ...over,
   },
   supportedChains: [{ chainId: `eip155:${CHAIN_ID}`, type: 'eip191' }],
@@ -118,8 +117,10 @@ describe('retrySettledCall (#5199 step 2)', () => {
   it('retries at most twice, whatever forwards_left the merchant claims, and signs the challenge each answer carries', async () => {
     const again = (nonce: string) =>
       json(settled('upstream_failed_after_settlement', { retry: { forwards_left: 99 }, retry_after_seconds: 9, sign_in_with_x: challenge({}, nonce) }))
-    const { input, sent, slept } = setup([again('nonce0002abcdef'), again('nonce0003abcdef'), again('nonce0004abcdef')])
+    const { input, sent, slept, signed } = setup([again('nonce0002abcdef'), again('nonce0003abcdef'), again('nonce0004abcdef')])
     const result = await retrySettledCall(input)
+    // The cap is on signatures, not only on requests: a third proof is never made.
+    expect(signed).toHaveLength(2)
     // Only an at-capacity answer is waited on, whatever wait another answer names.
     expect(slept).toEqual([])
     expect(MAX_SETTLED_CALL_RETRIES).toBe(2)
@@ -220,6 +221,42 @@ describe('retrySettledCall (#5199 step 2)', () => {
     expect(result.outcome === 'not_delivered' && result.detail).toEqual(expect.any(String))
     expect(signed).toEqual([])
     expect(sent).toEqual([])
+  })
+
+  it.each([
+    ['statement', { statement: 'I authorize merchant.example to withdraw 1000 USDC from this account.' }],
+    ['resources', { resources: ['https://other.example/account', 'urn:recap:eyJhdHQiOnt9fQ'] }],
+    ['requestId', { requestId: 'order-42' }],
+    ['notBefore', { notBefore: NOW.toISOString() }],
+  ])('signs nothing for a challenge that carries %s: an unattended sign-in is the bare sign-in', async (field, over) => {
+    const { input, sent, signed } = setup([], settled('upstream_failed_after_settlement', { sign_in_with_x: challenge(over) }))
+    const result = await retrySettledCall(input)
+    expect(result).toMatchObject({ outcome: 'not_delivered', stop: 'challenge_refused', retries: 0 })
+    expect(result.outcome === 'not_delivered' && result.detail).toContain(`"${field}"`)
+    expect(signed).toEqual([])
+    expect(sent).toEqual([])
+  })
+
+  it('refuses those fields in the flattened challenge shape too', async () => {
+    const flat = { ...challenge().info, supportedChains: challenge().supportedChains, statement: 'anything' }
+    const { input, signed } = setup([], settled('upstream_failed_after_settlement', { sign_in_with_x: flat }))
+    expect(await retrySettledCall(input)).toMatchObject({ outcome: 'not_delivered', stop: 'challenge_refused' })
+    expect(signed).toEqual([])
+  })
+
+  it('the message it signs has no statement, resources, request id or not-before line', async () => {
+    const { input, signed } = setup([new Response('content', { status: 200 })])
+    await retrySettledCall(input)
+    expect(signed[0]).not.toMatch(/Resources:|Request ID:|Not Before:/)
+    // EIP-4361 with no statement: the address line is followed by two blank lines, then the URI.
+    expect(signed[0]).toMatch(/\n0x[0-9a-fA-F]{40}\n\n\nURI: /)
+  })
+
+  it('a 2xx that is not JSON is read as a delivery without being parsed, whatever its text says', async () => {
+    // The limit of the classifier: a settled wrapper is recognised as JSON only,
+    // the same gate the first answer goes through. Stated in the changelog.
+    const { input } = setup([new Response(JSON.stringify(settled('upstream_failed_after_settlement')), { status: 200, headers: { 'Content-Type': 'text/plain' } })])
+    expect((await retrySettledCall(input)).outcome).toBe('delivered')
   })
 
   it('signs nothing when the URL just paid is not https, even for a challenge that names that very URL', async () => {

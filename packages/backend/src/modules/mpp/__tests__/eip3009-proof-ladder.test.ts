@@ -348,9 +348,12 @@ describeDb('eip3009 proof ladder (#4319)', () => {
     mockChain({})
 
     // The delivered answer of a retry: the funding report, with the merchant's status.
+    // On the same payment, an open event of another type: not this close's to touch.
+    await seedOpenEvent(id, agentId, userId, 'some_other_event_type')
+
     const row = await reportFunding(agentId, id, funding, { merchantStatus: 200 })
     expect(row?.proof_status).toBe('merchant_response_observed')
-    expect(await openEvents(id)).toEqual([])
+    expect(await openEvents(id)).toEqual(['some_other_event_type'])
     // Another payment of the same agent keeps its own.
     expect(await openEvents(other.id)).toEqual(['merchant_call_failed_after_settlement'])
   })

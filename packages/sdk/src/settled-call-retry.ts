@@ -107,6 +107,19 @@ function challengeOf(body: unknown): unknown {
   return (body as { sign_in_with_x?: unknown }).sign_in_with_x
 }
 
+/** The fields of a challenge the unattended path refuses to sign, wherever the challenge keeps its info. */
+const UNATTENDED_REFUSED_FIELDS = ['statement', 'resources', 'requestId', 'notBefore'] as const
+
+function unattendedExtrasOf(challenge: unknown): string | null {
+  if (typeof challenge !== 'object' || challenge === null || Array.isArray(challenge)) return null
+  const outer = challenge as Record<string, unknown>
+  const info = typeof outer.info === 'object' && outer.info !== null && !Array.isArray(outer.info) ? (outer.info as Record<string, unknown>) : {}
+  for (const field of UNATTENDED_REFUSED_FIELDS) {
+    if (outer[field] !== undefined || info[field] !== undefined) return field
+  }
+  return null
+}
+
 function waitSecondsOf(body: unknown): number {
   if (typeof body !== 'object' || body === null || Array.isArray(body)) return 0
   const value = (body as { retry_after_seconds?: unknown }).retry_after_seconds
@@ -141,6 +154,23 @@ export async function retrySettledCall(input: SettledCallRetryInput): Promise<Se
     }
     const challenge = challengeOf(body)
     if (challenge === undefined) return { outcome: 'not_delivered', stop: 'no_challenge', code, response: last, retries }
+    // This path signs unattended, so it signs the bare sign-in and nothing a
+    // merchant can add to it: free text (`statement`), other sites
+    // (`resources`), an opaque id (`requestId`) or a start time (`notBefore`).
+    // A merchant kit proxy's challenge carries none of them, and its proof
+    // check refuses a proof that names one. The signer's tool, where an agent
+    // asks for the signature, keeps accepting them.
+    const extra = unattendedExtrasOf(challenge)
+    if (extra !== null) {
+      return {
+        outcome: 'not_delivered',
+        stop: 'challenge_refused',
+        code,
+        response: last,
+        retries,
+        detail: `the challenge carries "${extra}", which an unattended sign-in never signs`,
+      }
+    }
 
     // Validated against the URL just paid, before anything is signed.
     let header: string

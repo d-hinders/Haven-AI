@@ -3083,6 +3083,9 @@ describe('#5199 — a paid request the merchant took and then failed is not reco
       supportedChains: [{ chainId: 'eip155:8453', type: 'eip191' }],
     }
   }
+  /** How many x402 payments were created at Haven (`POST /x402`). */
+  const paymentsCreated = (fetchMock: ReturnType<typeof flow>): number =>
+    fetchMock.mock.calls.filter((c) => String(c[0]) === 'https://haven.example/x402' && (c[1] as RequestInit | undefined)?.method === 'POST').length
   const merchantCalls = (fetchMock: ReturnType<typeof flow>) =>
     fetchMock.mock.calls.filter((c) => String(c[0]) === paymentRequired.resource.url)
   const headersOf = (call: unknown[]): Headers => new Headers((call[1] as RequestInit | undefined)?.headers)
@@ -3112,9 +3115,8 @@ describe('#5199 — a paid request the merchant took and then failed is not reco
     expect((calls[2]![1] as RequestInit).method).toBe((calls[1]![1] as RequestInit).method)
     expect((calls[2]![1] as RequestInit).body).toBe((calls[1]![1] as RequestInit).body)
 
-    // No second payment: one intent was created, and nothing was signed for spending again.
-    const intents = fetchMock.mock.calls.filter((c) => /\/x402(\/|$)|\/payment-intents/.test(String(c[0])) && (c[1] as RequestInit | undefined)?.method === 'POST')
-    expect(intents.length).toBeLessThanOrEqual(2)
+    // No second payment: exactly one x402 payment was created.
+    expect(paymentsCreated(fetchMock)).toBe(1)
 
     // Haven's record, in order: the settlement, the failed call, then the delivery that closes it.
     const posts = backendPosts(fetchMock)
@@ -3173,20 +3175,76 @@ describe('#5199 — a paid request the merchant took and then failed is not reco
     expect(withRetry).toEqual(withoutRetry)
   })
 
-  it('when the retries do not deliver, returns the merchant\'s last answer and records no delivery', async () => {
+  it('when the retries do not deliver, returns the FIRST answer, the 200 that said the call failed, and records no delivery', async () => {
     const again = (nonce: string) =>
       new Response(kitFailure({ sign_in_with_x: liveChallenge(nonce) }), { status: 200, headers: FAILED })
+    const first = kitFailure({ sign_in_with_x: liveChallenge() })
     const fetchMock = flow(
-      { body: kitFailure({ sign_in_with_x: liveChallenge() }), headers: FAILED },
+      { body: first, headers: FAILED },
       { merchantRetries: [again('nonce0002abcdef'), again('nonce0003abcdef'), again('nonce0004abcdef')] },
     )
     const res = await pay()
-    expect(JSON.parse(await res.text())).toMatchObject({ error: 'upstream_failed_after_settlement', sign_in_with_x: { info: { nonce: 'nonce0003abcdef' } } })
+    expect(res.ok).toBe(true)
+    expect(await res.text()).toBe(first)
     // The paid request and exactly two retries: the buyer's own cap, whatever the answers claim.
     expect(merchantCalls(fetchMock)).toHaveLength(4)
+    expect(paymentsCreated(fetchMock)).toBe(1)
     const posts = backendPosts(fetchMock)
     expect(posts.some((post) => post.route === 'evidence' && 'merchantStatus' in post.body)).toBe(false)
     expect(posts.filter((post) => post.route === 'reconciliation-events')).toHaveLength(1)
+  })
+
+  it.each([500, 503, 404, 402, 429])(
+    'a %i answer to the retry is never handed to the caller: it gets the first answer, a 2xx, and nothing is paid or recorded again',
+    async (status) => {
+      // A non-2xx out of a paid request reads, to every caller, as "the paid request was refused";
+      // the local tools act on that by paying again. So the retry's own answer never leaves the SDK.
+      const first = kitFailure({ sign_in_with_x: liveChallenge() })
+      const fetchMock = flow(
+        { body: first, headers: FAILED },
+        { merchantRetries: [new Response(JSON.stringify({ error: 'merchant_not_ready' }), { status, headers: { 'Content-Type': 'application/json' } })] },
+      )
+      const res = await pay()
+      expect(res.ok).toBe(true)
+      expect(res.status).toBe(200)
+      expect(await res.text()).toBe(first)
+      expect(merchantCalls(fetchMock)).toHaveLength(3)
+      expect(paymentsCreated(fetchMock)).toBe(1)
+      expect(backendPosts(fetchMock).map((post) => post.route)).toEqual(['evidence', 'reconciliation-events'])
+    },
+  )
+
+  it('a retry answered with an in-band refusal is not recorded as a rejection after funding: the first answer is returned', async () => {
+    // A 2xx tool result that says the settlement failed. Concluded on its own it would write
+    // merchant_retry_rejected_after_payment (funds stranded on the delegate) beside the failed-call
+    // record (funds with the merchant), and throw.
+    const refusal = JSON.stringify({
+      jsonrpc: '2.0',
+      id: 2,
+      result: { content: [{ type: 'text', text: 'no' }], _meta: { 'x402/payment-response': { success: false, errorReason: 'settlement failed' } } },
+    })
+    const first = kitFailure({ sign_in_with_x: liveChallenge() })
+    const fetchMock = flow(
+      { body: first, headers: FAILED },
+      { merchantRetries: [new Response(refusal, { status: 200, headers: { 'Content-Type': 'application/json' } })] },
+    )
+    const res = await pay()
+    expect(await res.text()).toBe(first)
+    const posts = backendPosts(fetchMock)
+    expect(posts.map((post) => post.route)).toEqual(['evidence', 'reconciliation-events'])
+    expect(posts.some((post) => post.body.eventType === 'merchant_retry_rejected_after_payment')).toBe(false)
+  })
+
+  it.each([
+    ['refuses the event (the settlement is not verified)', 409],
+    ['is unreachable', 503],
+  ])('signs nothing and retries nothing when Haven %s: a proof is made only for a payment Haven knows was settled', async (_name, eventStatus) => {
+    const first = kitFailure({ sign_in_with_x: liveChallenge() })
+    const fetchMock = flow({ body: first, headers: FAILED }, { eventStatus, merchantRetries: [new Response('the paid content', { status: 200 })] })
+    const res = await pay()
+    expect(await res.text()).toBe(first)
+    expect(merchantCalls(fetchMock)).toHaveLength(2)
+    for (const call of fetchMock.mock.calls) expect(new Headers((call[1] as RequestInit | undefined)?.headers).get('SIGN-IN-WITH-X')).toBeNull()
   })
 
   it('a challenge for another host is not signed: no retry is sent, and the first answer is returned', async () => {

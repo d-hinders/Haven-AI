@@ -342,8 +342,9 @@ get the call you paid for: if the body carries \`sign_in_with_x\`, sign it with
 the SAME request again with the SAME payment header plus the
 \`SIGN-IN-WITH-X\` header it returns. At most twice, only to that URL, and
 never a new payment. Then report once: \`"accepted"\` if a retry delivered,
-otherwise \`"call_failed"\` with the last body as \`merchant_body\` and the
-evidence fields below. Never sweep for it, and tell the user. On a rejection, also pass the merchant's
+otherwise \`"call_failed"\` with, as \`merchant_body\`, the last body that says
+the call failed, and the evidence fields below. Never sweep for it, and tell
+the user. On a rejection, also pass the merchant's
 body as \`merchant_body\` so its reason is recorded. Because Haven never sent
 that paid request, this is the only way it can learn the purchase failed —
 without it a failed purchase reads as complete for fifteen minutes. If the merchant's

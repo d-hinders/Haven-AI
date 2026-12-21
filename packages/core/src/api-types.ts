@@ -3792,7 +3792,7 @@ export type paths = {
         };
         /**
          * List payable services agents can discover and pay.
-         * @description Read-only discovery surface. One source of truth consumed by both the dashboard catalog page and the haven_discover_tools MCP tool. Each entry names its provenance in `source` (operator-curated `operator`, self-submitted `ingestion`, or seller-asserted `bazaar`) and is periodically re-verified against the live merchant 402 challenge; category matching is case-insensitive and every whitespace-separated search word must match the product name, description, or category. Blank search is rejected after trimming, non-empty search is capped at 120 characters, and searches with more than 8 words return 400; nothing here creates payments or signatures. **What `active` means, exactly (#1669):** verification exercises the 402 CHALLENGE only, so `active` says the merchant answers — it cannot say the merchant settles. One deliberate consequence is in the catalog on purpose: entries with `category: 'test-fixture'` simulate failure modes (today, a stranded-funds simulator whose funding leg succeeds but which never settles); their name and description say so plainly. Since #3078 every entry carries its `merchant`, and `merchant.is_test_merchant` is the structural signal a pre-filtering client should use (the Haven demo store and the stranded-funds fixture both carry it); the `test-fixture` category remains as data but is no longer the documented signal.
+         * @description Read-only discovery surface. One source of truth consumed by both the dashboard catalog page and the haven_discover_tools MCP tool. Each entry names its provenance in `source` (operator-curated `operator`, self-submitted `ingestion`, or seller-asserted `bazaar`) and is periodically re-verified against the live merchant 402 challenge. A self-submitted entry is an MCP endpoint (`protocol: "mcp"`) or, since #5249, a plain-HTTP x402 one (`protocol: "http"`): the latter carries the call Haven's probe made (`resource_url`, `http_method`, `body_example`) and the `network` the merchant is paid on, never a price, and is listed to an agent only on the agent's own chain and to any other reader only on the chains this deployment lists. Category matching is case-insensitive and every whitespace-separated search word must match the product name, description, or category. Blank search is rejected after trimming, non-empty search is capped at 120 characters, and searches with more than 8 words return 400; nothing here creates payments or signatures. **What `active` means, exactly (#1669):** verification exercises the 402 CHALLENGE only, so `active` says the merchant answers — it cannot say the merchant settles. One deliberate consequence is in the catalog on purpose: entries with `category: 'test-fixture'` simulate failure modes (today, a stranded-funds simulator whose funding leg succeeds but which never settles); their name and description say so plainly. Since #3078 every entry carries its `merchant`, and `merchant.is_test_merchant` is the structural signal a pre-filtering client should use (the Haven demo store and the stranded-funds fixture both carry it); the `test-fixture` category remains as data but is no longer the documented signal.
          */
         get: operations["listCatalog"];
         put?: never;
@@ -3813,8 +3813,8 @@ export type paths = {
         get?: never;
         put?: never;
         /**
-         * Submit a payable (x402/MCP) endpoint for verification and listing.
-         * @description Public, unauthenticated self-service submission (epic #1717). Writes a queue row only and returns a `verify_token`; the request path makes **no outbound request of any kind** — nothing here probes, signs, or pays. The seller proves domain control (well-known token / DNS TXT) and a leader-locked, SSRF-hardened, read-only probe watches a real 402 challenge before anything is listed; listed means domain-controlled AND verified-payable, and verification exercises the 402 challenge only, never settlement. Submitting a host that already has a pending/active submission is a no-op returning the same id. A flood is bound by a per-IP rate limit and a capped pending queue (429), and the request body is capped at 8 KB (413). `resource_url` must be https and must NOT carry embedded credentials (`https://user:pass@host/`) — those are refused (400) rather than stored, so nothing downstream can replay them. A queued row is inert: it confers no listing and no standing until domain control and a live 402 challenge have both been observed. Money-path: none; no payment, signature, or authority change.
+         * Submit a payable x402 endpoint (an MCP server or a plain-HTTP merchant) for verification and listing.
+         * @description Public, unauthenticated self-service submission (epic #1717). Writes a queue row only and returns a `verify_token`; the request path makes **no outbound request of any kind** — nothing here probes, signs, or pays. The seller proves domain control (well-known token / DNS TXT) and a leader-locked, SSRF-hardened, read-only probe watches a real 402 challenge before anything is listed. The probe first walks the endpoint as an MCP server; when the host answers that it is not one (a non-200 to `initialize`), it reads the merchant's own document at `https://<host>/.well-known/x402` (whatever path `resource_url` carries) and sends one unpaid request to the first product it can call from that document (#5249). Either way it sends no payment. Listed means domain-controlled AND verified-payable, and verification exercises the 402 challenge only, never settlement. Submitting a host that already has a pending/active submission is a no-op returning the same id. A flood is bound by a per-IP rate limit and a capped pending queue (429), and the request body is capped at 8 KB (413). `resource_url` must be https and must NOT carry embedded credentials (`https://user:pass@host/`) — those are refused (400) rather than stored, so nothing downstream can replay them. A queued row is inert: it confers no listing and no standing until domain control and a live 402 challenge have both been observed. Money-path: none; no payment, signature, or authority change.
          */
         post: operations["submitCatalogEntry"];
         delete?: never;
@@ -3850,7 +3850,10 @@ export type paths = {
             path?: never;
             cookie?: never;
         };
-        /** Fetch one catalog entry. */
+        /**
+         * Fetch one catalog entry.
+         * @description One entry by id, under the same chain scope as the listing. An operator or Bazaar entry: an agent gets it on its own chain, any other reader on the chains this deployment lists. A self-submitted MCP entry: non-agent readers only. A self-submitted plain-HTTP entry (#5249): an agent on the entry's network, or a non-agent reader when this deployment lists that network. 404 otherwise.
+         */
         get: operations["getCatalogEntry"];
         put?: never;
         post?: never;
@@ -4165,7 +4168,7 @@ export type paths = {
         };
         /**
          * List the marketplace's merchants.
-         * @description The sell side of the catalog (#3078, epic #3077): every live merchant with at least one non-delisted offer on a chain this deployment lists (HAVEN_MARKETPLACE_CHAIN_IDS, else HAVEN_DEPLOY_CHAIN_IDS, else every chain) or a verified self-submitted offer, ordered real merchants first, then test merchants. Readable without a credential, like `GET /catalog`. `coming_soon` prospects appear only for an authenticated dashboard user when HAVEN_MARKETPLACE_PROSPECTS is on and HAVEN_MARKETPLACE_CHAIN_IDS itself names a testnet chain (epic #3077 decision 14; the HAVEN_DEPLOY_CHAIN_IDS fallback never counts, so prod, whose list is 8453, cannot show them). Read-only; nothing here creates payments or signatures.
+         * @description The sell side of the catalog (#3078, epic #3077): every live merchant with at least one non-delisted offer on a chain this deployment lists (HAVEN_MARKETPLACE_CHAIN_IDS, else HAVEN_DEPLOY_CHAIN_IDS, else every chain) or a verified self-submitted offer (an MCP one on any chain; a plain-HTTP one, #5249, only on a listed chain, and for an agent only on its own), ordered real merchants first, then test merchants. Readable without a credential, like `GET /catalog`. `coming_soon` prospects appear only for an authenticated dashboard user when HAVEN_MARKETPLACE_PROSPECTS is on and HAVEN_MARKETPLACE_CHAIN_IDS itself names a testnet chain (epic #3077 decision 14; the HAVEN_DEPLOY_CHAIN_IDS fallback never counts, so prod, whose list is 8453, cannot show them). Read-only; nothing here creates payments or signatures.
          */
         get: operations["listMerchants"];
         put?: never;
@@ -4185,7 +4188,7 @@ export type paths = {
         };
         /**
          * One merchant and its offers.
-         * @description The merchant and its non-delisted offers on the chains this deployment lists (an agent: its own chain), plus its verified self-submitted offers. A credential-less caller gets the offers in the public catalog shape. 404 — never 403 — for an unknown slug, a live merchant with nothing to show on these chains, or a prospect the caller may not see (the URL must not confirm a prospect exists).
+         * @description The merchant and its non-delisted offers on the chains this deployment lists (an agent: its own chain), plus its verified self-submitted offers (a plain-HTTP one, #5249, under that same chain scope; an MCP one on any chain). A credential-less caller gets the offers in the public catalog shape. 404 — never 403 — for an unknown slug, a live merchant with nothing to show on these chains, or a prospect the caller may not see (the URL must not confirm a prospect exists).
          */
         get: operations["getMerchant"];
         put?: never;
@@ -4532,7 +4535,7 @@ export type components = {
              */
             listing_status: "live" | "coming_soon";
             is_test_merchant: boolean;
-            /** @description Non-delisted offers on the chains this deployment lists (an agent: its own chain) plus verified self-submitted offers. Zero for a prospect. */
+            /** @description Non-delisted offers on the chains this deployment lists (an agent: its own chain) plus verified self-submitted offers (a plain-HTTP one counts under that same chain scope, #5249). Zero for a prospect. */
             offer_count: number;
             /** @description Distinct CAIP-2 networks of the listed operator offers, e.g. ["eip155:84532"]. Ingestion offers carry none. */
             networks: string[];
@@ -4563,11 +4566,11 @@ export type components = {
             tool_arguments_schema: {
                 [key: string]: unknown;
             } | null;
-            /** @description #3769: the HTTP method a plain-HTTP x402 resource needs (e.g. "POST"). Null means GET. Only meaningful for `protocol: "http"` rows; the catalog verifier probes with the declared method and body. */
+            /** @description #3769: the HTTP method a plain-HTTP x402 resource needs (e.g. "POST"). Null means GET. Only meaningful for `protocol: "http"` rows; the catalog verifier probes with the declared method and body. On a self-submitted plain-HTTP entry (#5249) it is the method of the one unpaid request Haven's probe sent: "GET" or "POST". */
             http_method: string | null;
             /** @description #3769: the body encoding of `body_example` — "json" today. Null when the row declares no body. */
             body_type: string | null;
-            /** @description #3769: an example request body the row's verifier probe and the discovery hint carry (the hint's `body` is its JSON string). Null when the row declares no body. */
+            /** @description #3769: an example request body the row's verifier probe and the discovery hint carry (the hint's `body` is its JSON string). Null when the row declares no body. On a self-submitted plain-HTTP entry (#5249) it is the product's own `input_example` from the merchant's document, the body the probe sent on a POST. */
             body_example: {
                 [key: string]: unknown;
             } | null;
@@ -4581,7 +4584,7 @@ export type components = {
             status: "active" | "degraded" | "delisted";
             verified_at: string | null;
             /**
-             * @description Where the entry came from. `operator` = curated in migrations/scripts (the operator vouches for the listing; no domain-ownership proof runs). `ingestion` = self-submitted through the Verified Payable Directory (epic #1717) and passed domain-ownership proof plus the read-only quote probe. `bazaar` = written by the x402 Bazaar discovery cron (#4245, only when the deployment enables discovery): the seller chose the name and description and no operator reviewed them; no domain-ownership proof runs.
+             * @description Where the entry came from. `operator` = curated in migrations/scripts (the operator vouches for the listing; no domain-ownership proof runs). `ingestion` = self-submitted through the Verified Payable Directory (epic #1717) and passed domain-ownership proof plus the read-only quote probe, over MCP or, since #5249, over plain HTTP; no operator reviewed it, Haven stores no price for it, and its `resource_url` is the merchant's own endpoint. `bazaar` = written by the x402 Bazaar discovery cron (#4245, only when the deployment enables discovery): the seller chose the name and description and no operator reviewed them; no domain-ownership proof runs.
              * @enum {string}
              */
             source: "operator" | "ingestion" | "bazaar";

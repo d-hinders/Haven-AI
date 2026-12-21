@@ -136,6 +136,7 @@ import * as inboundTransfersOwnFlagBackfill from './133_inbound_transfers_own_fl
 import * as merchantDepositAddresses from './134_merchant_deposit_addresses.js'
 // #4871: the per-agent checkout-details sharing switch (epic #4868).
 import * as agentCheckoutDetailsSharing from './135_agent_checkout_details_sharing.js'
+import * as catalogSubmissionsHttp from './136_catalog_submissions_http.js'
 
 /**
  * The shape every entry in `migrations` must have.
@@ -336,4 +337,6 @@ export const migrations: Migration[] = [
   merchantDepositAddresses,
   // #4871: the per-agent checkout-details sharing switch (epic #4868).
   agentCheckoutDetailsSharing,
+  // #5249: the call shape and network of a plain-HTTP self-submitted listing.
+  catalogSubmissionsHttp,
 ]

@@ -16,8 +16,10 @@ import { describe, expect, it } from 'vitest'
 import { stripComments } from '@haven_ai/core/comment-stripper'
 import {
   HTTP_PROBE_MAX_BODY_BYTES,
+  HTTP_PROBE_MAX_BODY_DEPTH,
   HTTP_PROBE_MAX_BYTES,
   HTTP_PROBE_MAX_PRODUCTS,
+  HTTP_PROBE_MAX_URL_LENGTH,
   HTTP_PROBE_TIMEOUT_MS,
   pickProbeTarget,
   probeHttpSubmission,
@@ -149,7 +151,8 @@ describe('probeHttpSubmission: the kit fixture reaches verified (#5249)', () => 
       body: JSON.stringify(FIXTURE_DOC.products[0]!.input_example),
       accept: 'application/json',
     })
-    expect(send.calls[1]![2]).toEqual(guard)
+    // The product call follows no redirect either.
+    expect(send.calls[1]![2]).toEqual({ ...guard, maxRedirects: 0 })
   })
 
   it('reads the challenge from the PAYMENT-REQUIRED header before the body', async () => {
@@ -425,6 +428,58 @@ describe('probeHttpSubmission: every reason a document does not verify', () => {
   })
 })
 
+describe('a hostile document cannot leave something unstorable or unservable on the row', () => {
+  const post = (input_example: unknown) => ({ id: 'p', route: 'POST /p', input_example })
+  /** An object nesting `levels` deep, itself included. */
+  const nested = (levels: number): unknown => {
+    let value: unknown = {}
+    for (let i = 1; i < levels; i += 1) value = i === levels - 1 ? { a: value } : [value]
+    return value
+  }
+
+  it('passes over a POST body with a NUL or half a surrogate pair, in a value or a key, at any level', () => {
+    for (const bad of [{ q: 'a\u0000b' }, { q: 'a\ud800b' }, { 'a\u0000': 1 }, { a: { b: ['\udc00'] } }, { a: [{ '\ud800': 1 }] }]) {
+      expect(pickProbeTarget([post(bad), GET_PRODUCT])).toMatchObject({ ok: true, target: { productId: 'quote' } })
+    }
+    // A whole pair is ordinary text.
+    expect(pickProbeTarget([post({ q: '\u{1F600}' })])).toMatchObject({ ok: true, target: { bodyExample: { q: '\u{1F600}' } } })
+  })
+
+  it('takes a body 32 levels deep and passes over one 33 deep, or 7,000 deep', () => {
+    expect(HTTP_PROBE_MAX_BODY_DEPTH).toBe(32)
+    expect(pickProbeTarget([post(nested(32))])).toMatchObject({ ok: true, target: { productId: 'p' } })
+    expect(pickProbeTarget([post(nested(33))])).toMatchObject({ ok: false, reason: 'no_probeable_product' })
+    expect(pickProbeTarget([post(nested(7_000))])).toMatchObject({ ok: false, reason: 'no_probeable_product' })
+  })
+
+  it('keeps no unstorable text: a bad name falls back, a bad id is not a product', () => {
+    expect(pickProbeTarget([{ ...GET_PRODUCT, name: 'a\u0000', description: '\ud800' }])).toMatchObject({
+      ok: true,
+      target: { name: 'quote', description: null },
+    })
+    expect(pickProbeTarget([{ ...GET_PRODUCT, id: 'a\u0000' }])).toMatchObject({ ok: false, reason: 'no_probeable_product' })
+    expect(readProbeDocument(documentWith([GET_PRODUCT], { name: 'a\u0000' }))).toMatchObject({ ok: true, document: { name: null } })
+  })
+
+  it('the 300-character cap never cuts a surrogate pair in half', () => {
+    const picked = pickProbeTarget([{ ...GET_PRODUCT, name: `${'x'.repeat(299)}\u{1F600}` }])
+    expect(picked).toMatchObject({ ok: true, target: { name: 'x'.repeat(299) } })
+  })
+
+  it('invalid_route: a resolved URL over 2,048 characters, with the boundary', () => {
+    expect(HTTP_PROBE_MAX_URL_LENGTH).toBe(2048)
+    const base = `https://${HOST}/`.length
+    expect(resolveProductUrl(HOST, `/${'a'.repeat(2048 - base)}`)).toHaveLength(2048)
+    expect(resolveProductUrl(HOST, `/${'a'.repeat(2049 - base)}`)).toBeNull()
+  })
+
+  it('invalid_route: the submission host on another port or with credentials', () => {
+    for (const target of [`//${HOST}:8443/x`, `//user@${HOST}/x`, `//user:pw@${HOST}/x`]) {
+      expect(resolveProductUrl(HOST, target)).toBeNull()
+    }
+  })
+})
+
 describe('probeHttpSubmission over the real guard: what reaches the wire', () => {
   /** A transport that records every pinned request and answers from a script. */
   function wire(responses: Array<(req: PinnedRequest) => PinnedResponse>) {
@@ -490,6 +545,15 @@ describe('probeHttpSubmission over the real guard: what reaches the wire', () =>
     ])
     expect((await probeHttpSubmission(HOST, { request: send })).ok).toBe(true)
     expect(seen.map((req) => req.url.hostname)).toEqual([HOST, HOST, HOST])
+  })
+
+  it('follows no redirect of the product call: the listed URL is the one that answered 402', async () => {
+    const send302 = (location: string) =>
+      wire([() => answer(200, documentWith([GET_PRODUCT])), () => answer(302, '', location), () => answer(402, JSON.stringify(kitChallenge()))])
+    const { send, seen } = send302('/quote-2')
+    expectFailure(await probeHttpSubmission(HOST, { request: send }), 'unreachable', 'product')
+    // The document and the product call, and nothing after the redirect.
+    expect(seen.map((req) => req.url.pathname)).toEqual(['/.well-known/x402', '/quote'])
   })
 
   it('refuses a document over the 256 KiB cap as unreachable', async () => {

@@ -301,6 +301,16 @@ async function runProbeStage(
   let failed = 0
   let degraded = 0
   let skipped = 0
+  const countFailure = async (id: string): Promise<void> => {
+    const tally = await repo.incrementCatalogSubmissionFailures(id, db)
+    if (tally === null) return // row vanished between list and write
+    if (tally.streak >= failAfter) {
+      if (await repo.markCatalogSubmissionFailed(id, db)) {
+        failed += 1
+        if (tally.status === 'verified_payable') degraded += 1
+      }
+    }
+  }
   for (const outcome of outcomes) {
     const http = httpResults.get(outcome.id)
     const success =
@@ -329,27 +339,40 @@ async function runProbeStage(
           : null
     if (success !== null) {
       const { founderName, ...metadata } = success
-      const mark = await repo.markCatalogSubmissionVerifiedPayable(outcome.id, metadata, db)
-      if (mark) {
-        verified += 1
-        // #3078: a verified offer belongs to a merchant. The host is the
-        // find key — a submission on a curated merchant's host joins that
-        // merchant; otherwise one is founded from what the submitter said
-        // (or the probe's own name: the MCP schema's, or the plain-HTTP
-        // document's). Attached once; a re-verification keeps the merchant
-        // it has.
-        if (!mark.merchant_id) {
-          const merchant = await findOrCreateMerchantByHost(
-            mark.hostname,
-            {
-              name: mark.submitted_merchant_name ?? founderName,
-              description: metadata.description,
-              website: mark.submitted_merchant_website,
-            },
-            db,
-          )
-          await repo.setCatalogSubmissionMerchant(mark.id, merchant.id, db)
+      try {
+        const mark = await repo.markCatalogSubmissionVerifiedPayable(outcome.id, metadata, db)
+        if (mark) {
+          verified += 1
+          // #3078: a verified offer belongs to a merchant. The host is the
+          // find key — a submission on a curated merchant's host joins that
+          // merchant; otherwise one is founded from what the submitter said
+          // (or the probe's own name: the MCP schema's, or the plain-HTTP
+          // document's). Attached once; a re-verification keeps the merchant
+          // it has.
+          if (!mark.merchant_id) {
+            const merchant = await findOrCreateMerchantByHost(
+              mark.hostname,
+              {
+                name: mark.submitted_merchant_name ?? founderName,
+                description: metadata.description,
+                website: mark.submitted_merchant_website,
+              },
+              db,
+            )
+            await repo.setCatalogSubmissionMerchant(mark.id, merchant.id, db)
+          }
         }
+      } catch (err) {
+        // #5249: everything written here is merchant-chosen, so a value the
+        // database refuses is this ROW's failure, not the tick's. Uncaught, it
+        // ended the tick for every row after it, and the row itself never
+        // counted a failure, so it did it again on every visit. A database
+        // that is really down still ends the tick: the count below throws too.
+        console.warn(
+          `[catalog-ingest] could not save the listing of submission ${outcome.id}: ` +
+            `${err instanceof Error ? err.message : String(err)}`,
+        )
+        await countFailure(outcome.id)
       }
       continue
     }
@@ -359,14 +382,7 @@ async function runProbeStage(
     }
     // failed: the MCP walk failed and the plain-HTTP path either was not
     // tried or failed too. One failure either way.
-    const tally = await repo.incrementCatalogSubmissionFailures(outcome.id, db)
-    if (tally === null) continue // row vanished between list and write
-    if (tally.streak >= failAfter) {
-      if (await repo.markCatalogSubmissionFailed(outcome.id, db)) {
-        failed += 1
-        if (tally.status === 'verified_payable') degraded += 1
-      }
-    }
+    await countFailure(outcome.id)
   }
   return { verified, failed, degraded, skipped }
 }
@@ -375,7 +391,7 @@ async function runProbeStage(
  * The ONE outcome of the MCP walk that leads to the plain-HTTP path (#5249):
  * `not_mcp` on the `initialize` leg, which is what a host that speaks HTTP
  * and not MCP answers. `unreachable` never does (a host the guard refused, or
- * that did not answer, gets no second request), and neither does an MCP
+ * that did not answer, gets no further request), and neither does an MCP
  * server that failed later in the walk (`not_mcp` on `tools/list`,
  * `no_payable_tool`, `malformed_challenge`): it IS an MCP server, and an
  * unpayable one.

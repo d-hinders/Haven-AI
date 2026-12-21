@@ -73,15 +73,17 @@ served by `routes/catalog.ts`).
 
 A plain-HTTP x402 merchant is not an MCP server. A merchant kit proxy answers
 the walk's `initialize` with a non-200, and `probe.ts` reports that as
-`not_mcp` on the `initialize` leg. For exactly that outcome the lifecycle then
+`not_mcp` on the `initialize` leg (as it does a 200 that is not a JSON-RPC
+result, such as an HTML page). For exactly that outcome the lifecycle then
 calls `modules/catalog/http-probe.ts`, in the same tick and under the same
 per-host cooldown visit. No other outcome leads there: `unreachable`, `not_mcp`
 on a later leg, `no_payable_tool` and `malformed_challenge` each count one
 failure, as before. A re-probe runs the same order, so every row is walked as
 MCP first, every time, from the `resource_url` it was submitted with.
 
-The HTTP probe makes two requests, both to the submission's own hostname, each
-through the SSRF guard's `safeRequest` with `sameHostOnly`, 5 s and 256 KiB:
+The HTTP probe makes two calls, both to the submission's own hostname, each
+through the SSRF guard's `safeRequest` with `sameHostOnly`, 5 s and 256 KiB.
+The first may follow up to 3 same-host redirects; the second follows none:
 
 1. `GET https://<hostname>/.well-known/x402`, whatever path `resource_url`
    carries. It must answer 200 with a JSON object that has `version` exactly
@@ -91,15 +93,15 @@ through the SSRF guard's `safeRequest` with `sameHostOnly`, 5 s and 256 KiB:
 2. One unpaid request to **the first probe-able product**, in document order
    among the first 20. A product is probe-able when its route's method is GET
    or POST, its path has no `{param}` segment and, for a POST, it carries an
-   `input_example` that is a JSON object of at most 16 KiB, which is sent as
-   the JSON body. An entry with no `id` or no `route` string is passed over.
+   `input_example` that is a JSON object of at most 16 KiB and 32 levels, with
+   no NUL or unpaired surrogate in it, which is sent as the JSON body. An entry with no `id` or no `route` string is passed over.
    The URL is `https://<hostname>` plus the route's path.
 
 It passes when the second answer is a 402 whose challenge (the
 `PAYMENT-REQUIRED` header first, then the body) gives
 `selectCatalogPaymentOption` (below) an option, and that option's network and
 `payTo` are the document's `network` and `pay_to`. The 402's own
-`resource.url` is not compared. Nothing is paid: there is no second request,
+`resource.url` is not compared. Nothing is paid: there is no paid retry,
 and the probe sets no request header of its own.
 
 **The product shown is the one probed.** A listing is one row per merchant
@@ -113,12 +115,12 @@ the probe's return value and its tests.
 
 | Reason | Meaning |
 |---|---|
-| `unreachable` | The SSRF guard refused a request or nothing answered (either request). A redirect of the document to another host lands here |
+| `unreachable` | The SSRF guard refused a request or nothing answered (either request). A redirect of the document to another host lands here, and any redirect of the product call |
 | `no_discovery_document` | The document URL answered anything other than 200 |
 | `malformed_document` | Not a JSON object, a `version` other than 1, or a missing or malformed `network`, `pay_to`, `testnet` or `products` |
 | `preview_document` | The document says `preview.takes_payment: false` (the kit's preview mode) |
 | `no_probeable_product` | None of the first 20 products can be called from the document alone |
-| `invalid_route` | A product's route is not `METHOD /path`, or it resolves to a host other than the submission's (for example `//other.example/x`). Nothing is sent, and no later product is tried |
+| `invalid_route` | A product's route is not `METHOD /path`, or it resolves to a host other than the submission's (for example `//other.example/x`) or to a URL over 2,048 characters. Nothing is sent, and no later product is tried |
 | `not_payment_required` | The product call answered anything other than 402. A 429 from the merchant's own limit on unpaid calls is one of these |
 | `unpayable_challenge` | The 402 carries no option the pay path could pay |
 | `challenge_mismatch` | The payable option is on another network, or names another `payTo`, than the document |
@@ -126,7 +128,9 @@ the probe's return value and its tests.
 A success writes `protocol = 'http'`, `probed_url`, `http_method`,
 `body_example` and `network` on the row (migration 136), with `name` = the
 product's `name` (else its `id`), `description` = the product's, and
-`entrypoint` = the product id, each capped at 300 characters. `resource_url`
+`entrypoint` = the product id, each capped at 300 characters. Text with a NUL
+or an unpaired surrogate, which Postgres refuses, is not kept: the name falls
+back to the id, and a product whose id has one is passed over. `resource_url`
 stays as submitted. Every success overwrites all of these, so an MCP success
 on a row that was once an HTTP listing writes `protocol = 'mcp'` and clears
 the other four. No price, asset or recipient is written: the table has no
@@ -146,6 +150,23 @@ chain). That holds in `GET /catalog`, `GET /catalog/{id}`, `GET /merchants`
 and `GET /merchants/{slug}`, and the row's network is in its merchant's
 `networks`. A Base Sepolia listing is therefore not shown to a Base mainnet
 agent, nor on a deployment that lists 8453 only.
+
+**One row cannot stop the tick.** If a success cannot be saved (a value the
+database refuses, or no free merchant slug), the monitor logs
+`[catalog-ingest] could not save the listing of submission <id>`, counts one
+failure on that row and goes on to the next. Three in a row fail it, as for a
+failed probe. A database that is down still ends the tick.
+
+**Rolling back.** Code from before #5249 does not read `protocol`. If it runs
+against a database that holds verified plain-HTTP rows (a code rollback, with or
+without migration 136's `down()`), it serves them as MCP rows, on every chain,
+with the product id as the tool name. Before such a rollback, take them out of
+the catalogue; a merchant can submit again afterwards:
+
+```sql
+UPDATE catalog_submissions SET status = 'delisted', updated_at = now()
+WHERE protocol = 'http' AND status = 'verified_payable';
+```
 
 **What an operator should know.** The unpaid product call is a real request to
 the merchant: a kit with a sell check calls the merchant's own check route

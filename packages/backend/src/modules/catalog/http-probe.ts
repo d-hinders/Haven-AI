@@ -10,12 +10,16 @@
  * `initialize` leg. For exactly that outcome the lifecycle calls this module
  * instead of counting a failure.
  *
- * It makes two requests, both to the submission's own hostname:
+ * It makes two calls through the guard, both to the submission's own hostname:
  *
  *   1. `GET https://<hostname>/.well-known/x402`, the merchant's own
  *      discovery document, whatever path the submitted `resource_url` carries;
  *   2. ONE unpaid request to the first probe-able product route of that
  *      document, with the product's own `input_example` as the body on a POST.
+ *
+ * The first follows the guard's same-host redirects (at most 3), so a
+ * deployment that canonicalises a path still verifies. The second follows
+ * none: the URL that is listed is the URL that answered 402.
  *
  * It passes when the second answer is a `402` whose challenge gives the
  * catalogue's own payability verdict (`selectCatalogPaymentOption`) an option,
@@ -46,8 +50,11 @@
  *   route whose resolved URL names any other host fails as `invalid_route`
  *   before anything is sent;
  * - what is kept from the document is a name, a description, a product id, a
- *   route and an example body, each capped. No price and no recipient is kept:
- *   the recipient is compared and dropped.
+ *   route and an example body, each capped in size, and the body in nesting
+ *   too. No price and no recipient is kept: the recipient is compared and
+ *   dropped;
+ * - text or a body that Postgres cannot store (a NUL, an unpaired surrogate)
+ *   is not kept, so one document cannot make its row's write throw.
  *
  * ## Its own reader
  *
@@ -71,7 +78,7 @@ import {
 import { selectCatalogPaymentOption } from './merchant-catalog.js'
 import type { ProbeLeg } from './probe.js'
 
-/** Wall-clock budget for ONE request. Two requests, so ~2x worst case. */
+/** Wall-clock budget for ONE guard call, its redirects included. Two calls, so ~2x worst case. */
 export const HTTP_PROBE_TIMEOUT_MS = 5_000
 /** Response cap per request. The kit's largest example document is a few KiB. */
 export const HTTP_PROBE_MAX_BYTES = 256 * 1024
@@ -83,8 +90,16 @@ export const HTTP_PROBE_DOCUMENT_VERSION = 1
 export const HTTP_PROBE_MAX_PRODUCTS = 20
 /** Cap on the JSON body a POST product's `input_example` may serialise to. */
 export const HTTP_PROBE_MAX_BODY_BYTES = 16 * 1024
+/**
+ * Cap on how deep that JSON may nest. 16 KiB of `[[[[` is about 8,000 levels,
+ * which overflows the stack of whatever serialises it next: the probe, or the
+ * route that serves the row to every reader.
+ */
+export const HTTP_PROBE_MAX_BODY_DEPTH = 32
 /** Cap on every text kept from the document. */
 export const HTTP_PROBE_MAX_TEXT_LENGTH = 300
+/** Cap on the resolved product URL: what a submitted `resource_url` may be. */
+export const HTTP_PROBE_MAX_URL_LENGTH = 2048
 
 /**
  * Public-safe failure reasons. `unreachable` is `probe.ts`'s: every refusal
@@ -172,10 +187,37 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
+/** A NUL, or half of a surrogate pair: legal in a JSON string, refused by Postgres. */
+const UNSTORABLE_TEXT = /\0|\p{Surrogate}/u
+
+/** The trimmed, capped text; null when it is absent, empty or cannot be stored. */
 function cappedText(value: unknown): string | null {
-  if (typeof value !== 'string') return null
+  if (typeof value !== 'string' || UNSTORABLE_TEXT.test(value)) return null
   const trimmed = value.trim()
-  return trimmed === '' ? null : trimmed.slice(0, HTTP_PROBE_MAX_TEXT_LENGTH)
+  if (trimmed === '') return null
+  // The cap counts UTF-16 units and may cut a pair in half; drop the half.
+  return trimmed.slice(0, HTTP_PROBE_MAX_TEXT_LENGTH).replace(/\p{Surrogate}$/u, '')
+}
+
+/**
+ * Whether a parsed JSON value can be stored, serialised and served: no string
+ * or key Postgres refuses, and at most `HTTP_PROBE_MAX_BODY_DEPTH` levels.
+ * Iterative on purpose: a recursive check would overflow on the input it is
+ * there to refuse.
+ */
+function isStorableJson(root: unknown): boolean {
+  const pending: Array<{ value: unknown; depth: number }> = [{ value: root, depth: 1 }]
+  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+    const { value, depth } = next
+    if (typeof value === 'string' && UNSTORABLE_TEXT.test(value)) return false
+    if (value === null || typeof value !== 'object') continue
+    if (depth > HTTP_PROBE_MAX_BODY_DEPTH) return false
+    for (const [key, child] of Object.entries(value)) {
+      if (UNSTORABLE_TEXT.test(key)) return false
+      pending.push({ value: child, depth: depth + 1 })
+    }
+  }
+  return true
 }
 
 /**
@@ -243,7 +285,8 @@ type TargetPick =
  * - its path has no `{param}` segment (the document does not say what to put
  *   there);
  * - on a POST, it carries an `input_example` that is a JSON object of at most
- *   16 KiB, which becomes the body.
+ *   16 KiB and 32 levels, with no text Postgres cannot store, which becomes
+ *   the body.
  *
  * A product that fails one of those is passed over. A product whose `route`
  * is a string but not `METHOD target` at all stops the walk as
@@ -269,7 +312,7 @@ export function pickProbeTarget(products: unknown[]): TargetPick {
     let bodyExample: Record<string, unknown> | null = null
     if (method === 'POST') {
       const example = raw.input_example
-      if (!isPlainObject(example)) continue
+      if (!isPlainObject(example) || !isStorableJson(example)) continue
       if (Buffer.byteLength(JSON.stringify(example), 'utf8') > HTTP_PROBE_MAX_BODY_BYTES) continue
       bodyExample = example
     }
@@ -294,7 +337,9 @@ export function pickProbeTarget(products: unknown[]): TargetPick {
  * the route does not resolve to that host. The route must start with `/`, and
  * the RESOLVED url must still name the submission hostname over https on the
  * default port with no credentials: `//other.example/x` starts with `/` and
- * resolves to another host, so the shape check alone is not the control.
+ * resolves to another host, so the shape check alone is not the control. A
+ * URL over 2,048 characters is refused: it is stored and served to every
+ * reader of the listing.
  */
 export function resolveProductUrl(hostname: string, target: string): string | null {
   if (!target.startsWith('/')) return null
@@ -308,7 +353,8 @@ export function resolveProductUrl(hostname: string, target: string): string | nu
   if (url.hostname.toLowerCase() !== hostname.toLowerCase()) return null
   if (url.port !== '' || url.username !== '' || url.password !== '') return null
   url.hash = ''
-  return url.toString()
+  const resolved = url.toString()
+  return resolved.length > HTTP_PROBE_MAX_URL_LENGTH ? null : resolved
 }
 
 /**
@@ -373,11 +419,12 @@ export async function probeHttpSubmission(
 
     const probedUrl = resolveProductUrl(hostname, target.target)
     if (probedUrl === null) {
-      return fail('invalid_route', 'discovery', 'the product route does not resolve to the submission host')
+      return fail('invalid_route', 'discovery', 'the product route does not resolve to a listable URL on the submission host')
     }
 
     // ---- Leg 2: the UNPAID product call -----------------------------------
-    // No payment header, no retry. The 402 IS the result.
+    // No payment header, no retry, no redirect. The 402 IS the result, and it
+    // has to come from the URL that will be listed.
     leg = 'product'
     const called = await send(
       probedUrl,
@@ -386,7 +433,7 @@ export async function probeHttpSubmission(
         body: target.bodyExample === null ? null : JSON.stringify(target.bodyExample),
         accept: 'application/json',
       },
-      guard,
+      { ...guard, maxRedirects: 0 },
     )
     if (!called.ok) return fail('unreachable', 'product', `${called.reason}: ${called.detail}`)
     if (called.status !== 402) {

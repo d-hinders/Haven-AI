@@ -40,6 +40,13 @@ import type { PoolClient } from 'pg'
  * four other columns NULL, which is exactly how it is served today. The
  * table-level CHECK is added behind a guard so `up()` is idempotent.
  *
+ * ## Rollback
+ *
+ * Code from before #5249 ignores `protocol`, so it would serve a verified
+ * `'http'` row as an MCP one on every chain, and `down()` keeps the rows. Delist
+ * them first: the statement is in `docs/operations/catalog-ingestion.md`,
+ * *Rolling back*.
+ *
  * ## Money path
  *
  * `packages/backend/src/db/migrations/**` is on the money-path perimeter, so

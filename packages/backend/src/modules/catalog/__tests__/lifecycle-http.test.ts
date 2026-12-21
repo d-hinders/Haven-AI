@@ -10,7 +10,7 @@
  */
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { beforeEach, expect, it } from 'vitest'
+import { beforeEach, expect, it, vi } from 'vitest'
 import db from '../../../db.js'
 import { describeDb, initDbHarness, resetDb } from '../../../infra/__tests__/helpers/db-harness.js'
 import { insertCatalogSubmission, listSubmittedCatalogSubmissions } from '../../../infra/repositories/catalog-submissions.js'
@@ -435,6 +435,94 @@ describeDb('catalog ingestion lifecycle: the plain-HTTP path (#5249)', () => {
     last = await tick(bad)
     expect(last).toMatchObject({ probedFailed: 1, degraded: 1 })
     expect((await row(claim.submissionId)).status).toBe('failed')
+  })
+
+  /** Moves a seeded submission past the ownership stage, so a test can tick many hosts at once. */
+  const owned = (claim: OwnershipClaim, updatedAt: string) =>
+    db.query(`UPDATE catalog_submissions SET status = 'ownership_verified', updated_at = $2 WHERE id = $1`, [claim.submissionId, updatedAt])
+
+  it('a row the database refuses is that row’s failure: later rows still list, and it fails out after three', async () => {
+    const evil = await seed('evil.example')
+    const honest = await seed(HOST)
+    // The refused row is processed first.
+    await owned(evil, '2026-01-01T00:00:00Z')
+    await owned(honest, '2026-01-02T00:00:00Z')
+    const trace = tracer()
+    // The MCP walk keeps the merchant's schema name as it is, so a NUL in it
+    // reaches the UPDATE and Postgres refuses the statement.
+    const payable = mcpServer(trace)
+    const post = async (url: string, payload: unknown): Promise<SafeFetchResult> => {
+      if (!url.startsWith('https://evil.example/')) return kitToMcp(trace)(url, payload)
+      const result = await payable(url, payload)
+      return result.ok ? { ...result, body: result.body.replace('Summarizer', 'Summ\\u0000arizer') } : result
+    }
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      for (let i = 1; i <= FAIL_AFTER_CONSECUTIVE_FAILURES; i += 1) {
+        resetCatalogAlertStateForTests()
+        const report = await runCatalogIngestTick(tickDeps({ post, request: kitHttp(trace) }))
+        expect((await row(honest.submissionId)).status).toBe('verified_payable')
+        expect(await row(evil.submissionId)).toMatchObject({
+          status: i < FAIL_AFTER_CONSECUTIVE_FAILURES ? 'ownership_verified' : 'failed',
+          consecutive_failures: i,
+        })
+        expect(report.probedVerified).toBe(i === 1 ? 1 : 0)
+      }
+      expect(warn).toHaveBeenCalledTimes(FAIL_AFTER_CONSECUTIVE_FAILURES)
+      expect(String(warn.mock.calls[0]![0])).toContain(evil.submissionId)
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it('a database that is down still ends the tick', async () => {
+    const claim = await seed(HOST)
+    await owned(claim, '2026-01-01T00:00:00Z')
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const dead = {
+      query: (text: string, values?: unknown[]) =>
+        /^\s*UPDATE/.test(text) ? Promise.reject(new Error('connection lost')) : db.query(text, values),
+    } as unknown as NonNullable<CatalogIngestDeps['db']>
+    try {
+      await expect(
+        runCatalogIngestTick(tickDeps({ db: dead, post: kitToMcp(tracer()), request: kitHttp(tracer()) })),
+      ).rejects.toThrow('connection lost')
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it('a document that cannot be stored or served lists without the offending part, or not at all', async () => {
+    const claim = await seed(HOST)
+    const trace = tracer()
+    const doc = JSON.parse(FIXTURE) as Record<string, unknown> & { products: Array<Record<string, unknown>> }
+    const served = JSON.stringify({ ...doc, name: 'Evil\u0000Co', products: [{ ...doc.products[0], name: 'x\ud800' }] })
+    const request = async (url: string, req: GuardedRequest): Promise<SafeFetchResult> =>
+      url.endsWith('/.well-known/x402') ? answer(200, served, url) : kitHttp(trace)(url, req)
+    await runCatalogIngestTick(tickDeps({ fetchText: wellKnownServer(claim), post: kitToMcp(trace), request }))
+    const saved = await row(claim.submissionId)
+    expect(saved).toMatchObject({ status: 'verified_payable', name: FIXTURE_DOC.products[0]!.id })
+    // No usable document name: the merchant is founded from the hostname.
+    const { rows } = await db.query(`SELECT name FROM merchants WHERE id = $1`, [saved.merchant_id])
+    expect(rows).toEqual([{ name: HOST }])
+  })
+
+  it('probes at most maxConcurrency hosts over plain HTTP at a time', async () => {
+    const hosts = ['a.example', 'b.example', 'c.example', 'd.example', 'e.example']
+    for (const [i, host] of hosts.entries()) await owned(await seed(host), `2026-01-0${i + 1}T00:00:00Z`)
+    const trace = tracer()
+    let inFlight = 0
+    let peak = 0
+    const request = async (url: string, req: GuardedRequest): Promise<SafeFetchResult> => {
+      inFlight += 1
+      peak = Math.max(peak, inFlight)
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      inFlight -= 1
+      return kitHttp(trace)(url, req)
+    }
+    const report = await runCatalogIngestTick(tickDeps({ post: kitToMcp(trace), request, maxConcurrency: 2 }))
+    expect(report.probedVerified).toBe(hosts.length)
+    expect(peak).toBe(2)
   })
 
   it('a failed plain-HTTP probe writes nothing of the document to the row', async () => {

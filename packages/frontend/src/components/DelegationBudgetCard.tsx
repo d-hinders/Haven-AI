@@ -358,6 +358,7 @@ export default function DelegationBudgetCard({
     const t = tokens.find((x) => x.address.toLowerCase() === row.token_address.toLowerCase())
     let amount = ''
     try {
+      // amount-format: grant prefill: the exact budget the owner re-signs, never rounded
       amount = formatUnits(BigInt(row.budget_atomic), t?.decimals ?? 18)
     } catch {
       // A malformed stored amount leaves the field empty rather than

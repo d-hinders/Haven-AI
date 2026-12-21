@@ -156,6 +156,7 @@ const INK = 'var(--v2-ink)'
 
 /** A viewBox coordinate as a percentage of the axis it lies on. */
 function pct(value: number, span: number): string {
+  // amount-format: an SVG coordinate as a percentage of its axis, not money
   return `${((value / span) * 100).toFixed(3)}%`
 }
 
@@ -592,6 +593,7 @@ export function StackedBarChart({
         }
       }
     }
+    // amount-format: a tooltip pixel offset rounded to a tenth, not money
     setTipTop(top === null ? null : Number(top.toFixed(1)))
   })
 

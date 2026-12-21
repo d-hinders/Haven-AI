@@ -278,6 +278,7 @@ const NOOP = () => {}
  * the accessible name cannot drift from the pixels.
  */
 const dsMoney = (n: number) =>
+  // amount-format: the design-system page demo formatter for sample chart data, not account data
   n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
 /**
@@ -2028,7 +2029,9 @@ export default function DesignSystemPage() {
                       <td className="px-4 py-2.5 align-top font-mono text-xs text-[var(--v2-ink)]">
                         {fg} on {bg}
                       </td>
+                      {/* amount-format: a WCAG contrast ratio (light theme), not money */}
                       <td className="px-4 py-2.5 align-top v2-tabular text-xs text-[var(--v2-ink-2)]">{light.toFixed(2)}:1</td>
+                      {/* amount-format: a WCAG contrast ratio (dark theme), not money */}
                       <td className="px-4 py-2.5 align-top v2-tabular text-xs text-[var(--v2-ink-2)]">{dark.toFixed(2)}:1</td>
                       <td className="px-4 py-2.5 align-top v2-tabular text-xs text-[var(--v2-ink-3)]">≥ {min}:1</td>
                     </tr>

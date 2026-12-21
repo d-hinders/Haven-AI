@@ -674,7 +674,7 @@ export const ROUTING_MATRIX = [
     expect: ['code', 'backend', 'frontend', 'ops'],
     kind: CONTRACT,
     why:
-      'The shared ratchet engine backs ELEVEN gates as of #4762 (ten as of #3924, ' +
+      'The shared ratchet engine backs TWELVE gates as of #5195 (eleven as of #4762, ten as of #3924, ' +
       'nine as of #3131, eight as of #3104, ' +
       'backend db-mock gate, the ' +
       'frontend wire-type gate (#1447), the retired-rail prose ratchet, the frontend copy ' +
@@ -685,8 +685,9 @@ export const ROUTING_MATRIX = [
       '(scripts/lint-next-steps.mjs, #3104) — which this row missed, leaving it stale a ' +
       'THIRD time until #3131 swept it — the MCP-CLI vocabulary guard ' +
       '(scripts/ci/vocabulary-divergence.mjs, #3131), the budget-liveness census ' +
-      '(scripts/lint-budget-liveness.mjs, #3924) and the route-line ceiling ' +
-      '(scripts/lint-route-line-ceiling.mjs, #4762). All eleven share one `updateRefusals`; the count is ' +
+      '(scripts/lint-budget-liveness.mjs, #3924), the route-line ceiling ' +
+      '(scripts/lint-route-line-ceiling.mjs, #4762) and the amount-format ratchet ' +
+      '(scripts/lint-amount-format.mjs, #5195). All twelve share one `updateRefusals`; the count is ' +
       'pinned by scripts/lib/ratchet.test.mjs rather than trusted, because this row has now ' +
       'been stale three times. Weakening the module must run every surface whose gates import it; ' +
       'routing it to one would leave the others unguarded. ops joined in #3515 (its ops_checks ' +
@@ -705,6 +706,18 @@ export const ROUTING_MATRIX = [
     expect: ['code', 'frontend', 'ops'],
     kind: CONTRACT,
     why: 'Its self-test. Widening the exemption regex without running the gate is the failure this prevents.',
+  },
+  {
+    files: ['scripts/lint-amount-format.mjs'],
+    expect: ['code', 'frontend'],
+    kind: CONTRACT,
+    why: 'The amount-format ratchet (#5195) polices packages/frontend/src only, so the frontend job must run it; packages/ops is out of its scope.',
+  },
+  {
+    files: ['scripts/lint-amount-format.test.mjs'],
+    expect: ['code', 'frontend'],
+    kind: CONTRACT,
+    why: 'Its self-test. Dropping a key or loosening the marker check without running the gate is the failure this prevents.',
   },
   {
     files: ['packages/ops/package.json'],

@@ -115,9 +115,10 @@ last-verified: "2026-11-26"
 > signature the SDK did not make before. It moves no money, and no new consent
 > is asked (owner decision 2 on #5199). Two gates stand before it: Haven must
 > have recorded the failed call, which needs a settlement it verified; and the
-> challenge must be exactly what a merchant kit proxy issues (six fields and
-> the chain, a `uri` equal to the origin and path just paid, a bounded
-> alphanumeric nonce, plain UTC timestamps). The tools return what they
+> challenge must have the shape a merchant kit proxy issues (six fields and
+> the chain, a `domain` equal to the host just paid and a `uri` equal to its
+> origin and path, a nonce of 16 to 64 lower-case hex digits, plain UTC
+> timestamps). The tools return what they
 > returned: the merchant's answer, which is now the delivered one when a retry
 > delivers and otherwise the same 200 as before. A retry's own answer is never
 > returned, so a paid request never comes back as a refusal because of a

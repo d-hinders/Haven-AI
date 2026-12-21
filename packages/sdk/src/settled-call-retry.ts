@@ -114,8 +114,12 @@ function challengeOf(body: unknown): unknown {
  */
 const UNATTENDED_INFO_FIELDS: readonly string[] = ['domain', 'uri', 'version', 'nonce', 'issuedAt', 'expirationTime', 'chainId', 'type']
 const UNATTENDED_WRAPPER_FIELDS: readonly string[] = ['info', 'supportedChains', 'schema']
-/** The proxy's nonce is 32 hex characters; this allows any alphanumeric one of a bounded length. */
-const UNATTENDED_NONCE = /^[A-Za-z0-9]{8,64}$/
+/**
+ * The proxy's nonce is 32 lower-case hex characters. Hex only, of a bounded
+ * length: letters and digits at large would let a nonce spell a sentence, and
+ * sixteen hex digits cannot.
+ */
+const UNATTENDED_NONCE = /^[0-9a-f]{16,64}$/
 /** A UTC timestamp as `Date.prototype.toISOString` writes it, with or without milliseconds. Nothing else parses as one. */
 const UNATTENDED_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/
 
@@ -147,11 +151,18 @@ function unattendedChallengeProblem(challenge: unknown, url: string): string | n
   } catch {
     return 'the URL just paid is not a valid absolute URL'
   }
+  // The validator compares the domain to the host without regard to case and
+  // then writes it into the message as given, so a merchant could choose its
+  // casing, and a character that lower-cases to an ASCII letter. The proxy
+  // issues the host as the URL parser gives it; that and nothing else is signed.
+  if (info.domain !== paid.host) {
+    return 'the challenge\'s domain is not exactly the host of the URL just paid'
+  }
   if (info.uri !== `${paid.origin}${paid.pathname}`) {
     return 'the challenge\'s uri is not exactly the origin and path of the URL just paid'
   }
   if (typeof info.nonce !== 'string' || !UNATTENDED_NONCE.test(info.nonce)) {
-    return 'the challenge\'s nonce is not 8 to 64 letters and digits'
+    return 'the challenge\'s nonce is not 16 to 64 lower-case hex digits'
   }
   for (const field of ['issuedAt', 'expirationTime'] as const) {
     const value = info[field]

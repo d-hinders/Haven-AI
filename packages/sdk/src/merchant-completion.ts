@@ -1041,7 +1041,10 @@ export class MerchantCompletion {
     // settled: the caller then gets the first answer, as when no retry runs.
     try {
       return await this.runSettledCallRetry(body, callFailed, receipt, resend, paymentHeader, this.delegateKey)
-    } catch {
+    } catch (err) {
+      // The error's name only, never its message or a value: a fault here
+      // would otherwise disable the retry with no trace.
+      process.stderr.write(`[haven-sdk] settled-call retry: outcome=error name=${err instanceof Error ? err.name : 'unknown'}\n`)
       return null
     }
   }

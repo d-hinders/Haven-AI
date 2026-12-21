@@ -44,7 +44,7 @@ const challenge = (url: string, nonce: string) => {
   const u = new URL(url)
   return { info: { domain: u.host, uri: `${u.origin}${u.pathname}`, version: '1', nonce, issuedAt: new Date().toISOString(), expirationTime: new Date(Date.now() + 240_000).toISOString() }, supportedChains: [{ chainId: 'eip155:8453', type: 'eip191' }] }
 }
-const kitFailure = (url: string, nonce = 'nonce0001abcdef', over: Record<string, unknown> = {}) => JSON.stringify({
+const kitFailure = (url: string, nonce = 'aaaaaaaaaaaa0001', over: Record<string, unknown> = {}) => JSON.stringify({
   error: 'upstream_failed_after_settlement', message: 'The payment settled and the upstream call failed.',
   payment: { tx_hash: SETTLEMENT_TX, chain: 'eip155:8453' }, reason: 'upstream_error', retry: { forwards_left: 2, after_seconds: 0 },
   sign_in_with_x: challenge(url, nonce), ...over,
@@ -134,7 +134,7 @@ const RETRY_ANSWERS: Array<[string, (url: string, n: number) => Response | Promi
   ['400', () => new Response(JSON.stringify({ error: 'not_found', code: 'not_found' }), { status: 400, headers: { 'Content-Type': 'application/json' } })],
   ['network-throw', () => { throw new TypeError('fetch failed') }],
   ['delivered', () => new Response(JSON.stringify({ ok: 'content' }), { status: 200, headers: { 'Content-Type': 'application/json', 'PAYMENT-RESPONSE': receiptHeader } })],
-  ['failed-again', (url, n) => new Response(kitFailure(url, `nonce000${n + 1}abcdef`), { status: 200, headers: { 'Content-Type': 'application/json', 'PAYMENT-RESPONSE': receiptHeader } })],
+  ['failed-again', (url, n) => new Response(kitFailure(url, `aaaaaaaaaaaa000${n + 1}`), { status: 200, headers: { 'Content-Type': 'application/json', 'PAYMENT-RESPONSE': receiptHeader } })],
 ]
 
 describe('#5199: the local tools never pay twice for a settled payment whose call failed', () => {
@@ -153,6 +153,7 @@ describe('#5199: the local tools never pay twice for a settled payment whose cal
       const result = await handlers().haven_pay_x402({ url: M, method: 'POST', body: '{}' })
       expectFirstOrDelivered(name, result)
       expect(counts(w.log).x402).toBe(1)
+      expect(counts(w.log).sign).toBe(1)
     })
     it(`haven_quote_x402 + haven_pay_x402_quote, retry answers ${name}`, async () => {
       const w: World = { log: [], paid: failed200, retry }
@@ -162,6 +163,7 @@ describe('#5199: the local tools never pay twice for a settled payment whose cal
       const result = await h.haven_pay_x402_quote({ quote: q.data?.quote ?? q.data })
       expectFirstOrDelivered(name, result)
       expect(counts(w.log).x402).toBe(1)
+      expect(counts(w.log).sign).toBe(1)
     })
   }
   for (const eventStatus of [409, 500, 503, 0]) {
@@ -172,6 +174,7 @@ describe('#5199: the local tools never pay twice for a settled payment whose cal
       expectFirstOrDelivered('event-refused', result)
       expect(counts(w.log).merchantRetries).toBe(0)
       expect(counts(w.log).x402).toBe(1)
+      expect(counts(w.log).sign).toBe(1)
     })
   }
 })

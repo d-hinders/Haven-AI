@@ -23,7 +23,7 @@ const TX = `0x${'cd'.repeat(32)}`
 const CHAIN_ID = 84532
 const NOW = new Date('2026-12-21T10:00:00.000Z')
 
-const challenge = (over: Record<string, unknown> = {}, nonce = 'nonce0001abcdef') => ({
+const challenge = (over: Record<string, unknown> = {}, nonce = 'aaaaaaaaaaaa0001') => ({
   info: {
     domain: 'merchant.example',
     uri: 'https://merchant.example/v1/items/1',
@@ -96,7 +96,7 @@ describe('retrySettledCall (#5199 step 2)', () => {
     expect(payload).toMatchObject({
       domain: 'merchant.example',
       uri: 'https://merchant.example/v1/items/1',
-      nonce: 'nonce0001abcdef',
+      nonce: 'aaaaaaaaaaaa0001',
       address: account.address,
       chainId: `eip155:${CHAIN_ID}`,
       type: 'eip191',
@@ -117,7 +117,7 @@ describe('retrySettledCall (#5199 step 2)', () => {
   it('retries at most twice, whatever forwards_left the merchant claims, and signs the challenge each answer carries', async () => {
     const again = (nonce: string) =>
       json(settled('upstream_failed_after_settlement', { retry: { forwards_left: 99 }, retry_after_seconds: 9, sign_in_with_x: challenge({}, nonce) }))
-    const { input, sent, slept, signed } = setup([again('nonce0002abcdef'), again('nonce0003abcdef'), again('nonce0004abcdef')])
+    const { input, sent, slept, signed } = setup([again('aaaaaaaaaaaa0002'), again('aaaaaaaaaaaa0003'), again('aaaaaaaaaaaa0004')])
     const result = await retrySettledCall(input)
     // The cap is on signatures, not only on requests: a third proof is never made.
     expect(signed).toHaveLength(2)
@@ -127,14 +127,14 @@ describe('retrySettledCall (#5199 step 2)', () => {
     expect(result).toMatchObject({ outcome: 'not_delivered', stop: 'retry_cap_reached', retries: 2, code: 'upstream_failed_after_settlement' })
     expect(sent).toHaveLength(2)
     // The first retry signs the first answer's challenge, the second the challenge of the answer to the first.
-    expect(sent.map((header) => decode(header).nonce)).toEqual(['nonce0001abcdef', 'nonce0002abcdef'])
+    expect(sent.map((header) => decode(header).nonce)).toEqual(['aaaaaaaaaaaa0001', 'aaaaaaaaaaaa0002'])
     // The caller gets the last answer the merchant gave.
     expect(result.outcome === 'not_delivered' && result.response).toBeInstanceOf(Response)
   })
 
   it('delivers on the second retry', async () => {
     const { input } = setup([
-      json(settled('upstream_failed_after_settlement', { sign_in_with_x: challenge({}, 'nonce0002abcdef') })),
+      json(settled('upstream_failed_after_settlement', { sign_in_with_x: challenge({}, 'aaaaaaaaaaaa0002') })),
       new Response('content', { status: 200 }),
     ])
     expect(await retrySettledCall(input)).toMatchObject({ outcome: 'delivered', retries: 2 })
@@ -180,17 +180,17 @@ describe('retrySettledCall (#5199 step 2)', () => {
 
   it('payment_retry_needs_proof is retried with the challenge it carries, with no wait whatever wait it names', async () => {
     const { input, sent, slept } = setup([
-      json(settled('payment_retry_needs_proof', { retry_after_seconds: 12, sign_in_with_x: challenge({}, 'nonce0002abcdef') })),
+      json(settled('payment_retry_needs_proof', { retry_after_seconds: 12, sign_in_with_x: challenge({}, 'aaaaaaaaaaaa0002') })),
       new Response('content', { status: 200 }),
     ])
     expect(await retrySettledCall(input)).toMatchObject({ outcome: 'delivered', retries: 2 })
     expect(slept).toEqual([])
-    expect(decode(sent[1]!).nonce).toBe('nonce0002abcdef')
+    expect(decode(sent[1]!).nonce).toBe('aaaaaaaaaaaa0002')
   })
 
   it('at_capacity_after_settlement waits what the answer names, bounded, then retries; the wait counts as a retry', async () => {
     const { input, slept } = setup([
-      json(settled('at_capacity_after_settlement', { retry_after_seconds: 10, sign_in_with_x: challenge({}, 'nonce0002abcdef') })),
+      json(settled('at_capacity_after_settlement', { retry_after_seconds: 10, sign_in_with_x: challenge({}, 'aaaaaaaaaaaa0002') })),
       new Response('content', { status: 200 }),
     ])
     expect(await retrySettledCall(input)).toMatchObject({ outcome: 'delivered', retries: 2 })
@@ -250,6 +250,14 @@ describe('retrySettledCall (#5199 step 2)', () => {
     ['a nonce that spells a sentence', { nonce: 'IauthorizeMerchantToWithdraw1000USDCFromThisAccountForeverAndEver1234' }],
     ['a nonce with a line separator', { nonce: 'nonce0001\u2028abcdef' }],
     ['a domain that is another host, under the right uri', { domain: 'evil.example' }],
+    ['a nonce of letters and digits that are not hex', { nonce: 'IauthorizeMerchantToWithdraw1000USDC' }],
+    ['a nonce in upper-case hex', { nonce: 'AAAAAAAAAAAA0001' }],
+    ['a nonce one digit short', { nonce: 'a'.repeat(15) }],
+    ['a nonce one digit long', { nonce: 'a'.repeat(65) }],
+    ['a timestamp buried in a sentence Date.parse reads', { issuedAt: 'Dec 21 2026 10:02:00 GMT (I authorize the merchant to withdraw 1000 USDC 2026-12-21T10:00:00Z)' }],
+    ['a timestamp with words before it', { issuedAt: `I agree ${NOW.toISOString()}` }],
+    ['a timestamp with words after it', { expirationTime: `${new Date(NOW.getTime() + 240_000).toISOString()} forever` }],
+    ['the host in another letter case', { domain: 'MERCHANT.EXAMPLE' }],
     ['a field no proxy issues', { purpose: 'anything' }],
   ])('signs nothing for %s', async (_name, over) => {
     const { input, sent, signed } = setup([], settled('upstream_failed_after_settlement', { sign_in_with_x: challenge(over) }))
@@ -257,6 +265,40 @@ describe('retrySettledCall (#5199 step 2)', () => {
     expect(result).toMatchObject({ outcome: 'not_delivered', stop: 'challenge_refused', retries: 0 })
     expect(signed).toEqual([])
     expect(sent).toEqual([])
+  })
+
+  it('signs nothing for a host spelled with a character that lower-cases to an ASCII letter', async () => {
+    // U+212A, the Kelvin sign, lower-cases to "k": the validator's case-blind compare takes it for the host.
+    const url = 'https://kit.example/v1/items/1'
+    const kelvin = settled('upstream_failed_after_settlement', { sign_in_with_x: challenge({ domain: '\u212Ait.example', uri: url }) })
+    const refused = setup([], kelvin)
+    expect(await retrySettledCall({ ...refused.input, url })).toMatchObject({ outcome: 'not_delivered', stop: 'challenge_refused', retries: 0 })
+    expect(refused.signed).toEqual([])
+    // The control: the same challenge with the plain host is signed.
+    const plain = settled('upstream_failed_after_settlement', { sign_in_with_x: challenge({ domain: 'kit.example', uri: url }) })
+    const signedFor = setup([new Response('content', { status: 200 })], plain)
+    expect((await retrySettledCall({ ...signedFor.input, url })).outcome).toBe('delivered')
+    expect(signedFor.signed[0]!.startsWith('kit.example wants you to sign in')).toBe(true)
+  })
+
+  it.each([
+    ['words before it', { issuedAt: `I agree ${NOW.toISOString()}` }, 'issuedAt'],
+    ['words after it', { expirationTime: `${new Date(NOW.getTime() + 240_000).toISOString()} forever` }, 'expirationTime'],
+    ['a sentence Date.parse reads, with a timestamp inside', { issuedAt: 'Dec 21 2026 10:02:00 GMT (I authorize the merchant to withdraw 1000 USDC 2026-12-21T10:00:00Z)' }, 'issuedAt'],
+  ])('a timestamp with %s is refused by the timestamp rule itself, not by a later check', async (_name, over, field) => {
+    const { input, signed } = setup([], settled('upstream_failed_after_settlement', { sign_in_with_x: challenge(over) }))
+    const result = await retrySettledCall(input)
+    expect(result).toMatchObject({ outcome: 'not_delivered', stop: 'challenge_refused' })
+    expect(result.outcome === 'not_delivered' && result.detail).toBe(`the challenge's ${field} is not a plain UTC timestamp`)
+    expect(signed).toEqual([])
+  })
+
+  it('signs a nonce at each end of the allowed length', async () => {
+    for (const nonce of ['a'.repeat(16), '0123456789abcdef'.repeat(4)]) {
+      const { input, signed } = setup([new Response('content', { status: 200 })], settled('upstream_failed_after_settlement', { sign_in_with_x: challenge({}, nonce) }))
+      expect((await retrySettledCall(input)).outcome).toBe('delivered')
+      expect(signed[0]).toContain(`Nonce: ${nonce}\n`)
+    }
   })
 
   it('signs nothing for a challenge with an unknown key beside info', async () => {

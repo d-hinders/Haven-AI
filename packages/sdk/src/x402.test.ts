@@ -3069,7 +3069,7 @@ describe('#5199 — a paid request the merchant took and then failed is not reco
   // ── step 2: the retry ──────────────────────────────────────────────────
 
   /** A challenge the proxy would issue for this resource, valid now. */
-  const liveChallenge = (nonce = 'nonce0001abcdef') => {
+  const liveChallenge = (nonce = 'aaaaaaaaaaaa0001') => {
     const resource = new URL(paymentRequired.resource.url)
     return {
       info: {
@@ -3111,7 +3111,7 @@ describe('#5199 — a paid request the merchant took and then failed is not reco
     expect(retry.get('PAYMENT-SIGNATURE') ?? retry.get('X-PAYMENT')).toBe(paymentHeader)
     expect(paid.get('SIGN-IN-WITH-X')).toBeNull()
     const proof = JSON.parse(Buffer.from(retry.get('SIGN-IN-WITH-X')!, 'base64').toString('utf8')) as Record<string, unknown>
-    expect(proof).toMatchObject({ domain: new URL(paymentRequired.resource.url).host, nonce: 'nonce0001abcdef', address: delegateAddress })
+    expect(proof).toMatchObject({ domain: new URL(paymentRequired.resource.url).host, nonce: 'aaaaaaaaaaaa0001', address: delegateAddress })
     expect((calls[2]![1] as RequestInit).method).toBe((calls[1]![1] as RequestInit).method)
     expect((calls[2]![1] as RequestInit).body).toBe((calls[1]![1] as RequestInit).body)
     // The same request: every header the paid request carried is on the retry, unchanged.
@@ -3185,7 +3185,7 @@ describe('#5199 — a paid request the merchant took and then failed is not reco
     const first = kitFailure({ sign_in_with_x: liveChallenge() })
     const fetchMock = flow(
       { body: first, headers: FAILED },
-      { merchantRetries: [again('nonce0002abcdef'), again('nonce0003abcdef'), again('nonce0004abcdef')] },
+      { merchantRetries: [again('aaaaaaaaaaaa0002'), again('aaaaaaaaaaaa0003'), again('aaaaaaaaaaaa0004')] },
     )
     const res = await pay()
     expect(res.ok).toBe(true)
@@ -3265,7 +3265,7 @@ describe('#5199 — a paid request the merchant took and then failed is not reco
 
   it('the retry of a retry\'s answer is never started: one round per paid request', async () => {
     // The retry delivers a body that itself says a call failed for ANOTHER settlement: not this payment's, so it is not acted on.
-    const other = kitFailure({ payment: { tx_hash: `0x${'ee'.repeat(32)}` }, sign_in_with_x: liveChallenge('nonce0009abcdef') })
+    const other = kitFailure({ payment: { tx_hash: `0x${'ee'.repeat(32)}` }, sign_in_with_x: liveChallenge('aaaaaaaaaaaa0009') })
     const fetchMock = flow(
       { body: kitFailure({ sign_in_with_x: liveChallenge() }), headers: FAILED },
       { merchantRetries: [new Response(other, { status: 200, headers: { 'Content-Type': 'application/json' } })] },

@@ -2588,13 +2588,16 @@ carries a challenge, it presents the same payment again, in the same call:
   settlement transaction. At most two retries, and at most two signatures,
   whatever `forwards_left` the answer claims; the cap is per paid request. The
   same request to the same URL, through the same send path as the paid request.
-  The sign-in signed is exactly the challenge this proxy issues. An
+  The sign-in signed has the shape of the challenge this proxy issues. An
   allow-list, checked before the validator: six fields and the chain, no
-  others; a `uri` that is exactly the origin and path of the URL just paid; a
-  nonce of 8 to 64 letters and digits; `issuedAt` and `expirationTime` as plain
-  UTC timestamps. The validator alone accepts any single-line URI of the right
-  origin, any string `Date.parse` reads and a nonce of any length, which on a
-  path with no one looking is room for a merchant's own words. The signer's
+  others; a `domain` that is exactly the host of the URL just paid and a `uri`
+  that is exactly its origin and path; a nonce of 16 to 64 lower-case hex
+  digits (this proxy issues 32); `issuedAt` and `expirationTime` as plain UTC
+  timestamps. The validator alone accepts a host in any letter case, any
+  single-line URI of the right origin, any string `Date.parse` reads and an
+  alphanumeric nonce of any length, which on a path with no one looking is
+  room for a merchant's own words. The flattened form of the same challenge
+  and timestamps without milliseconds are accepted too. The signer's
   tool, where an agent asks for the signature, keeps the validator's wider
   grammar.
 - **Where it stops, by name.** `payment_exhausted`,
@@ -2633,8 +2636,10 @@ carries a challenge, it presents the same payment again, in the same call:
 **What it does not cover.** The retry runs inside the one paid request. It does
 not run for a payment whose settle outcome was unknown (503
 `settlement_unknown`), for a proxy that restarted mid-settle or crashed
-mid-forward, or in a later call. `resumeX402Payment` does not present the kept
-header either; it re-signs
+mid-forward, and nothing goes looking for a failed call later. (A second call
+with the same idempotency key presents the cached payment again and is treated
+like the first.) `resumeX402Payment` does not present the kept header either;
+it re-signs
 the same nonce, which the proxy refuses with 402 `payment_mismatch`. For those
 cases the 2026-12-03 decision stands (section 13): the merchant's log
 (`upstream_failed_after_settlement`) is where the merchant sees it, and the

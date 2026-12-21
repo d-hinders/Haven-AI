@@ -66,6 +66,37 @@ test('a marker is a comment: the marker text inside a string escapes nothing', (
   assert.deepEqual(counts(`const s = 'amount-format: ${reason}'\nb.toFixed(2)`), { '.toFixed(': 1 })
 })
 
+test('#5243: a marker must directly follow its comment opener', () => {
+  const reason = 'a reason that is long enough to count'
+  // A URL in a string, or in a comment, before the marker text: not a marker.
+  assert.deepEqual(counts(`const u = 'http://x amount-format: ${reason}'\nb.toFixed(2)`), { '.toFixed(': 1 })
+  assert.deepEqual(counts(`// see http://x amount-format: ${reason}\nb.toFixed(2)`), { '.toFixed(': 1 })
+  // A JSDoc continuation line is not an opener.
+  assert.deepEqual(counts(`/**\n * amount-format: ${reason}\n */\nb.toFixed(2)`), { '.toFixed(': 1 })
+  // The same string with a short reason is no longer a malformed marker.
+  assert.deepEqual(scanSource(`const u = 'http://x amount-format: short'\nb.toFixed(2)`).malformed, [])
+  // The accepted forms still escape the next line.
+  for (const marker of [
+    `// amount-format: ${reason}`,
+    `//amount-format: ${reason}`,
+    `/* amount-format: ${reason} */`,
+    `/** amount-format: ${reason} */`,
+    `{/* amount-format: ${reason} */}`,
+  ]) {
+    assert.deepEqual(counts(`${marker}\nb.toFixed(2)`), {}, marker)
+  }
+  // A trailing marker after code escapes its own line and the next.
+  assert.deepEqual(counts(`a.toFixed(2) // amount-format: ${reason}\nb.toFixed(2)`), {})
+  // A fake marker in a string before a real trailing one does not hide it.
+  assert.deepEqual(counts(`f('amount-format: x').toFixed(2) // amount-format: ${reason}`), {})
+  // The reason is read after the FIRST opener-plus-marker match, never after
+  // the first bare marker text: a long fake reason in a string must not lend
+  // its length to a short real marker, which is still malformed.
+  const shortReal = scanSource(`f('amount-format: a long fake reason inside a string').toFixed(2) // amount-format: short`)
+  assert.deepEqual(shortReal.malformed, [{ line: 1, reason: 'short' }])
+  assert.deepEqual(shortReal.counts, { '.toFixed(': 1 })
+})
+
 test('an option key is NOT counted as a type member, a property read or a variable', () => {
   // Type declarations: optional, and required with a primitive type.
   assert.deepEqual(counts('interface O {\n  minimumFractionDigits?: number\n  maximumFractionDigits: number\n}'), {})

@@ -42,7 +42,9 @@ import type { AnalyticsAgentRow, AnalyticsDelegationBudget } from '@/types/analy
  * ── The columns (#4333) ─────────────────────────────────────────────────────
  *
  * Agent (Monogram, name, the revoked badge), Spent with "N% of spend" under
- * it — the former Share column merged into the figure it was a share OF —
+ * it — the former Share column merged into the figure it was a share OF; the
+ * caption stays on one line, and reads "<1%" or ">99%" where a whole percent
+ * would say 0% or 100% of a share that is neither (#5233) —
  * Payments, Refused as a link to that agent's refused attempts
  * (`/agents/<id>?tab=activity&status=refused`, #4323), Budget (the shared
  * caption helper's meter), Top merchant by name with a merchant monogram (an
@@ -257,8 +259,13 @@ export function AgentsTable({
                   </span>
                   {/* The former Share column, merged into the figure it was a
                       share of (#4333): one cell, the amount leading and its
-                      slice of the window's spend under it. */}
-                  <span className="v2-tabular block text-xs text-[var(--v2-ink-3)]">
+                      slice of the window's spend under it. One line in
+                      every row (#5233): the caption's width must not depend
+                      on its digits. */}
+                  <span
+                    data-testid="agent-share-caption"
+                    className="v2-tabular block whitespace-nowrap text-xs text-[var(--v2-ink-3)]"
+                  >
                     {formatSharePercent(agent.share)} of spend
                   </span>
                 </td>

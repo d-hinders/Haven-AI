@@ -93,6 +93,25 @@ describe('formatSharePercent', () => {
     expect(formatSharePercent(0)).toBe('0%')
     expect(formatSharePercent(1)).toBe('100%')
   })
+
+  it('never reads 0% for a share that is not zero (#5233)', () => {
+    // The sub-cent fixture's second agent: $0.0031 of $312.5014.
+    expect(formatSharePercent(0.0031 / 312.5014)).toBe('<1%')
+    expect(formatSharePercent(0.0049)).toBe('<1%')
+    // The other side of the boundary rounds to a real 1%.
+    expect(formatSharePercent(0.005)).toBe('1%')
+    // Exactly nothing is still nothing.
+    expect(formatSharePercent(0)).toBe('0%')
+  })
+
+  it('never reads 100% for a share that is not the whole (#5233)', () => {
+    expect(formatSharePercent(0.994)).toBe('99%')
+    expect(formatSharePercent(0.995)).toBe('>99%')
+    // The sub-cent fixture's first agent: $312.4983 of $312.5014.
+    expect(formatSharePercent(312.4983 / 312.5014)).toBe('>99%')
+    // Exactly all of it is still all of it.
+    expect(formatSharePercent(1)).toBe('100%')
+  })
 })
 
 describe('formatRefusedCount (#4426)', () => {

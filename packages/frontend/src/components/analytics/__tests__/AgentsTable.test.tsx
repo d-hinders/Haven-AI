@@ -499,6 +499,46 @@ describe('AgentsTable — the mobile rows', () => {
     expect(within(firstRow).getByText('NordShield VPN')).toBeTruthy()
   })
 
+  it('never reads 0% or 100% of spend for a share that is neither, on either rendering (#5233)', async () => {
+    // The sub-cent capture's two agents: $312.4983 and $0.0031 of $312.5014.
+    const total = 312.5014
+    const view = render(
+      <AgentsTable
+        agents={[
+          { ...RESEARCH, spent: '312.4983', share: 312.4983 / total },
+          { ...RETIRED, spent: '0.0031', share: 0.0031 / total },
+        ]}
+        currency="USD"
+      />,
+    )
+    const container = view.container as HTMLElement
+    const captions = Array.from(
+      desktopOf(container)!.querySelectorAll('[data-testid="agent-share-caption"]'),
+    ).map((node) => node.textContent)
+    expect(captions).toEqual(['>99% of spend', '<1% of spend'])
+
+    // The phone disclosure prints the same share through the same formatter.
+    const rows = phoneRowsOf(container)
+    const shares: Array<string | null | undefined> = []
+    for (const row of rows) {
+      await userEvent.click(within(row).getByRole('button', { name: 'More' }))
+      shares.push(within(row).getByText('Share of spend').parentElement?.textContent)
+    }
+    expect(shares).toEqual(['Share of spend>99%', 'Share of spend<1%'])
+  })
+
+  it('keeps the share caption on one line, whatever its digits (#5233)', () => {
+    // "100% of spend" wrapped where "0% of spend" did not, so a row's height
+    // followed its share's digit count. The caption never wraps.
+    const captions = Array.from(
+      desktopOf(mount().container)!.querySelectorAll('[data-testid="agent-share-caption"]'),
+    )
+    expect(captions).toHaveLength(2)
+    for (const caption of captions) {
+      expect(caption.className.split(/\s+/)).toContain('whitespace-nowrap')
+    }
+  })
+
   it('names the agent once on the face of the row, not once per open section', () => {
     const mobile = mobileOf(mount().container)!
     const firstRow = mobile.querySelector('div') as HTMLElement

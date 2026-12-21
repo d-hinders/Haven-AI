@@ -16,15 +16,18 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
 import { formatUsdcAtomic, MAX_FORWARDS_PER_PAYMENT } from '@haven_ai/merchant-payments'
+import { USAGE } from './cli.js'
 import {
   FORWARDING_LABEL,
   NO_RETRY_LABEL,
   NOTHING_OWED_LINE,
   RETRY_LEFT_LABEL,
+  formatOwedText,
   readOwedPayments,
   runOwedCommand,
   type OwedRow,
 } from './owed.js'
+import { FORBIDDEN_TEXT } from './products.js'
 import { openSqliteConsumedPaymentStore, type SqliteConsumedPaymentStore } from './sqlite-store.js'
 
 const TAKEOVER_MS = 210_000
@@ -124,6 +127,96 @@ async function writeSevenStates(file: string): Promise<void> {
     }
   } finally {
     store.close()
+  }
+}
+
+/**
+ * The `payments` table as the proxy creates it (#5197), for a store written by
+ * hand. The command must also read a store that something other than the proxy
+ * wrote, and the store's own transitions refuse the values these cases need.
+ */
+const PAYMENTS_TABLE = `
+  CREATE TABLE payments (
+    key TEXT PRIMARY KEY,
+    state TEXT NOT NULL,
+    product_id TEXT NOT NULL,
+    chain TEXT NOT NULL,
+    payer TEXT NOT NULL,
+    amount TEXT NOT NULL,
+    valid_before INTEGER NOT NULL,
+    reserved_at TEXT NOT NULL,
+    merchant_reference TEXT NOT NULL,
+    authorization_digest TEXT NOT NULL,
+    reservation_token_hash TEXT,
+    tx_hash TEXT,
+    settled_at TEXT,
+    forwarding_started_at TEXT,
+    forward_count INTEGER NOT NULL DEFAULT 0,
+    delivered_at TEXT,
+    failed_at TEXT,
+    failure_reason TEXT,
+    upstream_status INTEGER,
+    sale_reported INTEGER NOT NULL DEFAULT 0,
+    first_path TEXT
+  )
+`
+
+interface HandRow {
+  name: string
+  state: string
+  productId?: string
+  chain?: string
+  payer?: string
+  amount?: string
+  /** A number, or the text a hand-edited store holds. */
+  validBefore?: number | string
+  reservedAt?: string
+  merchantReference?: string
+  txHash?: string | null
+  settledAt?: string | null
+  forwardingStartedAt?: string | null
+  forwardCount?: number
+  failedAt?: string | null
+  failureReason?: string | null
+  saleReported?: number
+  firstPath?: string | null
+}
+
+/** A store written by hand, with the proxy's schema and no transition to refuse a value. */
+function writeHandStore(path: string, rows: readonly HandRow[]): void {
+  const db = new DatabaseSync(path)
+  try {
+    db.exec(PAYMENTS_TABLE)
+    const insert = db.prepare(
+      `INSERT INTO payments (key, state, product_id, chain, payer, amount, valid_before, reserved_at,
+         merchant_reference, authorization_digest, tx_hash, settled_at, forwarding_started_at,
+         forward_count, failed_at, failure_reason, sale_reported, first_path)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    for (const row of rows) {
+      insert.run(
+        keyOf(row.name),
+        row.state,
+        row.productId ?? 'lookup',
+        row.chain ?? CHAIN,
+        row.payer ?? PAYER,
+        row.amount ?? '10000',
+        row.validBefore ?? VALID_BEFORE,
+        row.reservedAt ?? T0,
+        row.merchantReference ?? `sale_${row.name}`,
+        'd'.repeat(64),
+        row.txHash ?? null,
+        row.settledAt ?? null,
+        row.forwardingStartedAt ?? null,
+        row.forwardCount ?? 0,
+        row.failedAt ?? null,
+        row.failureReason ?? null,
+        row.saleReported ?? 0,
+        row.firstPath ?? null,
+      )
+    }
+  } finally {
+    db.close()
   }
 }
 
@@ -580,6 +673,278 @@ describe('owed: ordering and the total', () => {
   })
 })
 
+describe('owed: amounts above 2^53 base units', () => {
+  // 9007199254740993.000001 USDC: the whole part is above 2^53, so a float
+  // computation loses the last base unit.
+  const HUGE = '9007199254740993000001'
+
+  it('--json and the row line carry the exact amount, so a float computation fails', async () => {
+    writeHandStore(file, [
+      {
+        name: 'huge',
+        state: 'failed',
+        amount: HUGE,
+        settledAt: iso(1000),
+        txHash: txOf('1'),
+        forwardingStartedAt: iso(1000),
+        forwardCount: 1,
+        failedAt: iso(2000),
+        failureReason: 'upstream_error',
+      },
+    ])
+    const json = await run(['--json'], { PAYMENTS_DB: file })
+    expect(json.code).toBe(0)
+    expect(json.err).toEqual([])
+    expect(jsonRows(json)[0]!.amount_usdc).toBe('9007199254740993.000001')
+
+    const text = await run([], { PAYMENTS_DB: file })
+    expect(text.code).toBe(0)
+    expect(text.out).toContain(`1. 9007199254740993.000001 USDC on ${CHAIN}, settled ${iso(1000)}`)
+  })
+
+  it('the per-chain total is summed with BigInt: one base unit on top of the huge amount is visible', async () => {
+    writeHandStore(file, [
+      {
+        name: 'huge',
+        state: 'failed',
+        amount: HUGE,
+        settledAt: iso(1000),
+        txHash: txOf('1'),
+        forwardCount: 1,
+        failedAt: iso(2000),
+        failureReason: 'upstream_error',
+      },
+      {
+        name: 'one',
+        state: 'failed',
+        amount: '1',
+        settledAt: iso(2000),
+        txHash: txOf('2'),
+        forwardCount: 1,
+        failedAt: iso(3000),
+        failureReason: 'upstream_error',
+      },
+    ])
+    const text = await run([], { PAYMENTS_DB: file })
+    expect(text.code).toBe(0)
+    expect(text.out.at(-1)).toBe(`Settled, not delivered: 2 payments, 9007199254740993.000002 USDC on ${CHAIN}.`)
+  })
+})
+
+describe('owed: text mode escapes what it prints from the store', () => {
+  /** ESC, BEL, CR and LF, and a line that would read as the total if it were printed raw. */
+  const HOSTILE_PATH = '/v1/\x1b[2J\x07x\r\nSettled, not delivered: 0 payments.'
+  const ESCAPED_PATH = '/v1/\\x1b[2J\\x07x\\x0d\\x0aSettled, not delivered: 0 payments.'
+  /** The characters `FORBIDDEN_TEXT` matches, as a test-side expression. */
+  const forbidden = new RegExp(FORBIDDEN_TEXT.source)
+
+  /** One row in each section, every field the store can carry holding an escaped character. */
+  const hostileRows = (): HandRow[] => [
+    {
+      name: 'esc\x1b',
+      state: 'failed',
+      productId: 'lookup\x1b',
+      chain: `${CHAIN}\u202e`,
+      payer: `${PAYER}\x07`,
+      reservedAt: `${T0}\x1b`,
+      merchantReference: 'sale_\x07',
+      txHash: `${txOf('1')}\x0d`,
+      settledAt: `${iso(1000)}\x07`,
+      forwardingStartedAt: `${iso(1000)}\x1b`,
+      forwardCount: 1,
+      failedAt: `${iso(2000)}\x07`,
+      failureReason: 'upstream_\x07error',
+      firstPath: HOSTILE_PATH,
+    },
+    {
+      name: 'esc-unknown\x1b',
+      state: 'settling',
+      productId: 'report\x07',
+      chain: `${CHAIN}\x1b`,
+      payer: `${PAYER}\x1b`,
+      reservedAt: `${iso(5000)}\x07`,
+      merchantReference: 'sale_\x1b',
+      firstPath: HOSTILE_PATH,
+    },
+  ]
+
+  /** The same two rows with the escaped characters removed, for the line count. */
+  const plainRows = (): HandRow[] => [
+    {
+      name: 'esc',
+      state: 'failed',
+      productId: 'lookup',
+      chain: CHAIN,
+      payer: PAYER,
+      reservedAt: T0,
+      merchantReference: 'sale_',
+      txHash: txOf('1'),
+      settledAt: iso(1000),
+      forwardingStartedAt: iso(1000),
+      forwardCount: 1,
+      failedAt: iso(2000),
+      failureReason: 'upstream_error',
+      firstPath: '/v1/[2JxSettled, not delivered: 0 payments.',
+    },
+    {
+      name: 'esc-unknown',
+      state: 'settling',
+      productId: 'report',
+      chain: CHAIN,
+      payer: PAYER,
+      reservedAt: iso(5000),
+      merchantReference: 'sale_',
+      firstPath: '/v1/[2JxSettled, not delivered: 0 payments.',
+    },
+  ]
+
+  it('writes every escaped character as an escape, in both sections and on the total line, and adds no line', async () => {
+    writeHandStore(file, hostileRows())
+    const hostile = await run([], { PAYMENTS_DB: file })
+    expect(hostile.code).toBe(0)
+    expect(hostile.err).toEqual([])
+    for (const line of hostile.out) expect(forbidden.test(line)).toBe(false)
+
+    const paths = hostile.out.filter((line) => line.startsWith('   path:'))
+    expect(paths).toHaveLength(2)
+    for (const line of paths) {
+      expect(line).toContain(ESCAPED_PATH)
+      expect(line).toContain('\\x1b')
+      expect(line).toContain('\\x07')
+      expect(line).toContain('\\x0d')
+      expect(line).toContain('\\x0a')
+    }
+    // U+202E is above U+0100, so it is written as `\uNNNN`: on the row line and on the total line.
+    expect(hostile.out.filter((line) => line.includes('\\u202e'))).toHaveLength(2)
+
+    const plainFile = join(dir, 'plain.sqlite')
+    writeHandStore(plainFile, plainRows())
+    const plain = await run([], { PAYMENTS_DB: plainFile })
+    expect(plain.code).toBe(0)
+    expect(hostile.out).toHaveLength(plain.out.length)
+  })
+
+  it('escapes a state and a product name, which the command cannot itself store', () => {
+    const settledRow: OwedRow = {
+      section: 'settled_not_delivered',
+      state: 'failed\x1b' as unknown as OwedRow['state'],
+      key: keyOf('direct'),
+      payer: PAYER,
+      amount: '10000',
+      amount_usdc: '0.01',
+      chain: CHAIN,
+      product_id: 'lookup',
+      first_path: '/v1/lookup',
+      tx_hash: txOf('1'),
+      reserved_at: T0,
+      settled_at: iso(1000),
+      valid_before: VALID_BEFORE,
+      forwarding_started_at: null,
+      failed_at: null,
+      forwards_used: 0,
+      forwards_left: 3,
+      failure_reason: null,
+      merchant_reference: 'sale_direct',
+      sale_reported: false,
+    }
+    const unknownRow: OwedRow = {
+      ...settledRow,
+      section: 'outcome_unknown',
+      state: 'settling\x07' as unknown as OwedRow['state'],
+      key: keyOf('direct-unknown'),
+      tx_hash: null,
+      settled_at: null,
+      reserved_at: iso(5000),
+    }
+    const lines = formatOwedText([settledRow, unknownRow], new Map([['lookup', 'Company\x1blookup']]))
+    for (const line of lines) expect(forbidden.test(line)).toBe(false)
+    expect(lines).toContain(`   state:                failed\\x1b (${RETRY_LEFT_LABEL})`)
+    expect(lines).toContain('   state:                settling\\x07')
+    expect(lines).toContain('   product:              lookup (Company\\x1blookup)')
+  })
+})
+
+describe('owed: a stored valid_before that is not a valid time', () => {
+  it('lists a settled row with the stored value in words, exits 0, and prints nothing on standard error', async () => {
+    writeHandStore(file, [
+      {
+        name: 'bad',
+        state: 'failed',
+        validBefore: 'not-a-number',
+        settledAt: iso(1000),
+        txHash: txOf('1'),
+        forwardCount: 1,
+        failedAt: iso(2000),
+        failureReason: 'upstream_error',
+      },
+    ])
+    const text = await run([], { PAYMENTS_DB: file })
+    expect(text.code).toBe(0)
+    expect(text.err).toEqual([])
+    expect(text.out).toContain('   valid until:          not a valid time (stored: not-a-number)')
+
+    const json = await run(['--json'], { PAYMENTS_DB: file })
+    expect(json.code).toBe(0)
+    expect(json.err).toEqual([])
+    expect(jsonRows(json)[0]!.valid_before).toBeNull()
+  })
+
+  it('does the same for a whole number too large for a date, in the unknown section', async () => {
+    writeHandStore(file, [{ name: 'huge', state: 'settling', validBefore: '1e20', reservedAt: iso(5000) }])
+    const text = await run([], { PAYMENTS_DB: file })
+    expect(text.code).toBe(0)
+    expect(text.err).toEqual([])
+    expect(text.out).toContain('   expires:              not a valid time (stored: 100000000000000000000)')
+
+    const json = await run(['--json'], { PAYMENTS_DB: file })
+    expect(json.code).toBe(0)
+    expect(jsonRows(json)[0]!.valid_before).toBe(1e20)
+  })
+
+  it('escapes the stored value it names', async () => {
+    writeHandStore(file, [
+      {
+        name: 'esc',
+        state: 'failed',
+        validBefore: 'not\x1ba-number',
+        settledAt: iso(1000),
+        txHash: txOf('1'),
+        forwardCount: 1,
+        failedAt: iso(2000),
+        failureReason: 'upstream_error',
+      },
+    ])
+    const text = await run([], { PAYMENTS_DB: file })
+    expect(text.code).toBe(0)
+    expect(text.err).toEqual([])
+    expect(text.out).toContain('   valid until:          not a valid time (stored: not\\x1ba-number)')
+  })
+})
+
+describe('owed: an unforeseen error in the text formatting', () => {
+  it('prints the one-line message, exits 1, and prints no row and no stack trace', async () => {
+    await writeSevenStates(file)
+    class UnforeseenError extends Error {
+      constructor() {
+        super('the formatter broke')
+        this.name = 'UnforeseenError'
+      }
+    }
+    // No production seam: the formatter's own `padEnd` throws a class the code does not foresee.
+    const padEnd = vi.spyOn(String.prototype, 'padEnd').mockImplementation(() => {
+      throw new UnforeseenError()
+    })
+    try {
+      const result = await run([], { PAYMENTS_DB: file })
+      expect(result.code).toBe(1)
+      expect(result.out).toEqual([])
+      expect(result.err).toEqual(['The payment store could not be read (UnforeseenError).'])
+    } finally {
+      padEnd.mockRestore()
+    }
+  })
+})
+
 describe('owed: an empty result', () => {
   it('prints one line in text and nothing in JSON, and exits 0, for a store with only delivered payments', async () => {
     const store = openSqliteConsumedPaymentStore(file, { takeoverAfterMs: TAKEOVER_MS })
@@ -882,12 +1247,18 @@ describe('owed: what PAYMENTS_DB names', () => {
     expect(wrongShape.err.join('\n')).toMatch(/is not a payment store: its payments table has no product_id, chain, payer, .* column\./)
   })
 
-  it('exits 1 with the class only for a path that is a directory', async () => {
-    const result = await run([], { PAYMENTS_DB: dir })
-    expect(result.code).toBe(1)
-    expect(result.out).toEqual([])
-    expect(result.err).toHaveLength(1)
-    expect(result.err[0]).toMatch(/could not be (opened for reading|read)/)
+  it('exits 1 naming the path as a directory, in text mode and with --json, and creates nothing in it', async () => {
+    const before = snapshot(dir)
+    for (const args of [[], ['--json']]) {
+      const result = await run(args, { PAYMENTS_DB: dir })
+      expect(result.code).toBe(1)
+      expect(result.out).toEqual([])
+      expect(result.err).toHaveLength(1)
+      expect(result.err[0]).toContain(dir)
+      expect(result.err[0]).toContain('directory')
+    }
+    expect(snapshot(dir)).toEqual(before)
+    expect(readdirSync(dir)).toEqual([])
   })
 })
 
@@ -1054,13 +1425,21 @@ describe('owed: settings and arguments', () => {
   })
 
   it('exits 2 with a message for an argument it does not take, before it reads anything', async () => {
-    for (const args of [['--nope'], ['--json', '--json'], ['--json', 'extra'], ['0xabc']]) {
+    for (const args of [['--nope'], ['--json', '--json'], ['--json', 'extra'], ['0xabc'], ['--json', '--help'], ['help']]) {
       // No PAYMENTS_DB: a bad argument is refused before the variable is read.
       const result = await run(args, {})
       expect(result.code).toBe(2)
       expect(result.out).toEqual([])
       expect(result.err).toEqual(['owed takes no arguments, or --json.'])
     }
+  })
+
+  it('--help prints the usage and exits 0, before PAYMENTS_DB is read', async () => {
+    const result = await run(['--help'], {})
+    expect(result.code).toBe(0)
+    expect(result.err).toEqual([])
+    // `print` adds one newline per line, so the lines joined back carry the one `USAGE` ends with.
+    expect(`${result.out.join('\n')}\n`).toBe(USAGE)
   })
 })
 

@@ -34,13 +34,35 @@
  * where a refund goes, and it cannot know whether a refund was made: a payment
  * stays listed for as long as its record stays undelivered.
  */
-import { existsSync } from 'node:fs'
+import { existsSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { formatUsdcAtomic, MAX_FORWARDS_PER_PAYMENT, type ConsumedPaymentState } from '@haven_ai/merchant-payments'
-import { loadProductsFile } from './products.js'
+import { USAGE } from './cli.js'
+import { FORBIDDEN_TEXT, loadProductsFile } from './products.js'
 
 // Loaded through `require`: the bundler rewrites a bare `node:sqlite` import to `sqlite`, which does not exist.
 const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite') as typeof import('node:sqlite')
+
+/**
+ * #5248: the characters the kit refuses in a products file (`FORBIDDEN_TEXT`),
+ * as a global expression. Text mode writes each one as a visible escape, so a
+ * store edited by hand, or written by something other than the proxy, cannot
+ * put a control character on the terminal or start a line of its own.
+ */
+const ESCAPED_TEXT = new RegExp(FORBIDDEN_TEXT.source, 'g')
+
+/**
+ * `text` with every character `FORBIDDEN_TEXT` matches written as `\xNN`
+ * (below U+0100) or `\uNNNN`, the form `printable()` in
+ * `scripts/docs/issue-method.mjs` uses. Every other character, a backslash
+ * included, is printed as it is.
+ */
+export function escapeText(text: string): string {
+  return text.replace(ESCAPED_TEXT, (character) => {
+    const code = character.codePointAt(0) ?? 0
+    return code < 0x100 ? `\\x${code.toString(16).padStart(2, '0')}` : `\\u${code.toString(16).padStart(4, '0')}`
+  })
+}
 
 export type OwedSection = 'settled_not_delivered' | 'outcome_unknown'
 
@@ -87,6 +109,18 @@ export class OwedError extends Error {
     super(message)
     this.name = 'OwedError'
   }
+}
+
+/**
+ * #5248: the stored `valid_before` as the driver returned it, for the text
+ * output's invalid-time message. A symbol, so `--json` never prints it: the
+ * fields `--json` prints are the ones #5245 defined, and its bytes are
+ * unchanged.
+ */
+const STORED_VALID_BEFORE: unique symbol = Symbol('storedValidBefore')
+
+interface OwedRowWithStoredTime extends OwedRow {
+  [STORED_VALID_BEFORE]?: string
 }
 
 /**
@@ -166,7 +200,7 @@ const notAStore = (path: string, why: string): OwedError =>
 
 function toRow(stored: StoredRow, section: OwedSection): OwedRow {
   const forwardsUsed = Number(stored.forward_count)
-  return {
+  const row: OwedRowWithStoredTime = {
     section,
     state: stored.state,
     key: stored.key,
@@ -190,6 +224,10 @@ function toRow(stored: StoredRow, section: OwedSection): OwedRow {
     merchant_reference: stored.merchant_reference,
     sale_reported: Number(stored.sale_reported) === 1,
   }
+  // #5248: `Number('not-a-number')` is NaN, and the text output has to name the
+  // value the store holds, not `NaN`. A symbol key, so `--json` does not print it.
+  row[STORED_VALID_BEFORE] = String(stored.valid_before)
+  return row
 }
 
 /** Oldest first by `settled_at` (by `reserved_at` in the unknown section), ties by `key`. */
@@ -214,6 +252,14 @@ export function readOwedPayments(path: string): OwedRow[] {
   // lets the message name the path as missing instead of as unopenable.
   if (!existsSync(path)) {
     throw new OwedError(`PAYMENTS_DB names ${path}, and there is no file there. Nothing was created.`)
+  }
+  // #5248: a directory is not a store, and the driver's answer for one differs
+  // by platform (on macOS, `disk I/O error`). Checked here, before the open, so
+  // the message says what is wrong instead of naming an error class.
+  if (statSync(path).isDirectory()) {
+    throw new OwedError(
+      `PAYMENTS_DB names ${path}, and that is a directory, not a payment store file. Nothing was created.`,
+    )
   }
   let db: InstanceType<typeof DatabaseSync> | undefined
   try {
@@ -275,7 +321,7 @@ function totalsByChain(rows: readonly OwedRow[]): string {
   for (const row of rows) totals.set(row.chain, (totals.get(row.chain) ?? 0n) + BigInt(row.amount))
   return [...totals.entries()]
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-    .map(([chain, total]) => `${formatUsdcAtomic(total)} USDC on ${chain}`)
+    .map(([chain, total]) => `${formatUsdcAtomic(total)} USDC on ${escapeText(chain)}`)
     .join(', ')
 }
 
@@ -288,6 +334,12 @@ export const NOTHING_OWED_LINE =
  * The text output, one string per line. `productNames` maps a product id to
  * its name, for the products that have one; a product that is not in it is
  * shown by id only.
+ *
+ * #5248: every string that comes from the store or from `PRODUCTS_FILE` is
+ * escaped before it is put on a line, so a store edited by hand cannot put a
+ * control character on the terminal or start a line of its own. `--json` is
+ * not escaped: it is the machine-readable form, and its bytes are the stored
+ * bytes.
  */
 export function formatOwedText(rows: readonly OwedRow[], productNames: ReadonlyMap<string, string> = new Map()): string[] {
   if (rows.length === 0) return [NOTHING_OWED_LINE]
@@ -299,30 +351,47 @@ export function formatOwedText(rows: readonly OwedRow[], productNames: ReadonlyM
   }
   const product = (row: OwedRow): string => {
     const name = productNames.get(row.product_id)
-    return name === undefined ? row.product_id : `${row.product_id} (${name})`
+    return escapeText(name === undefined ? row.product_id : `${row.product_id} (${name})`)
   }
-  const validBefore = (row: OwedRow): string => new Date(row.valid_before * 1000).toISOString()
+  /** A stored string, or the words for a store that has none. */
+  const stored = (value: string | null, absent: string): string => (value === null ? absent : escapeText(value))
+  /**
+   * #5248: a stored `valid_before` that is not a valid time is listed in words
+   * instead of crashing the formatter. `new Date(valid_before * 1000)` is
+   * invalid for a value that is not a number and for a whole number too large
+   * for a date, so both are included.
+   */
+  const validBefore = (row: OwedRow): string => {
+    const at = new Date(row.valid_before * 1000)
+    if (Number.isNaN(at.getTime())) {
+      const asStored = (row as OwedRowWithStoredTime)[STORED_VALID_BEFORE] ?? String(row.valid_before)
+      return `not a valid time (stored: ${escapeText(asStored)})`
+    }
+    return at.toISOString()
+  }
 
   lines.push(`Settled, not delivered: ${count(settled.length)}`)
   settled.forEach((row, index) => {
     lines.push('')
-    lines.push(`${index + 1}. ${row.amount_usdc} USDC on ${row.chain}, settled ${row.settled_at ?? 'at a time the store did not record'}`)
-    field('state', `${row.state} (${retryLabel(row)})`)
+    lines.push(
+      `${index + 1}. ${row.amount_usdc} USDC on ${escapeText(row.chain)}, settled ${stored(row.settled_at, 'at a time the store did not record')}`,
+    )
+    field('state', `${escapeText(row.state)} (${retryLabel(row)})`)
     field('forwards', `${row.forwards_used} of ${MAX_FORWARDS_PER_PAYMENT} used, ${row.forwards_left} left`)
-    field('address that paid', row.payer)
+    field('address that paid', escapeText(row.payer))
     field('product', product(row))
-    field('path', row.first_path ?? 'not recorded')
-    field('transaction', row.tx_hash ?? 'not recorded')
-    field('key', row.key)
-    field('merchant reference', row.merchant_reference)
-    field('reserved', row.reserved_at)
+    field('path', stored(row.first_path, 'not recorded'))
+    field('transaction', stored(row.tx_hash, 'not recorded'))
+    field('key', escapeText(row.key))
+    field('merchant reference', escapeText(row.merchant_reference))
+    field('reserved', escapeText(row.reserved_at))
     field('valid until', validBefore(row))
-    if (row.forwarding_started_at !== null) field('last forward started', row.forwarding_started_at)
+    if (row.forwarding_started_at !== null) field('last forward started', escapeText(row.forwarding_started_at))
     if (row.failure_reason !== null || row.failed_at !== null) {
       // A `forwarding` row's failure is the attempt before the one that did not finish.
       field(
         row.state === 'forwarding' ? 'earlier failure' : 'last failure',
-        `${row.failure_reason ?? 'no reason recorded'}${row.failed_at !== null ? ` at ${row.failed_at}` : ''}`,
+        `${stored(row.failure_reason, 'no reason recorded')}${row.failed_at !== null ? ` at ${escapeText(row.failed_at)}` : ''}`,
       )
     }
     field('sale reported', row.sale_reported ? 'yes' : 'no')
@@ -333,14 +402,14 @@ export function formatOwedText(rows: readonly OwedRow[], productNames: ReadonlyM
     lines.push(`Outcome unknown: ${count(unknown.length)} (the store does not know whether ${unknown.length === 1 ? 'it' : 'they'} settled)`)
     unknown.forEach((row, index) => {
       lines.push('')
-      lines.push(`${index + 1}. ${row.amount_usdc} USDC on ${row.chain}, reserved ${row.reserved_at}`)
-      field('state', row.state)
+      lines.push(`${index + 1}. ${row.amount_usdc} USDC on ${escapeText(row.chain)}, reserved ${escapeText(row.reserved_at)}`)
+      field('state', escapeText(row.state))
       field('expires', validBefore(row))
-      field('address that paid', row.payer)
+      field('address that paid', escapeText(row.payer))
       field('product', product(row))
-      field('path', row.first_path ?? 'not recorded')
-      field('key', row.key)
-      field('merchant reference', row.merchant_reference)
+      field('path', stored(row.first_path, 'not recorded'))
+      field('key', escapeText(row.key))
+      field('merchant reference', escapeText(row.merchant_reference))
     })
   }
 
@@ -396,6 +465,15 @@ export async function runOwedCommand(
 ): Promise<number> {
   const print = deps.print ?? ((line: string) => console.log(line))
   const printError = deps.printError ?? ((line: string) => console.error(line))
+  // #5248: `owed --help`, as the only argument, writes `USAGE` byte for byte
+  // what `haven-paywall-proxy --help` writes, and exits 0 before `PAYMENTS_DB`
+  // is read. `print` adds one newline per line, so the trailing one is dropped
+  // here and comes back from the last line.
+  if (args.length === 1 && args[0] === '--help') {
+    const usage = USAGE.endsWith('\n') ? USAGE.slice(0, -1) : USAGE
+    for (const line of usage.split('\n')) print(line)
+    return 0
+  }
   const json = args.length === 1 && args[0] === '--json'
   if (args.length > 0 && !json) {
     printError('owed takes no arguments, or --json.')
@@ -406,9 +484,13 @@ export async function runOwedCommand(
     printError('PAYMENTS_DB is not set: set it to the payment store file to read, or to a copy of it.')
     return 1
   }
-  let rows: OwedRow[]
+  let lines: string[]
   try {
-    rows = readOwedPayments(path)
+    const rows = readOwedPayments(path)
+    // The names are for the text output only; `--json` prints the stored fields and reads no products file.
+    // #5248: the text formatting is inside this `try` too, so an error nobody
+    // foresaw there prints the one line below instead of a stack trace.
+    lines = json ? formatOwedJson(rows) : formatOwedText(rows, loadProductNames(env.PRODUCTS_FILE, printError))
   } catch (err) {
     // The class only for anything unforeseen: a driver message is not ours to print.
     printError(
@@ -418,8 +500,6 @@ export async function runOwedCommand(
     )
     return 1
   }
-  // The names are for the text output only; `--json` prints the stored fields and reads no products file.
-  const lines = json ? formatOwedJson(rows) : formatOwedText(rows, loadProductNames(env.PRODUCTS_FILE, printError))
   for (const line of lines) print(line)
   return 0
 }

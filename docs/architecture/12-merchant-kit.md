@@ -1641,6 +1641,16 @@ upgraded. It cannot record that a refund was made: the store has no such
 state, so a refunded payment stays listed. It names the payer only as the
 address that paid, and where a refund goes is not decided here (#4887).
 
+The text output escapes what it prints from the store (#5248): every character
+the kit refuses in a products file (`FORBIDDEN_TEXT` in `src/products.ts`) is
+written as `\xNN` or `\uNNNN`, so a store edited by hand, or written by
+something other than the proxy, cannot put a control character on the terminal
+or start a line of its own. `--json` is not escaped. A stored `validBefore`
+that is not a valid time is listed in words, `not a valid time (stored: …)`,
+instead of failing the command, and a `PAYMENTS_DB` that names a directory is
+refused in words before the store is opened. `owed --help` prints the commands
+and exits 0.
+
 ### Policy per consumer
 
 - **Demo merchant.** An in-memory `Map` behind the interface. A known key
@@ -3050,9 +3060,11 @@ What the merchant runs:
   products file that does not load costs only the names. It opens the store
   read-only, writes nothing, makes no network call and moves no money. It exits
   0 when the store was read, 1 when it was not (the variable unset, no file at
-  the path, a file that is not a payment store, a store in use by a running
-  proxy, a store with an unfinished write), and 2 for an argument other than
-  `--json`;
+  the path, a directory at the path, a file that is not a payment store, a
+  store in use by a running proxy, a store with an unfinished write), and 2 for
+  any other argument list; `owed --help` prints the commands and exits 0. In
+  the text output it escapes the characters the kit refuses in a products file,
+  and a stored `validBefore` that is not a valid time is listed in words;
 - the command line's own answers (#5151): `--help` (and `help`) prints the
   commands, one line each, and exits 0; `--version` (and `version`) prints the
   commit the build was made from — the same value the image's

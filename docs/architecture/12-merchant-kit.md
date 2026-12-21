@@ -20,6 +20,7 @@ covers:
   - packages/sdk/src/merchant-egress.ts
   - packages/sdk/src/merchant-completion.ts
   - packages/sdk/src/merchant-answer.ts
+  - packages/sdk/src/merchant-call-failed.ts
   - packages/sdk/src/mcp-merchant-transport.ts
   - packages/connect/src/runtime-manifest.ts
   - scripts/release-bump.mjs
@@ -2561,15 +2562,48 @@ payer over the challenge in this answer, gets the call it paid for, within the
 cap, because the store recorded `failed`.
 
 **Who can present the payment again.** Any buyer that kept its payment header
-and can sign a `SIGN-IN-WITH-X` proof with the payer key can. A Haven agent cannot yet: the SDK records this 2xx as accepted and has no
-retry for it, and `resumeX402Payment` (local signer path only) re-signs the
+and can sign a `SIGN-IN-WITH-X` proof with the payer key can. A Haven agent cannot yet: the SDK has no retry for it, and
+`resumeX402Payment` (local signer path only) re-signs the
 same nonce but refuses once the delegate's funds are gone, which after
 settlement they are. Until a Haven-side retry path exists, a Haven buyer
 whose call failed after settlement has paid for nothing, and the merchant's
 log (`upstream_failed_after_settlement`) is where the merchant sees it. **The
 pilot accepts that loss path** (section 13, owner decision 2026-12-03): the
-merchant refunds by hand from its log, and a Haven-side retry is later work
-in #4887.
+merchant refunds by hand from its log. The retry is the second step of #5199
+(owner decision 2026-12-20) and is not built.
+
+**What the buyer's side records since #5199.** The SDK no longer records this
+2xx as an accepted delivery. It reads the answer with a closed-set classifier
+(`packages/sdk/src/merchant-call-failed.ts`: status 200, an `error` from the
+set of this section's settled-and-not-delivered answers, and a `payment.tx_hash`
+that is the same transaction the `PAYMENT-RESPONSE` header names), reports the
+merchant's settlement hash to Haven, which verifies it on-chain, and then
+records the reconciliation event `merchant_call_failed_after_settlement`. The
+owner sees the payment as needing attention, with a sentence saying the money
+is with the merchant. Haven records the event only for a payment whose
+settlement it has verified, so that sentence never rests on the merchant's
+answer alone. When Haven does not record it (the settlement could not be
+verified in the SDK's retry window, or the event's own post failed), the SDK
+writes nothing in its place (owner decision 5 on #5199, 2026-12-21). The
+accepted record would say delivered, and once written it makes the event
+unrecordable. With no record the payment reads as confirmed, with no
+`delivered`, and the event can still be recorded later. That holds while a
+settlement gets recorded for it: the backend's settlement sweep, which runs on
+a two-minute tick, attributes the merchant's transfer by the payment's derived
+nonce. If none is recorded after the fifteen-minute grace window, the status
+reads `funded_but_unsettled` / `retry_original_x402_request`, which is false
+for such a payment. A resume then cannot pay the merchant twice: with the
+delegate's funds gone the SDK refuses before contacting the merchant
+(`X402AlreadySettledError`); otherwise it re-signs the same derived nonce, with
+new validity times, which a kit proxy refuses with 402 `payment_mismatch`, and
+the SDK records that as a rejected retry (existing behaviour, not introduced
+here). Whether the sweep runs in a given deployment was read from the code, not
+observed. Such a request takes up to about 7 seconds longer,
+while the settlement report is retried. On the hosted path the agent reports the same thing itself,
+with `haven_report_x402_outcome` and outcome `call_failed`.
+`payment_in_flight`, `payment_already_delivered` and
+`payment_used_for_other_product` are not in the set: none of them is a failed
+call for the request.
 
 ## 9. The limits Haven's hosted path puts on a response
 

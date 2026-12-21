@@ -1988,6 +1988,16 @@ Historical verification records for this document are kept in the [archive](../a
 > the same ones §8 already describes. The rest of this document was not re-read
 > for it, and `last-verified` is not bumped.
 
+> **#5199 (2026-12-21).** This diff touches `packages/sdk/src/client.ts` in
+> this document's coverage list. `HavenClient.reportX402MerchantOutcome`
+> gained one optional input field, `receiptSettlementTxHash`, which it passes
+> through unchanged to the outcome report: on a `call_failed` report the
+> merchant's body must name that same transaction or the report is refused.
+> The field narrows what is accepted; it signs nothing, moves nothing and
+> reaches no payment path. No authority, custody, signer or settlement fact
+> changes. The rest of this document was not re-read for it, and
+> `last-verified` is not bumped.
+
 > **#4808 (2026-11-11).** This diff touches `packages/sdk/src/client.ts` in
 > this document's coverage list. `HavenClient.executeTool` gained the missing
 > `haven_sweep_delegate` branch: `havenTools.claude()` and `havenTools.openai()`

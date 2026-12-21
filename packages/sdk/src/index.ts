@@ -331,6 +331,15 @@ export {
   merchantCheckRefusalMeaning,
 } from './merchant-completion.js'
 export type { MerchantCheckRefusalCode } from './merchant-completion.js'
+// #5199: the one classifier for a merchant kit answer that says the payment
+// settled and the call was not delivered, shared by the SDK's own paid request
+// and the agent-reported outcome.
+export {
+  MERCHANT_CALL_FAILED_ERRORS,
+  MERCHANT_CALL_FAILED_STATUS,
+  merchantCallFailedAfterSettlementFor,
+} from './merchant-call-failed.js'
+export type { MerchantCallFailedAfterSettlement, MerchantCallFailedCode } from './merchant-call-failed.js'
 // #3727: the PAYMENT-RESPONSE decoder the hosted outcome report reuses —
 // it takes `transaction` (or its aliases) only and never surfaces `payer`.
 // #4763: it lives in merchant-answer.ts, the leaf both sides can import.

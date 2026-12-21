@@ -31,6 +31,7 @@ covers:
   - packages/sdk/src/x402-chain.ts
   - packages/sdk/src/merchant-answer.ts
   - packages/sdk/src/merchant-completion.ts
+  - packages/sdk/src/merchant-call-failed.ts
   - packages/sdk/src/mcp-merchant-transport.ts
   - packages/sdk/src/payment-state.ts
   - packages/sdk/src/x402.ts
@@ -1412,11 +1413,14 @@ second reconciliation event type, `merchant_call_failed_after_settlement`,
 records a payment the merchant took and whose call then failed, so nothing was
 delivered. It is not a stranded-funds flag, because the money is with the
 merchant and not on the agent's delegate wallet. It is recorded from the
-agent's report of the merchant's answer, for x402 payments only, and Haven
-verifies neither the settlement nor the failure. The writer that follows under
-#5199 must therefore report it only for a payment whose settlement Haven has
-verified, or this state would say the money is with a merchant on the
-merchant's word alone:
+agent's report of the merchant's answer, for x402 payments only. The failed
+call is the merchant's word. The settlement is not: the route records the
+event only for a payment whose merchant settlement Haven itself knows of (on
+EIP-3009, the delegate-to-merchant transfer verified on-chain and recorded; on
+erc7710, where a confirmed payment is the settlement), and answers 409
+`merchant_settlement_not_verified` otherwise. A payment with no recorded
+scheme fails closed. So the state never says the money is with a merchant on
+the merchant's word alone:
 
 - It shows the payment as `needs_attention`, under its own attention reason,
   in every read that shows the first type that way. Each of those reads joins
@@ -1432,7 +1436,8 @@ merchant's word alone:
   gives a confirmed payment, and case 2 above does not fire for it: re-signing
   a fresh authorization would pay the merchant a second time. The answer omits
   `delivered` even when a settlement receipt is attached, and its message says
-  the state is the merchant's answer as the agent reported it. The retry
+  which part is Haven's own fact (the settlement) and which is the merchant's
+  answer as the agent reported it (the failed call). The retry
   predicate above (`isFundedX402AwaitingMerchantLeg`) also gates the
   sign-context read, which therefore refuses a re-sign for it.
 - `POST /machine-payments/reconciliation-events` refuses it with the same 409
@@ -1441,8 +1446,26 @@ merchant's word alone:
   also refuses it, with a 409, on any rail other than x402.
 
 Owner decision of 2026-12-20 on #5199: a state of its own, shown to the owner
-with its own text. Until the SDK and the agent tools write the event (the next
-change under #5199), no payment carries it.
+with its own text.
+
+**Who writes it.** The SDK's own paid request, when the merchant's 2xx is one
+the classifier in `packages/sdk/src/merchant-call-failed.ts` reads as "settled,
+call not delivered": it reports the merchant's settlement hash through the
+evidence endpoint's settlement branch (which verifies it and leaves the proof
+status alone), then this event, and posts no accepted evidence. If the event is
+not recorded it posts nothing in its place (owner decision 5 on #5199): the
+accepted evidence would say delivered and would make the event unrecordable.
+The settlement hash is not reported when it is the payment's own funding hash,
+because that post goes through the attach path and records a merchant
+response. And the agent, on the plain-HTTP path, with
+`haven_report_x402_outcome` and outcome `call_failed`, whose folded settlement
+evidence is verified before the event is reported, after the answer has been
+classified, so a call the report will refuse for its own shape (the wrong
+body, the wrong status, another transaction) posts nothing. When Haven then
+refuses the event, what the evidence post wrote stays: the base evidence row,
+and a verified settlement. The hosted MCP merchant
+path (`completeX402MerchantCall`) does not classify the answer: the kit is an
+HTTP merchant, and that path is unchanged.
 
 **What is live since #2292: a way for the agent to say what happened.** The
 derivation above is deliberately server-side, and stays so — case 2 has to
@@ -1458,7 +1481,9 @@ read `confirmed` / `payment_confirmed` / `none` for that whole window. Not a
 wrong status — an unobservable one.
 
 `haven_report_x402_outcome` (hosted MCP) and
-`HavenClient.reportX402MerchantOutcome` (SDK) close that. `rejected` posts the
+`HavenClient.reportX402MerchantOutcome` (SDK) close that. Since #5199 there is
+a third outcome, `call_failed`, described under *A third state* above; the two
+original ones are unchanged. `rejected` posts the
 same `POST /machine-payments/reconciliation-events` the SDK path posts, so
 case 1 fires on the next status call; `accepted` posts `POST
 /machine-payments/evidence`, which upgrades `proof_status` to

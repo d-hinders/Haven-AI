@@ -571,10 +571,15 @@ export const toolSchemas = {
     // on-chain is refused exactly as that tool refuses it, so the report
     // still cannot say anything Haven has not checked itself.
     payment_id: z.string().min(1),
-    outcome: z.enum(['accepted', 'rejected'], {
+    // #5199: `call_failed` is a 200 whose body says the payment settled and
+    // the call was not delivered. It is recorded only for a payment whose
+    // settlement Haven has verified, so the call carries the same folded
+    // evidence an accepted outcome may carry, and it is verified FIRST.
+    outcome: z.enum(['accepted', 'rejected', 'call_failed'], {
       required_error:
         'outcome is required: "accepted" if the merchant served the resource (2xx), ' +
-        '"rejected" if it refused (non-2xx).',
+        '"rejected" if it refused (non-2xx), "call_failed" if it answered 200 with a body saying ' +
+        'the payment settled and the call was not delivered.',
     }),
     merchant_status: z
       .number()
@@ -1438,6 +1443,9 @@ const REPORT_X402_OUTCOME_DESCRIPTION = [
   'with; a reported settlement is recorded only with it). Haven reads only the transaction',
   'from payment_response, verifies the hash on-chain BEFORE recording (a mismatch is refused), and the',
   'purchase is complete with no further tool. A rejection records no evidence.',
+  'A 200 whose body says the payment settled but the call failed (error upstream_failed_after_settlement',
+  'or alike, with payment.tx_hash) is outcome "call_failed": pass that body as merchant_body and the same',
+  'evidence fields; Haven verifies the settlement first. Never sweep for it.',
   'Optionally pass delivery_reference — a NON-SECRET pointer to what the merchant',
   "delivered (product, order id) on the owner's receipt; code/token/key shapes are refused,",
   'so relay the secret to the owner.',

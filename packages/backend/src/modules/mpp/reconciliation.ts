@@ -9,6 +9,7 @@
  * type checks).
  */
 import {
+  findMerchantSettlementFacts,
   findReconciliationEvent,
   hasMerchantResponseEvidence,
   findReconciliationIntent,
@@ -108,6 +109,35 @@ export async function handleReconciliationEvent(
         payment_id: payment.id,
         event_type: eventType,
       },
+    }
+  }
+
+  // #5199: the event says the merchant took the payment, and the owner's views
+  // then say the money is with the merchant. The report is the agent's account
+  // of the merchant's own answer, which is untrusted, so it is recorded only
+  // when Haven itself knows the merchant was paid: on erc7710 a confirmed
+  // payment IS the merchant's settlement; on eip3009 the delegate-to-merchant
+  // transfer must have been verified on-chain and recorded. A payment with no
+  // recorded scheme fails closed. The client reports the merchant's settlement
+  // hash first (`POST /machine-payments/evidence` with that hash, which verifies
+  // it and leaves the proof status alone), then this event.
+  if (eventType === MERCHANT_CALL_FAILED_AFTER_SETTLEMENT) {
+    const facts = await findMerchantSettlementFacts(payment.id, agentId)
+    const settled =
+      facts?.settlement_scheme === 'erc7710' ||
+      (facts?.settlement_scheme === 'eip3009' && typeof facts.verified_merchant_settlement_tx_hash === 'string')
+    if (!settled) {
+      return {
+        statusCode: 409,
+        body: {
+          error:
+            'merchant_call_failed_after_settlement is recorded only for a payment whose merchant settlement ' +
+            'Haven has verified. Report the merchant\'s settlement transaction hash first, then this event.',
+          error_code: 'merchant_settlement_not_verified',
+          payment_id: payment.id,
+          event_type: eventType,
+        },
+      }
     }
   }
 

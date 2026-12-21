@@ -736,6 +736,34 @@ export async function findReconciliationIntent(
 // #2055: `FIND_RECONCILIATION_APPROVAL_SQL` / `findReconciliationApproval`
 // are gone with `approval_requests` (see the evidence-read note above).
 
+/**
+ * #5199: what Haven itself knows about whether a payment's merchant was paid.
+ * `settlement_scheme` is recorded at authorize; `verified_merchant_settlement_tx_hash`
+ * is written only after the delegate-to-merchant transfer was verified
+ * on-chain (the same value the status read's `hasVerifiedMerchantSettlement`
+ * keys on).
+ */
+export const FIND_MERCHANT_SETTLEMENT_FACTS_SQL = `SELECT machine_metadata->>'settlement_scheme' AS settlement_scheme,
+              machine_metadata->>'merchant_settlement_tx_hash' AS verified_merchant_settlement_tx_hash
+       FROM payment_intents
+       WHERE id = $1 AND agent_id = $2
+       LIMIT 1`
+
+export interface MerchantSettlementFacts {
+  settlement_scheme: string | null
+  verified_merchant_settlement_tx_hash: string | null
+}
+
+/** `agentId` is REQUIRED: the read is scoped to the calling agent's own payment. */
+export async function findMerchantSettlementFacts(
+  paymentId: string,
+  agentId: string,
+  db: Executor = pool,
+): Promise<MerchantSettlementFacts | null> {
+  const result = await db.query<MerchantSettlementFacts>(FIND_MERCHANT_SETTLEMENT_FACTS_SQL, [paymentId, agentId])
+  return result.rows[0] ?? null
+}
+
 function reconciliationEventUpsertSql(conflictColumn: 'payment_intent_id'): string {
   return `INSERT INTO machine_payment_reconciliation_events (
         agent_id, user_id, payment_intent_id, approval_request_id, rail, event_type, tx_hash,

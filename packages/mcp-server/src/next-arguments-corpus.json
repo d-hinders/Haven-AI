@@ -209,6 +209,13 @@
       "arguments": {}
     },
     {
+      "site": "plain-http-x402.ts report outcome: call_failed, settlement not verified",
+      "tool": "haven_get_payment_status",
+      "arguments": {
+        "payment_id": "pay_1"
+      }
+    },
+    {
       "site": "plain-http-x402.ts report outcome: erc7710 accepted (report settlement evidence)",
       "tool": "haven_report_settlement_evidence",
       "arguments": {

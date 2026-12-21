@@ -600,6 +600,56 @@ await haven.reportX402MerchantOutcome({
 })
 ```
 
+There is a third outcome, `call_failed`, for one answer the status alone cannot
+decide: a `200` whose body says the payment settled and the call it paid for
+was not delivered (a merchant kit proxy's `upstream_failed_after_settlement`
+and its siblings). Classify the answer FIRST, before the `accepted` report in
+the snippet above: once a merchant response is recorded for a payment, Haven
+refuses `call_failed` for it. Then report the settlement hash, and then the
+outcome with the merchant's body:
+
+```ts
+import { merchantCallFailedAfterSettlementFor } from '@haven_ai/sdk'
+
+const failed = merchantCallFailedAfterSettlementFor(response.status, merchantBody)
+if (failed) {
+  // Haven verifies the settlement on-chain; the header is its proof. Never
+  // report the payment's OWN transaction this way: that post records a
+  // merchant response, and Haven then refuses `call_failed` for good.
+  // A payment with no transaction yet (a pending erc7710 payment) is not
+  // reported either: the post would confirm it and record a response.
+  if (status.txHash && failed.settlementTxHash !== status.txHash.toLowerCase()) {
+    await haven.reportSettlementEvidence(status.paymentId, failed.settlementTxHash, {
+      paymentHeader: receipt.paymentHeader!,
+    })
+  }
+  await haven.reportX402MerchantOutcome({
+    paymentId: status.paymentId,
+    outcome: 'call_failed',
+    merchantStatus: response.status,
+    merchantBody,
+  })
+}
+```
+
+Haven records it only for a payment whose settlement it has verified, and
+answers 409 `merchant_settlement_not_verified` otherwise. The payment then
+shows as needing attention, the money being with the merchant, and
+`getPaymentStatus()` answers `nextAction: stop_and_tell_user`: there is nothing
+to sweep, and paying again would pay twice. `HavenClient.fetch()` and
+`payX402Quote()` do this themselves for a request they pay, and it can add up
+to about 7 seconds to such a request while Haven is asked again for a
+settlement it cannot see yet. When Haven still does not record the event they
+write nothing in its place. The payment then reads as confirmed, with no
+`delivered`. Haven's backend has a settlement check on a two-minute tick that
+records such a settlement, and once it has, the payment stays that way. If no
+settlement is recorded after fifteen minutes the status reads
+`funded_but_unsettled` with `retry_original_x402_request`. A resume then cannot
+pay twice. With the delegate's funds gone the SDK refuses before contacting the
+merchant (`X402AlreadySettledError`). Otherwise it re-signs the same nonce,
+which a merchant kit proxy refuses with 402 `payment_mismatch`, and the SDK
+records that as a rejected retry.
+
 A `rejected` report writes the same open `merchant_retry_rejected_after_payment`
 reconciliation event the built-in retry writes, so the next
 `getPaymentStatus()` answers `phase: funded_but_unsettled` /

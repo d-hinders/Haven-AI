@@ -2586,10 +2586,16 @@ answer alone. When Haven does not record it (the settlement could not be
 verified in the SDK's retry window, or the event's own post failed), the SDK
 writes nothing in its place (owner decision 5 on #5199, 2026-12-21). The
 accepted record would say delivered, and once written it makes the event
-unrecordable. With no record the payment reads as confirmed and not delivered,
-and the event can still be recorded later. A later resume cannot pay the
-merchant twice: it re-signs the nonce derived from the payment id, which the
-merchant has already used. Such a request takes up to about 7 seconds longer,
+unrecordable. With no record the payment reads as confirmed, with no
+`delivered`, and the event can still be recorded later. That holds while a
+settlement gets recorded for it: the backend's settlement sweep, which runs on
+a two-minute tick, attributes the merchant's transfer by the payment's derived
+nonce. If none is recorded after the fifteen-minute grace window, the status
+reads `funded_but_unsettled` / `retry_original_x402_request`, which is false
+for such a payment. A resume then cannot pay the merchant twice: it re-signs
+the nonce derived from the payment id, which the merchant has already used,
+and the kit answers its settled answer again. Whether the sweep runs in a given
+deployment was read from the code, not observed. Such a request takes up to about 7 seconds longer,
 while the settlement report is retried. On the hosted path the agent reports the same thing itself,
 with `haven_report_x402_outcome` and outcome `call_failed`.
 `payment_in_flight`, `payment_already_delivered` and

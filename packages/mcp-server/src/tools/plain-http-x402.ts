@@ -280,10 +280,10 @@ function callFailedSettlementRefusal(
     evidence === null
       ? 'No settlement evidence that Haven could check came with this call: pass payment_response (the raw PAYMENT-RESPONSE header) or settlement_tx_hash, and payment_header (the header you retried the merchant with).'
       : evidence.outcome === 'retryable'
-        ? "Haven could not see the merchant's settlement transaction yet. This is usually a matter of seconds: call this tool again with the same arguments."
+        ? "Haven could not see the merchant's settlement transaction yet. This is usually a matter of seconds: call this tool again with the same arguments. The status read named here shows merchant_settlement_recorded once Haven has it."
         : evidence.code === SETTLEMENT_PROOF_HEADER_MISSING_CODE
           ? 'The settlement was not recorded because payment_header was missing: call this tool again with payment_header set to the exact header you retried the merchant with.'
-          : 'The settlement hash did not verify against this payment on-chain, so it was not recorded.'
+          : `Haven refused the settlement evidence, so it was not recorded${evidence.refusal_reason ? ` (${evidence.refusal_reason})` : ''}.`
   return new HostedToolError({
     code: 'CALL_FAILED_SETTLEMENT_NOT_VERIFIED',
     message:

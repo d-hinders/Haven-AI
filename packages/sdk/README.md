@@ -613,10 +613,14 @@ import { merchantCallFailedAfterSettlementFor } from '@haven_ai/sdk'
 
 const failed = merchantCallFailedAfterSettlementFor(response.status, merchantBody)
 if (failed) {
-  // Haven verifies the settlement on-chain; the header is its proof.
-  await haven.reportSettlementEvidence(status.paymentId, failed.settlementTxHash, {
-    paymentHeader: receipt.paymentHeader!,
-  })
+  // Haven verifies the settlement on-chain; the header is its proof. Never
+  // report the payment's OWN transaction this way: that post records a
+  // merchant response, and Haven then refuses `call_failed` for good.
+  if (failed.settlementTxHash !== status.txHash?.toLowerCase()) {
+    await haven.reportSettlementEvidence(status.paymentId, failed.settlementTxHash, {
+      paymentHeader: receipt.paymentHeader!,
+    })
+  }
   await haven.reportX402MerchantOutcome({
     paymentId: status.paymentId,
     outcome: 'call_failed',
@@ -634,8 +638,13 @@ to sweep, and paying again would pay twice. `HavenClient.fetch()` and
 `payX402Quote()` do this themselves for a request they pay, and it can add up
 to about 7 seconds to such a request while Haven is asked again for a
 settlement it cannot see yet. When Haven still does not record the event they
-write nothing in its place: the payment then reads as confirmed and not
-delivered.
+write nothing in its place. The payment then reads as confirmed, with no
+`delivered`. Haven's own settlement check, which runs in the background,
+normally records the settlement within minutes, and the payment stays that
+way. If no settlement is recorded after fifteen minutes the status reads
+`funded_but_unsettled` with `retry_original_x402_request`. A resume then
+re-signs the same payment, which the merchant has already used, so it cannot
+pay twice; a merchant kit proxy answers its settled answer again.
 
 A `rejected` report writes the same open `merchant_retry_rejected_after_payment`
 reconciliation event the built-in retry writes, so the next

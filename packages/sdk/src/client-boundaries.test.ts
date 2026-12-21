@@ -516,6 +516,8 @@ describe('HavenClient structural boundary', () => {
       'HavenUserOpBindingError', // #3271
       'HavenZeroSettlementHashError',
       'INSECURE_RETRY_TARGET_CODE', // #3097
+      'MAX_SETTLED_CALL_RETRIES', // #5199
+      'MAX_SETTLED_CALL_WAIT_SECONDS', // #5199
       'MAX_TASK_BUDGET_TTL_SECONDS', // #3329
       'MERCHANT_CALL_FAILED_ERRORS', // #5199
       'MERCHANT_CALL_FAILED_STATUS', // #5199
@@ -523,6 +525,7 @@ describe('HavenClient structural boundary', () => {
       'MERCHANT_DISCOVERY_PATHS',
       'MERCHANT_EGRESS_REFUSED_CODE', // #3747
       'MERCHANT_EGRESS_RESPONSE_CAP_CODE', // #3747
+      'MERCHANT_SETTLED_NOT_FAILED_ERRORS', // #5199
       'MerchantEgressRefusedError', // #3747
       'MerchantEgressResponseCapError', // #3747
       'MerchantTimeoutError',
@@ -536,6 +539,7 @@ describe('HavenClient structural boundary', () => {
       'SDK_CLIENT_IDENTITY', // #3303
       'SDK_VERSION', // #3303
       'SIGNER_UPDATE_FALLBACK',
+      'SIGN_IN_WITH_X_HEADER', // #5199
       'SKILL_FOLDER_NAME',
       'SWEEP_BASE_CHAIN_ID',
       'SWEEP_BASE_SEPOLIA_CHAIN_ID',
@@ -624,6 +628,7 @@ describe('HavenClient structural boundary', () => {
       'merchantCheckRefusalBeforePayment',
       'merchantCheckRefusalFor',
       'merchantCheckRefusalMeaning',
+      'merchantSettledAnswerFor', // #5199
       'narrowX402PaymentRequiredToChain', // #5205
       'normalizePaymentRequired',
       'packedUserOperationHash', // #3271
@@ -648,6 +653,7 @@ describe('HavenClient structural boundary', () => {
       'resolveTokenBySymbol', // #3410
       'resolveTokenFromAddress',
       'resolveX402RetryTarget', // #3097
+      'retrySettledCall', // #5199
       'sameUrl',
       'selectErc7710PaymentOption',
       'selectPaymentOption',
@@ -756,6 +762,8 @@ describe('HavenClient structural boundary', () => {
       'MerchantEgressRefusalReason', // #3747
       'MerchantEgressTimeouts', // #3747
       'MerchantEgressUse', // #3747
+      'MerchantSettledAnswer', // #5199
+      'MerchantSettledAnswerCode', // #5199
       'NextStep', // #3101
       'NextStepArguments', // #3101
       'NextStepHandoff', // #3101
@@ -789,6 +797,9 @@ describe('HavenClient structural boundary', () => {
       'ReceiptVerification',
       'ResumeAuthorizedX402Input',
       'ResumeX402PaymentInput',
+      'SettledCallRetryInput', // #5199
+      'SettledCallRetryResult', // #5199
+      'SettledCallRetryStop', // #5199
       'SettlementChildExpectation', // #3283
       'SharedToolKey',
       'SignData',

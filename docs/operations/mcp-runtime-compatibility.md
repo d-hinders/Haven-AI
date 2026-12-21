@@ -113,10 +113,18 @@ last-verified: "2026-11-26"
 > the answer's challenge. The SDK signs that proof itself, with the delegate
 > key, for the https URL it just paid and for no other origin. This is a
 > signature the SDK did not make before. It moves no money, and no new consent
-> is asked (owner decision 2 on #5199). The tools return what they returned:
-> the merchant's answer, which is now the delivered one when a retry delivers.
-> Such a call can take longer: up to two more requests to the merchant, and a
-> wait of at most 15 seconds when the merchant is at capacity.
+> is asked (owner decision 2 on #5199). Two gates stand before it: Haven must
+> have recorded the failed call, which needs a settlement it verified; and the
+> challenge must be exactly what a merchant kit proxy issues (six fields and
+> the chain, a `uri` equal to the origin and path just paid, a bounded
+> alphanumeric nonce, plain UTC timestamps). The tools return what they
+> returned: the merchant's answer, which is now the delivered one when a retry
+> delivers and otherwise the same 200 as before. A retry's own answer is never
+> returned, so a paid request never comes back as a refusal because of a
+> retry. Such a call can take longer: up to two more requests to the merchant,
+> and a wait of at most 15 seconds before each when the merchant is at
+> capacity, so up to 30 seconds, on top of the settlement report's own retries
+> of about 7 seconds.
 >
 > **The hosted tools.** No tool, argument or schema changes. The answer of a
 > recorded `call_failed` outcome gains guidance in its `reason`: sign the

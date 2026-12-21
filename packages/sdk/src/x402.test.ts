@@ -3114,6 +3114,10 @@ describe('#5199 — a paid request the merchant took and then failed is not reco
     expect(proof).toMatchObject({ domain: new URL(paymentRequired.resource.url).host, nonce: 'nonce0001abcdef', address: delegateAddress })
     expect((calls[2]![1] as RequestInit).method).toBe((calls[1]![1] as RequestInit).method)
     expect((calls[2]![1] as RequestInit).body).toBe((calls[1]![1] as RequestInit).body)
+    // The same request: every header the paid request carried is on the retry, unchanged.
+    const paidHeaders = [...paid.entries()]
+    expect(paidHeaders.length).toBeGreaterThan(1)
+    for (const [name, value] of paidHeaders) expect(retry.get(name)).toBe(value)
 
     // No second payment: exactly one x402 payment was created.
     expect(paymentsCreated(fetchMock)).toBe(1)

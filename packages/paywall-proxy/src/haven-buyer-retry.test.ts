@@ -141,19 +141,17 @@ describe('#5199: Haven\'s buyer retries a settled payment whose call failed, aga
     expect(h.upstream.seen).toHaveLength(1)
   })
 
-  it('presented on another path of the same host, the proxy forwards nothing and uses no forward; the retry ends without a delivery', async () => {
-    // The SDK binds the proof to the HOST it paid (owner decision 2), and its
-    // own paid request always re-sends the URL it paid. A caller that sends
-    // elsewhere is stopped by the proxy, which binds the payment to its path.
+  it('asked to retry on another path of the same host, the SDK signs nothing: the challenge names the path that was paid', async () => {
+    // The unattended path signs only a challenge whose uri is exactly the URL
+    // it paid. The proxy's challenge names the paid path, so a caller that
+    // points the retry elsewhere gets no proof and sends nothing.
     h = await startHarness({ products: [ITEM], upstream: { status: 503 }, env: { PUBLIC_BASE_URL: PUBLIC } })
     const buyer = newBuyer()
     const paid = await payAndFail(buyer)
     h.upstream.behaviour.status = 200
-    const { result } = retry(buyer, paid, { url: `${PUBLIC}/v1/items/2`, sendPath: '/v1/items/2' })
-    const outcome = await result
-    // First the proxy asks for a proof for THIS path (the one signed was for the paid path); given
-    // one, it says the payment belongs to another path. Both use a retry and neither a forward.
-    expect(outcome).toMatchObject({ outcome: 'not_delivered', stop: 'merchant_stopped', code: 'payment_bound_to_other_path', retries: 2 })
+    const { result, sent } = retry(buyer, paid, { url: `${PUBLIC}/v1/items/2`, sendPath: '/v1/items/2' })
+    expect(await result).toMatchObject({ outcome: 'not_delivered', stop: 'challenge_refused', retries: 0 })
+    expect(sent).toEqual([])
     expect(h.upstream.seen).toHaveLength(1)
     expect(h.facilitator.settleCalls).toBe(1)
     // The payment still has both forwards left for its own path.
@@ -161,6 +159,24 @@ describe('#5199: Haven\'s buyer retries a settled payment whose call failed, aga
     expect(own).toMatchObject({ outcome: 'delivered' })
     expect(h.upstream.seen).toHaveLength(2)
     expect(h.upstream.seen[1]!.url).toBe(PATH)
+  })
+
+  it('a hand-made proof for another path is stopped by the proxy, which binds the payment to its path', async () => {
+    // What the SDK will not do, done by hand with the harness's own signer: the
+    // proxy asks for a proof for that path, and given one says the payment
+    // belongs elsewhere. Nothing is forwarded and no forward is used.
+    h = await startHarness({ products: [ITEM], upstream: { status: 503 }, env: { PUBLIC_BASE_URL: PUBLIC } })
+    const buyer = newBuyer()
+    const paid = await payAndFail(buyer)
+    h.upstream.behaviour.status = 200
+    const other = `${PUBLIC}/v1/items/2`
+    const asked = await fetch(`${h.base}/v1/items/2`, { headers: { 'payment-signature': paid.header } })
+    const askedBody = (await asked.json()) as Record<string, any>
+    expect(askedBody.error).toBe('payment_retry_needs_proof')
+    const proof = await buyer.signIn(askedBody.sign_in_with_x, other)
+    const refused = await fetch(`${h.base}/v1/items/2`, { headers: { 'payment-signature': paid.header, 'sign-in-with-x': proof } })
+    expect(((await refused.json()) as { error: string }).error).toBe('payment_bound_to_other_path')
+    expect(h.upstream.seen).toHaveLength(1)
   })
 
   it('a proof from a key that is not the payer\'s gets payment_retry_needs_proof, which is retried with the new challenge and then capped', async () => {

@@ -2588,9 +2588,15 @@ carries a challenge, it presents the same payment again, in the same call:
   settlement transaction. At most two retries, and at most two signatures,
   whatever `forwards_left` the answer claims; the cap is per paid request. The
   same request to the same URL, through the same send path as the paid request.
-  The sign-in signed is the bare one: a challenge carrying `statement`,
-  `resources`, `requestId` or `notBefore` is refused on this unattended path
-  (the signer's tool, where an agent asks, still accepts them).
+  The sign-in signed is exactly the challenge this proxy issues. An
+  allow-list, checked before the validator: six fields and the chain, no
+  others; a `uri` that is exactly the origin and path of the URL just paid; a
+  nonce of 8 to 64 letters and digits; `issuedAt` and `expirationTime` as plain
+  UTC timestamps. The validator alone accepts any single-line URI of the right
+  origin, any string `Date.parse` reads and a nonce of any length, which on a
+  path with no one looking is room for a merchant's own words. The signer's
+  tool, where an agent asks for the signature, keeps the validator's wider
+  grammar.
 - **Where it stops, by name.** `payment_exhausted`,
   `bad_request_after_settlement`, `sell_check_refused`,
   `sell_check_rate_limited`, `payment_bound_to_other_path` and

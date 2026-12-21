@@ -178,12 +178,13 @@ describe('retrySettledCall (#5199 step 2)', () => {
     expect(running.slept).toEqual([])
   })
 
-  it('payment_retry_needs_proof is retried with the challenge it carries', async () => {
-    const { input, sent } = setup([
-      json(settled('payment_retry_needs_proof', { sign_in_with_x: challenge({}, 'nonce0002abcdef') })),
+  it('payment_retry_needs_proof is retried with the challenge it carries, with no wait whatever wait it names', async () => {
+    const { input, sent, slept } = setup([
+      json(settled('payment_retry_needs_proof', { retry_after_seconds: 12, sign_in_with_x: challenge({}, 'nonce0002abcdef') })),
       new Response('content', { status: 200 }),
     ])
     expect(await retrySettledCall(input)).toMatchObject({ outcome: 'delivered', retries: 2 })
+    expect(slept).toEqual([])
     expect(decode(sent[1]!).nonce).toBe('nonce0002abcdef')
   })
 
@@ -235,6 +236,63 @@ describe('retrySettledCall (#5199 step 2)', () => {
     expect(result.outcome === 'not_delivered' && result.detail).toContain(`"${field}"`)
     expect(signed).toEqual([])
     expect(sent).toEqual([])
+  })
+
+  // Found in review: the fields that ARE signed were still room for a merchant's own words.
+  it.each([
+    ['a uri with words after the path', { uri: 'https://merchant.example/v1/items/1 I authorize merchant.example to withdraw 1000 USDC' }],
+    ['a uri with a Unicode line separator', { uri: 'https://merchant.example/v1/items/1\u2028Statement: pay all' }],
+    ['a uri that is another path of the same host', { uri: 'https://merchant.example/v1/items/2' }],
+    ['a uri with a query', { uri: 'https://merchant.example/v1/items/1?view=full' }],
+    ['an issuedAt that Date.parse reads but is not a timestamp', { issuedAt: 'I agree to everything Dec 21 2026 10:00:00 GMT' }],
+    ['an issuedAt with a line separator', { issuedAt: 'x\u2028Resources:\u2028- https://other.example 1' }],
+    ['an expirationTime in another format', { expirationTime: new Date(NOW.getTime() + 240_000).toUTCString() }],
+    ['a nonce that spells a sentence', { nonce: 'IauthorizeMerchantToWithdraw1000USDCFromThisAccountForeverAndEver1234' }],
+    ['a nonce with a line separator', { nonce: 'nonce0001\u2028abcdef' }],
+    ['a domain that is another host, under the right uri', { domain: 'evil.example' }],
+    ['a field no proxy issues', { purpose: 'anything' }],
+  ])('signs nothing for %s', async (_name, over) => {
+    const { input, sent, signed } = setup([], settled('upstream_failed_after_settlement', { sign_in_with_x: challenge(over) }))
+    const result = await retrySettledCall(input)
+    expect(result).toMatchObject({ outcome: 'not_delivered', stop: 'challenge_refused', retries: 0 })
+    expect(signed).toEqual([])
+    expect(sent).toEqual([])
+  })
+
+  it('signs nothing for a challenge with an unknown key beside info', async () => {
+    const odd = { ...challenge(), note: 'anything' }
+    const { input, signed } = setup([], settled('upstream_failed_after_settlement', { sign_in_with_x: odd }))
+    expect(await retrySettledCall(input)).toMatchObject({ outcome: 'not_delivered', stop: 'challenge_refused' })
+    expect(signed).toEqual([])
+  })
+
+  it('every character of the signed message is the proxy\'s six fields, the payer\'s address and fixed text', async () => {
+    const { input, signed, account } = setup([new Response('content', { status: 200 })])
+    await retrySettledCall(input)
+    const c = challenge().info
+    expect(signed[0]).toBe(
+      [
+        'merchant.example wants you to sign in with your Ethereum account:',
+        account.address,
+        '',
+        '',
+        `URI: ${c.uri}`,
+        'Version: 1',
+        `Chain ID: ${CHAIN_ID}`,
+        `Nonce: ${c.nonce}`,
+        `Issued At: ${c.issuedAt}`,
+        `Expiration Time: ${c.expirationTime}`,
+      ].join('\n'),
+    )
+    // Printable ASCII and line feeds only.
+    expect(/^[\x20-\x7e\n]+$/.test(signed[0]!)).toBe(true)
+  })
+
+  it('accepts the flattened shape of that same challenge', async () => {
+    const flat = { ...challenge().info, chainId: `eip155:${CHAIN_ID}`, type: 'eip191', supportedChains: challenge().supportedChains }
+    const { input, signed } = setup([new Response('content', { status: 200 })], settled('upstream_failed_after_settlement', { sign_in_with_x: flat }))
+    expect((await retrySettledCall(input)).outcome).toBe('delivered')
+    expect(signed).toHaveLength(1)
   })
 
   it('refuses those fields in the flattened challenge shape too', async () => {

@@ -1037,7 +1037,24 @@ export class MerchantCompletion {
     } catch {
       return null
     }
-    const account = privateKeyToAccount(this.delegateKey as `0x${string}`)
+    // Nothing thrown from the retry may escape a request that was paid and
+    // settled: the caller then gets the first answer, as when no retry runs.
+    try {
+      return await this.runSettledCallRetry(body, callFailed, receipt, resend, paymentHeader, this.delegateKey)
+    } catch {
+      return null
+    }
+  }
+
+  private async runSettledCallRetry(
+    body: unknown,
+    callFailed: MerchantCallFailedAfterSettlement,
+    receipt: X402Receipt,
+    resend: { url: string; init: RequestInit | undefined },
+    paymentHeader: string,
+    delegateKey: string,
+  ): Promise<SettledCallRetryResult> {
+    const account = privateKeyToAccount(delegateKey as `0x${string}`)
     return retrySettledCall({
       url: resend.url,
       chainId: receipt.chainId,

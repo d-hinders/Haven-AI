@@ -666,10 +666,18 @@ did not deliver is never returned, so a non-2xx can never come back from a
 request that was paid. `retrySettledCall` is exported for a caller that sends
 its own paid request and holds the key.
 
-The sign-in it signs is the bare one: a challenge that carries a `statement`,
-`resources`, a `requestId` or a `notBefore` is not signed on this path. It does
-not retry a payment whose settle outcome was unknown (a `503`), and it does not
-retry in a later call. The signature is a sign-in message and moves no money.
+The sign-in it signs is exactly a merchant kit proxy's challenge and nothing
+else. The challenge may carry six fields (`domain`, `uri`, `version`, `nonce`,
+`issuedAt`, `expirationTime`) and its chain; anything more is refused. The
+`uri` must be exactly the origin and path of the URL just paid, the nonce 8 to
+64 letters and digits, and the two times plain UTC timestamps. So no word of
+the merchant's own choosing reaches the signed message.
+
+It does not retry a payment whose settle outcome was unknown (a `503`). It
+does not go looking for failed calls later. A second call with the same
+idempotency key presents the cached payment again, and is treated like the
+first: up to two more retries. The signature is a sign-in message and moves no
+money.
 
 A `rejected` report writes the same open `merchant_retry_rejected_after_payment`
 reconciliation event the built-in retry writes, so the next

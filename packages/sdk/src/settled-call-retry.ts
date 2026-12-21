@@ -107,15 +107,57 @@ function challengeOf(body: unknown): unknown {
   return (body as { sign_in_with_x?: unknown }).sign_in_with_x
 }
 
-/** The fields of a challenge the unattended path refuses to sign, wherever the challenge keeps its info. */
-const UNATTENDED_REFUSED_FIELDS = ['statement', 'resources', 'requestId', 'notBefore'] as const
+/**
+ * The whole of what an unattended sign-in may carry: the six fields of
+ * `buildSiwxChallenge` in `packages/paywall-proxy/src/siwx.ts`, plus the two a
+ * flattened challenge adds for its chain.
+ */
+const UNATTENDED_INFO_FIELDS: readonly string[] = ['domain', 'uri', 'version', 'nonce', 'issuedAt', 'expirationTime', 'chainId', 'type']
+const UNATTENDED_WRAPPER_FIELDS: readonly string[] = ['info', 'supportedChains', 'schema']
+/** The proxy's nonce is 32 hex characters; this allows any alphanumeric one of a bounded length. */
+const UNATTENDED_NONCE = /^[A-Za-z0-9]{8,64}$/
+/** A UTC timestamp as `Date.prototype.toISOString` writes it, with or without milliseconds. Nothing else parses as one. */
+const UNATTENDED_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/
 
-function unattendedExtrasOf(challenge: unknown): string | null {
-  if (typeof challenge !== 'object' || challenge === null || Array.isArray(challenge)) return null
+/**
+ * Why this challenge is not one the unattended path signs, or `null` when it
+ * is. Stricter than `siwx.ts` on purpose: that validator accepts any single-line
+ * URI of the right origin, any string `Date.parse` reads and a nonce of any
+ * length, each of which is room for a merchant's own words in a message signed
+ * with no one looking.
+ */
+function unattendedChallengeProblem(challenge: unknown, url: string): string | null {
+  if (typeof challenge !== 'object' || challenge === null || Array.isArray(challenge)) return 'the challenge is not an object'
   const outer = challenge as Record<string, unknown>
-  const info = typeof outer.info === 'object' && outer.info !== null && !Array.isArray(outer.info) ? (outer.info as Record<string, unknown>) : {}
-  for (const field of UNATTENDED_REFUSED_FIELDS) {
-    if (outer[field] !== undefined || info[field] !== undefined) return field
+  const wrapped = typeof outer.info === 'object' && outer.info !== null && !Array.isArray(outer.info)
+  if ('info' in outer && !wrapped) return 'the challenge\'s info is not an object'
+  const info = wrapped ? (outer.info as Record<string, unknown>) : outer
+  const allowedOuter = wrapped ? UNATTENDED_WRAPPER_FIELDS : [...UNATTENDED_INFO_FIELDS, 'supportedChains', 'schema']
+  for (const key of Object.keys(outer)) {
+    if (!allowedOuter.includes(key)) return `the challenge carries "${key}", which an unattended sign-in never signs`
+  }
+  if (wrapped) {
+    for (const key of Object.keys(info)) {
+      if (!UNATTENDED_INFO_FIELDS.includes(key)) return `the challenge carries "${key}", which an unattended sign-in never signs`
+    }
+  }
+  let paid: URL
+  try {
+    paid = new URL(url)
+  } catch {
+    return 'the URL just paid is not a valid absolute URL'
+  }
+  if (info.uri !== `${paid.origin}${paid.pathname}`) {
+    return 'the challenge\'s uri is not exactly the origin and path of the URL just paid'
+  }
+  if (typeof info.nonce !== 'string' || !UNATTENDED_NONCE.test(info.nonce)) {
+    return 'the challenge\'s nonce is not 8 to 64 letters and digits'
+  }
+  for (const field of ['issuedAt', 'expirationTime'] as const) {
+    const value = info[field]
+    if (typeof value !== 'string' || !UNATTENDED_TIMESTAMP.test(value)) {
+      return `the challenge\'s ${field} is not a plain UTC timestamp`
+    }
   }
   return null
 }
@@ -154,22 +196,14 @@ export async function retrySettledCall(input: SettledCallRetryInput): Promise<Se
     }
     const challenge = challengeOf(body)
     if (challenge === undefined) return { outcome: 'not_delivered', stop: 'no_challenge', code, response: last, retries }
-    // This path signs unattended, so it signs the bare sign-in and nothing a
-    // merchant can add to it: free text (`statement`), other sites
-    // (`resources`), an opaque id (`requestId`) or a start time (`notBefore`).
-    // A merchant kit proxy's challenge carries none of them, and its proof
-    // check refuses a proof that names one. The signer's tool, where an agent
-    // asks for the signature, keeps accepting them.
-    const extra = unattendedExtrasOf(challenge)
-    if (extra !== null) {
-      return {
-        outcome: 'not_delivered',
-        stop: 'challenge_refused',
-        code,
-        response: last,
-        retries,
-        detail: `the challenge carries "${extra}", which an unattended sign-in never signs`,
-      }
+    // This path signs unattended, so it signs exactly the challenge a merchant
+    // kit proxy issues and nothing a merchant can add to or hide in one. That
+    // is an allow-list of fields with a strict shape each, checked here before
+    // `siwx.ts` validates and composes. The signer's tool, where an agent asks
+    // for the signature, keeps `siwx.ts`'s wider grammar.
+    const problem = unattendedChallengeProblem(challenge, input.url)
+    if (problem !== null) {
+      return { outcome: 'not_delivered', stop: 'challenge_refused', code, response: last, retries, detail: problem }
     }
 
     // Validated against the URL just paid, before anything is signed.

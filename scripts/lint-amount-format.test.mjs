@@ -89,6 +89,12 @@ test('#5243: a marker must directly follow its comment opener', () => {
   assert.deepEqual(counts(`a.toFixed(2) // amount-format: ${reason}\nb.toFixed(2)`), {})
   // A fake marker in a string before a real trailing one does not hide it.
   assert.deepEqual(counts(`f('amount-format: x').toFixed(2) // amount-format: ${reason}`), {})
+  // The reason is read after the FIRST opener-plus-marker match, never after
+  // the first bare marker text: a long fake reason in a string must not lend
+  // its length to a short real marker, which is still malformed.
+  const shortReal = scanSource(`f('amount-format: a long fake reason inside a string').toFixed(2) // amount-format: short`)
+  assert.deepEqual(shortReal.malformed, [{ line: 1, reason: 'short' }])
+  assert.deepEqual(shortReal.counts, { '.toFixed(': 1 })
 })
 
 test('an option key is NOT counted as a type member, a property read or a variable', () => {

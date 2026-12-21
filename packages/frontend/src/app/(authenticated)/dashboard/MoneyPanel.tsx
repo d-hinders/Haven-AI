@@ -43,7 +43,7 @@ import { Amount } from '@/components/haven'
 import { BalanceFreshnessIndicator } from '@/components/haven'
 import PasskeyOtherDeviceNotice from '@/components/PasskeyOtherDeviceNotice'
 import { PageHeader } from '@haven_ai/ui/PageHeader'
-import { formatFiat, currencyLocale, SUB_CENT_THRESHOLD } from '@/lib/format'
+import { formatFiat, formatFiatDisplay, fiatDecimals, currencyLocale, SUB_CENT_THRESHOLD } from '@/lib/format'
 import { UNPRICED_TOTALS_NOTE } from '@/lib/money-flow-tally'
 import {
   buildDashboardSummary,
@@ -81,7 +81,9 @@ function formatPercent(value: number, currency: 'USD' | 'EUR' | 'SEK'): string {
 
 function formatSignedCurrency(value: number, currency: 'USD' | 'EUR' | 'SEK'): string {
   const sign = value > 0 ? '+' : value < 0 ? '-' : ''
-  return `${sign}${formatFiat(Math.abs(value), currency)}`
+  // #5194: per value through the shared formatter, so a change under half a
+  // cent reads `+$0.0030` and not `+$0.00`.
+  return `${sign}${formatFiatDisplay(Math.abs(value), currency)}`
 }
 
 /**
@@ -372,6 +374,14 @@ export default function MoneyPanel({
   // periods and rank moves), then everything else (other agents, agents
   // since removed) in one neutral segment, as shares of what the list
   // itself adds up to.
+  // #5194: the rows below are one column (right-aligned figures), so they
+  // decide together over the rows rendered: four decimals on every row when
+  // any of them is under half a cent. The headline above is standalone.
+  const rowDecimals = fiatDecimals([
+    ...topAgents.map((row) => row.value),
+    ...(otherAgentCount > 0 ? [otherAgentValue] : []),
+    ...(showUnattributed ? [unattributedValue] : []),
+  ])
   const restValue = otherAgentValue + (showUnattributed ? unattributedValue : 0)
   const splitTotal = topAgents.reduce((sum, row) => sum + row.value, 0) + restValue
   const splitSegments =
@@ -459,7 +469,7 @@ export default function MoneyPanel({
                 <span className="min-w-0 truncate">{row.name}</span>
               </dt>
               <dd className="v2-tabular shrink-0">
-                <Amount amount={row.value} currency={currency} approx={row.approx} />
+                <Amount amount={row.value} currency={currency} approx={row.approx} decimals={rowDecimals} />
               </dd>
             </div>
           ))}
@@ -472,7 +482,7 @@ export default function MoneyPanel({
                 </span>
               </dt>
               <dd className="v2-tabular shrink-0">
-                <Amount amount={otherAgentValue} currency={currency} />
+                <Amount amount={otherAgentValue} currency={currency} decimals={rowDecimals} />
               </dd>
             </div>
           ) : null}
@@ -483,7 +493,7 @@ export default function MoneyPanel({
                 <span className="min-w-0 truncate">Agents since removed</span>
               </dt>
               <dd className="v2-tabular shrink-0">
-                <Amount amount={unattributedValue} currency={currency} approx={spendApprox} />
+                <Amount amount={unattributedValue} currency={currency} approx={spendApprox} decimals={rowDecimals} />
               </dd>
             </div>
           ) : null}

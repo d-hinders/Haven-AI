@@ -577,3 +577,192 @@ describe('MoneyPanel — "Since your last visit" (#4709)', () => {
     expect(header.textContent).toContain('No agent payments in the last 7 days.')
   })
 })
+
+/**
+ * The agent rows are one column (#5194): the named agents, "N other agents"
+ * and "Agents since removed" decide their decimals together, four on every
+ * row when any of them is under half a cent. The headline above them is a
+ * standalone figure and stays at two.
+ */
+describe('MoneyPanel — the agent rows under half a cent (#5194)', () => {
+  /** [label, figure] of every row in the split list, in order. */
+  function rows(): Array<[string, string]> {
+    const spending = screen.getByRole('region', { name: 'Spending' })
+    return Array.from(spending.querySelectorAll('dl > div')).map((row) => [
+      row.querySelector('dt')!.textContent ?? '',
+      row.querySelector('dd')!.textContent ?? '',
+    ])
+  }
+
+  /** The 30-day headline figure: the first money figure of the Spending half. */
+  function headline(): string {
+    const spending = screen.getByRole('region', { name: 'Spending' })
+    return spending.querySelector('h2')!.nextElementSibling!.textContent ?? ''
+  }
+
+  it('prints four decimals on every row when one agent is under half a cent, the headline stays two', () => {
+    render(
+      <MoneyPanel
+        {...baseProps}
+        overview={overview({
+          d30NetUsd: 12.5014,
+          agents: [agent('a1', 'Research agent', 12.4983), agent('a2', 'Data-feed agent', 0.0031)],
+        })}
+      />,
+    )
+    expect(rows()).toEqual([
+      ['Research agent', '$12.4983'],
+      ['Data-feed agent', '$0.0031'],
+    ])
+    expect(headline()).toBe('$12.50')
+  })
+
+  it('prints two decimals on every row when no row is under half a cent', () => {
+    render(
+      <MoneyPanel
+        {...baseProps}
+        overview={overview({
+          d30NetUsd: 12.5163,
+          agents: [agent('a1', 'Research agent', 12.4983), agent('a2', 'Data-feed agent', 0.018)],
+        })}
+      />,
+    )
+    expect(rows()).toEqual([
+      ['Research agent', '$12.50'],
+      ['Data-feed agent', '$0.02'],
+    ])
+    expect(headline()).toBe('$12.52')
+  })
+
+  it('carries the four decimals onto "N other agents" and "Agents since removed"', () => {
+    // Five spending agents and a removed agent's 16.79 inside the total: the
+    // third named row is under half a cent, so every row prints four.
+    const agents = [
+      agent('a1', 'Research agent', 20),
+      agent('a2', 'Data-feed agent', 12.4983),
+      agent('a3', 'Ops agent', 0.0031),
+      agent('a4', 'Billing agent', 0.002),
+      agent('a5', 'Support agent', 0.001),
+    ]
+    render(<MoneyPanel {...baseProps} overview={overview({ d30NetUsd: 49.2944, agents })} />)
+    expect(rows()).toEqual([
+      ['Research agent', '$20.0000'],
+      ['Data-feed agent', '$12.4983'],
+      ['Ops agent', '$0.0031'],
+      ['2 other agents', '$0.0030'],
+      ['Agents since removed', '$16.7900'],
+    ])
+    expect(headline()).toBe('$49.29')
+  })
+
+  it('counts the "N other agents" figure in the decision: it alone under half a cent raises every row', () => {
+    const agents = [
+      agent('a1', 'Research agent', 20),
+      agent('a2', 'Data-feed agent', 15),
+      agent('a3', 'Ops agent', 10),
+      agent('a4', 'Billing agent', 0.003),
+    ]
+    render(<MoneyPanel {...baseProps} overview={overview({ d30NetUsd: 45.003, agents })} />)
+    expect(rows()).toEqual([
+      ['Research agent', '$20.0000'],
+      ['Data-feed agent', '$15.0000'],
+      ['Ops agent', '$10.0000'],
+      ['1 other agent', '$0.0030'],
+    ])
+    expect(headline()).toBe('$45.00')
+  })
+
+  it('decides over the rows rendered, not over every agent: folded agents under half a cent do not raise the column', () => {
+    // Each folded agent is under half a cent, but no ROW is: their sum reads
+    // $0.01. Deciding over all agents would print four decimals everywhere.
+    const agents = [
+      agent('a1', 'Research agent', 20),
+      agent('a2', 'Data-feed agent', 15),
+      agent('a3', 'Ops agent', 10),
+      agent('a4', 'Billing agent', 0.004),
+      agent('a5', 'Support agent', 0.004),
+    ]
+    render(<MoneyPanel {...baseProps} overview={overview({ d30NetUsd: 45.008, agents })} />)
+    expect(rows()).toEqual([
+      ['Research agent', '$20.00'],
+      ['Data-feed agent', '$15.00'],
+      ['Ops agent', '$10.00'],
+      ['2 other agents', '$0.01'],
+    ])
+  })
+
+  it('raises an "N other agents" figure that is itself at or above half a cent', () => {
+    // The two folded agents add up to 0.006, which alone would print $0.01:
+    // the named row under half a cent is what raises it to four.
+    const agents = [
+      agent('a1', 'Research agent', 20),
+      agent('a2', 'Data-feed agent', 12.4983),
+      agent('a3', 'Ops agent', 0.004),
+      agent('a4', 'Billing agent', 0.003),
+      agent('a5', 'Support agent', 0.003),
+    ]
+    render(<MoneyPanel {...baseProps} overview={overview({ d30NetUsd: 32.5083, agents })} />)
+    expect(rows()).toEqual([
+      ['Research agent', '$20.0000'],
+      ['Data-feed agent', '$12.4983'],
+      ['Ops agent', '$0.0040'],
+      ['2 other agents', '$0.0060'],
+    ])
+  })
+
+  it('keeps "N other agents" and "Agents since removed" at two when no row is under half a cent', () => {
+    const agents = [
+      agent('a1', 'Research agent', 20),
+      agent('a2', 'Data-feed agent', 15),
+      agent('a3', 'Ops agent', 10),
+      agent('a4', 'Billing agent', 5),
+      agent('a5', 'Support agent', 2),
+    ]
+    render(<MoneyPanel {...baseProps} overview={overview({ d30NetUsd: 68.79, agents })} />)
+    expect(rows()).toEqual([
+      ['Research agent', '$20.00'],
+      ['Data-feed agent', '$15.00'],
+      ['Ops agent', '$10.00'],
+      ['2 other agents', '$7.00'],
+      ['Agents since removed', '$16.79'],
+    ])
+  })
+})
+
+describe('MoneyPanel — the "since yesterday" amount under half a cent (#5194)', () => {
+  function changeLine(changeAmount: number, changePercent: number): string {
+    render(
+      <MoneyPanel
+        {...baseProps}
+        totalFiat={100}
+        changeAvailable
+        changeAmount={changeAmount}
+        changePercent={changePercent}
+        overview={overview({ d30NetUsd: 0, agents: [] })}
+      />,
+    )
+    return screen.getByText(/since yesterday \(UTC\)$/).textContent ?? ''
+  }
+
+  // The percent half is not this rule's: `signDisplay: 'exceptZero'` drops
+  // the sign of a percentage that rounds to 0.00.
+  it('reads a gain under half a cent at four decimals', () => {
+    expect(changeLine(0.003, 0.003)).toBe('+$0.0030 (0.00%) since yesterday (UTC)')
+  })
+
+  it('reads a loss under half a cent at four decimals', () => {
+    expect(changeLine(-0.003, -0.003)).toBe('-$0.0030 (0.00%) since yesterday (UTC)')
+  })
+
+  it('reads "<" for a change under the four-decimal floor', () => {
+    expect(changeLine(0.00002, 0)).toBe('+<$0.0001 (0.00%) since yesterday (UTC)')
+  })
+
+  it('keeps no change at "$0.00" with no sign', () => {
+    expect(changeLine(0, 0)).toBe('$0.00 (0.00%) since yesterday (UTC)')
+  })
+
+  it('keeps a change of a cent or more at two decimals', () => {
+    expect(changeLine(12.34, 1.23)).toBe('+$12.34 (+1.23%) since yesterday (UTC)')
+  })
+})

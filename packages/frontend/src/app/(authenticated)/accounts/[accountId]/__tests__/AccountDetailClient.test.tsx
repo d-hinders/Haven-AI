@@ -513,6 +513,52 @@ describe('AccountDetailClient', () => {
       })
     })
 
+    // #5194: each Holdings value is a secondary line under its own token,
+    // not a column, so it decides per value: a holding under half a cent
+    // reads four decimals and never raises the ones beside it.
+    describe('Holdings values under half a cent (#5194)', () => {
+      function holdingsWith(values: number[]) {
+        const symbols = ['USDC', 'ETH', 'DAI']
+        mockUsePortfolio.mockReturnValue({
+          totalUsd: values.reduce((sum, value) => sum + value, 0),
+          totalEur: 0,
+          totalSek: 0,
+          breakdown: values.map((value, index) => ({
+            symbol: symbols[index],
+            balance: '1000000',
+            formatted: '1.00',
+            usdValue: value,
+            eurValue: value,
+            sekValue: value,
+          })),
+          loading: false,
+          error: null,
+          refetch: vi.fn(),
+        })
+        render(<AccountDetailClient />)
+        const section = screen.getByRole('region', { name: 'Holdings' })
+        /** symbol → its value line, the first paragraph of the token's row. */
+        return Object.fromEntries(
+          Array.from(section.querySelectorAll('li')).map((li) => [
+            li.querySelector('span.truncate')?.textContent ?? '',
+            li.querySelector('p')?.textContent ?? null,
+          ]),
+        )
+      }
+
+      it('prints each value on its own count: two beside four', () => {
+        expect(holdingsWith([1234.5612, 0.0031])).toEqual({ USDC: '$1,234.56', ETH: '$0.0031' })
+      })
+
+      it('reads "<" for a value under the four-decimal floor, the others still at two', () => {
+        expect(holdingsWith([12.4983, 0.00002, 0.018])).toEqual({ USDC: '$12.50', ETH: '<$0.0001', DAI: '$0.02' })
+      })
+
+      it('prints two decimals when no value is under half a cent', () => {
+        expect(holdingsWith([1234.5612, 0.018])).toEqual({ USDC: '$1,234.56', ETH: '$0.02' })
+      })
+    })
+
     it('the Security & details tab carries ONE heading and no intro sentence (#4474)', () => {
       tabParam = 'security'
       render(<AccountDetailClient />)

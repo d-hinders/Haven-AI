@@ -119,7 +119,7 @@ import { getExplorerUrlOrNull, resolveChainOrNull, DEFAULT_CHAIN_ID } from '@/li
 // #3127 (finding 6): the shared formatter — this page's inline copy was the
 // third drift site that let /accounts render `kr13,000.50` while this page
 // rendered `13 000,50 kr` for the same figure.
-import { formatFiat, formatLongDate, truncate, timeAgo } from '@/lib/format'
+import { formatFiat, formatFiatDisplay, formatLongDate, truncate, timeAgo } from '@/lib/format'
 import { isTestnetChain } from '@/lib/marketplace'
 import { holdingDisplayAmount, holdingRows, holdingRateLine } from '@/lib/account-holdings'
 import { agentSpendSummaryLine } from '@/lib/agent-spend-summary'
@@ -561,7 +561,10 @@ export default function AccountDetailClient() {
                           the mark. */}
                       {row.value !== null ? (
                         <p className="mt-0.5 pl-8 text-sm text-[var(--v2-ink-2)] v2-tabular">
-                          {formatFiat(row.value, currency)}
+                          {/* #5194: per value. A secondary line under its
+                              token, not a column, so one small holding
+                              never forces four decimals on the others. */}
+                          {formatFiatDisplay(row.value, currency)}
                         </p>
                       ) : null}
                       {rateLine ? (

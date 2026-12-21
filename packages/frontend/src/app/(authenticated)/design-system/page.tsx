@@ -86,7 +86,7 @@ import { AGENT_STATUS, SALES_STATUS, type AgentStatus } from '@/lib/payment-stat
 import { formatAnalyticsTick } from '@/lib/analytics-format'
 import { budgetCaption, type BudgetCaptionRow } from '@/lib/budget-caption'
 import type { DashboardBudgetRemaining, DashboardOverview } from '@/lib/dashboard-attention'
-import { formatClockTime, timeAgo, truncate } from '@/lib/format'
+import { fiatDecimals, formatClockTime, timeAgo, truncate } from '@/lib/format'
 import type { DashboardAgentPreview } from '@/types/dashboard'
 import { AgentCard, type AgentCardDashboard } from '@/components/agent-panel/AgentCard'
 import type { Agent } from '@/hooks/useAgents'
@@ -473,6 +473,12 @@ const DS_BALANCE_SUMMARY = `Balance over 7 days: started at ${dsMoney(DS_BALANCE
 /** The rising sample (#4480): the same shape, ending higher than it started,
  *  so the specimen shows the success-green "Net change" as well as the neutral
  *  one. The delta is +$180.00. */
+/** The Amount `decimals` sample (#5194): one value under half a cent, so the column prints four. */
+const DS_AMOUNT_COLUMN = [
+  { name: 'Research agent', value: 12.4983 },
+  { name: 'Data-feed agent', value: 0.0031 },
+]
+
 const DS_BALANCE_RISING_POINTS: AreaPoint[] = [
   { label: 'Mon 1', value: 1120 },
   { label: 'Tue 2', value: 1180 },
@@ -5425,6 +5431,21 @@ export default function DesignSystemPage() {
               <p><Amount amount={0.0049} currency="USD" direction="out" /> <span className="text-xs text-[var(--v2-ink-3)]">— under a cent: exactly 4 decimals in the currency&apos;s own format (2026-10-22, superseding #3897&apos;s &lt;$0.01)</span></p>
               <p><Amount amount={0.00003} currency="SEK" /> <span className="text-xs text-[var(--v2-ink-3)]">— under 0.00005: &quot;&lt;&quot; against the smallest figure the format can show</span></p>
             </div>
+            {/* #5194: a COLUMN of figures decides its decimals once. One
+                value under half a cent, so both rows print four. */}
+            <dl className="mt-4 max-w-xs space-y-1.5 border-t border-[var(--v2-border)] pt-4 text-sm">
+              {DS_AMOUNT_COLUMN.map((row) => (
+                <div key={row.name} className="flex items-baseline justify-between gap-4">
+                  <dt className="text-[var(--v2-ink-2)]">{row.name}</dt>
+                  <dd className="v2-tabular">
+                    <Amount amount={row.value} currency="USD" decimals={fiatDecimals(DS_AMOUNT_COLUMN.map((r) => r.value))} />
+                  </dd>
+                </div>
+              ))}
+            </dl>
+            <p className="mt-2 text-xs text-[var(--v2-ink-3)]">
+              — a column: pass decimals from fiatDecimals over every value, and one figure under half a cent gives every row four
+            </p>
           </Card>
         </div>
       </Section>

@@ -80,6 +80,26 @@ describe('ActivitySection badges only when something is off (#3897)', () => {
   })
 })
 
+describe('ActivitySection — a feed decides per row (#5194)', () => {
+  it('prints a row under half a cent at four decimals beside a row at two', () => {
+    const { container } = renderSection({
+      activity: [
+        group({ approxAmount: '0.0031', approxCurrency: 'USD' }),
+        group({
+          approxAmount: '12.5000',
+          approxCurrency: 'USD',
+          agentId: 'agent-2',
+          latestAt: new Date(Date.now() - 60_000).toISOString(),
+        }),
+      ],
+    })
+    expect(screen.getByText('-$0.0031')).toBeInTheDocument()
+    // A feed is not a column: the row beside it keeps two decimals.
+    expect(screen.getByText('-$12.50')).toBeInTheDocument()
+    expect(container.textContent).not.toContain('12.5000')
+  })
+})
+
 describe('ActivitySection (#3810)', () => {
   it('renders one "×40" row for a group of 40, titled by the merchant site', () => {
     renderSection({ activity: [group({ count: 40, sumAtomic: '500000000' })] })

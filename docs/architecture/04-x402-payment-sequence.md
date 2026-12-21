@@ -1470,7 +1470,44 @@ body, the wrong status, another transaction) posts nothing. When Haven then
 refuses the event, what the evidence post wrote stays: the base evidence row,
 and a verified settlement. The hosted MCP merchant
 path (`completeX402MerchantCall`) does not classify the answer: the kit is an
-HTTP merchant, and that path is unchanged.
+HTTP merchant, and that path is unchanged (#5241 pins this with a test and
+documents it; it is not built).
+
+**What `accepted` may not carry (#5241).** An `accepted` report records the
+payment as delivered, which closes an open event of this type and makes every
+later `call_failed` report refused. So an `accepted` report whose answer is the
+merchant kit's answer about a settled payment that is not a delivery is refused
+before anything is read or written. One predicate decides, in all three layers:
+`merchantAnswerNotADeliveryFor(status, body)` in
+`packages/sdk/src/merchant-call-failed.ts`. It reads a status of 200 and a body
+(the JSON text or the parsed object) without any settlement hash: any of the
+eight failed-call codes with a well-formed `payment.tx_hash`,
+`payment_in_flight`, `payment_used_for_other_product`, or an unknown settled
+wrapper, whatever transaction it names. `payment_already_delivered`, a known
+code with a missing or malformed `payment.tx_hash`, any other status and any
+other body are not refused.
+
+- `HavenClient.reportX402MerchantOutcome` (the SDK's `reportMerchantOutcome`)
+  reads `merchantBody` and `merchantResponse`, each by itself, after the
+  status-contradiction checks and before the status read, and throws
+  `HavenApiError` 400 with body `{ error_code: 'merchant_answer_not_a_delivery',
+  merchant_answer, call_failed }`. No request is made.
+- `haven_report_x402_outcome` maps that error to `ACCEPTED_OUTCOME_IS_CALL_FAILED`
+  when the answer is a failed call it can hand back (the same classifier as the
+  `call_failed` report, against the folded evidence's hash, and at most 4096
+  characters): `next_tool` is the same tool and `next_arguments` are the same
+  call with `outcome: "call_failed"`, the answer as `merchant_body`, the
+  evidence as sent and the payment header. Otherwise
+  `ACCEPTED_OUTCOME_NOT_A_DELIVERY`, naming `haven_get_payment_status`. The
+  folded evidence is not posted on either.
+- `POST /machine-payments/evidence` refuses a `merchantResponse` that is such
+  an answer, with `merchantStatus` 200 or absent: 400 `error_code:
+  merchant_answer_not_a_delivery`, checked with the input gates before the
+  payment is read, so no evidence row, no settlement hash and no erc7710
+  confirmation is written.
+
+An `accepted` report with no body cannot be refused, and the backend sees only
+`merchantResponse` (the SDK does not post `merchantBody` on `accepted`).
 
 **What is live since #2292: a way for the agent to say what happened.** The
 derivation above is deliberately server-side, and stays so — case 2 has to

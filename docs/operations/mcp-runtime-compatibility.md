@@ -92,6 +92,47 @@ covers:
 last-verified: "2026-11-26"
 ---
 
+> **Contract change (#5241, 2026-12-21): an `accepted` outcome whose answer
+> is not a delivery is refused.** `packages/sdk/src/merchant-completion.ts`
+> and `packages/mcp-server/src/tools/**` are on this contract's cover list.
+>
+> **The hosted tool.** `haven_report_x402_outcome` with `outcome: "accepted"`
+> is refused, before anything is read or written and with its folded evidence
+> not posted, when `merchant_body` or `merchant_response` is a merchant kit
+> answer about a settled payment that is not a delivery: one of the eight
+> failed-call answers with a well-formed `payment.tx_hash`,
+> `payment_in_flight`, `payment_used_for_other_product`, or a settled wrapper
+> under an unknown `error`. Two new refusal codes, both 400, both saying
+> nothing was recorded and not to sweep or pay again:
+> `ACCEPTED_OUTCOME_IS_CALL_FAILED` (a failed call that the `call_failed`
+> report would record as it stands: `next_tool` is `haven_report_x402_outcome`,
+> `next_arguments` the same call with `outcome: "call_failed"`, the answer as
+> `merchant_body`, `settlement_tx_hash` / `payment_response` as sent and
+> `payment_header`) and `ACCEPTED_OUTCOME_NOT_A_DELIVERY` (anything else:
+> `haven_get_payment_status`). `payment_already_delivered`, a known code with
+> a missing or malformed hash, a plain 2xx body and no body at all are
+> answered as before. No tool, argument, schema or description changes:
+> `tools-list.snapshot.json` is unchanged; `next-arguments-corpus.json` gains
+> one row per refusal. The strict-input list, the expected-context version and
+> the consent hash are unchanged. `check-stale-client-compat` flags the new
+> `call_failed` handback against `origin/main` until promotion; that is
+> expected: `origin/main` does not have the `call_failed` value yet, and the
+> value and this handback ship in the same promotion.
+>
+> **The local runtime and any SDK caller.** `reportX402MerchantOutcome` throws
+> `HavenApiError` 400 with body `{ error_code: 'merchant_answer_not_a_delivery',
+> merchant_answer, call_failed }` for such a report, before any request. The
+> local runtime's own paid requests are unchanged. Local SDKs published before
+> #5199 still record the kit's failed answer as accepted on their own path;
+> only an SDK release changes that.
+>
+> **The backend.** `POST /machine-payments/evidence` refuses a
+> `merchantResponse` that is such an answer, with `merchantStatus` 200 or
+> absent: 400 `error_code: merchant_answer_not_a_delivery`, before the payment
+> is read, so nothing is written and no erc7710 intent is confirmed. Every
+> other attach is unchanged. `last-verified` is not re-stamped: this block is
+> the scope.
+
 > **Contract change (#5199 step 2, 2026-12-21): the SDK presents a settled
 > payment again, and the sign-in composer moves to the SDK.**
 > `packages/signer/**`, `packages/mcp-server/src/tools/**` and `packages/mcp/**`

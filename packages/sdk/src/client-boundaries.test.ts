@@ -623,6 +623,7 @@ describe('HavenClient structural boundary', () => {
       'isZeroSettlementTxHash', // #2970
       // #5207: the agent's chain, read the one way every surface reads it.
       'knownAgentChainId',
+      'merchantAnswerNotADeliveryFor', // #5241
       'merchantCallFailedAfterSettlementFor', // #5199
       // #5198: the one classifier for a merchant kit check refusal (#5184).
       'merchantCheckRefusalBeforePayment',
@@ -755,6 +756,8 @@ describe('HavenClient structural boundary', () => {
       'HavenPaymentReceiptsPage', // #3128
       'MachinePaymentRail',
       'McpSurface', // #4796
+      'MerchantAnswerNotADelivery', // #5241
+      'MerchantAnswerNotADeliveryCode', // #5241
       'MerchantCallFailedAfterSettlement', // #5199
       'MerchantCallFailedCode', // #5199
       'MerchantCheckRefusalCode', // #5198

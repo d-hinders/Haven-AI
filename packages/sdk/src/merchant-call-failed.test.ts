@@ -10,6 +10,8 @@ import { describe, expect, it } from 'vitest'
 import {
   MERCHANT_CALL_FAILED_ERRORS,
   MERCHANT_CALL_FAILED_STATUS,
+  MERCHANT_SETTLED_NOT_FAILED_ERRORS,
+  merchantAnswerNotADeliveryFor,
   merchantCallFailedAfterSettlementFor,
 } from './merchant-call-failed.js'
 
@@ -104,5 +106,52 @@ describe('merchantCallFailedAfterSettlementFor (#5199)', () => {
     expect(merchantCallFailedAfterSettlementFor(200, kitAnswer('something_else'))).toBeNull()
     expect(merchantCallFailedAfterSettlementFor(200, kitAnswer('UPSTREAM_FAILED_AFTER_SETTLEMENT'))).toBeNull()
     expect(merchantCallFailedAfterSettlementFor(200, { ...kitAnswer('x'), error: ['upstream_failed_after_settlement'] })).toBeNull()
+  })
+})
+
+describe('merchantAnswerNotADeliveryFor (#5241)', () => {
+  it.each(MERCHANT_CALL_FAILED_ERRORS.map((code) => [code]))('%s is not a delivery, and is a failed call', (code) => {
+    expect(merchantAnswerNotADeliveryFor(200, kitAnswer(code))).toEqual({ answer: code, callFailed: true })
+    expect(merchantAnswerNotADeliveryFor(200, JSON.stringify(kitAnswer(code)))).toEqual({ answer: code, callFailed: true })
+  })
+
+  it.each([['payment_in_flight'], ['payment_used_for_other_product']])('%s is not a delivery, and is not a failed call', (code) => {
+    expect(merchantAnswerNotADeliveryFor(200, kitAnswer(code))).toEqual({ answer: code, callFailed: false })
+    expect(merchantAnswerNotADeliveryFor(200, JSON.stringify(kitAnswer(code)))).toEqual({ answer: code, callFailed: false })
+  })
+
+  it('an unknown settled wrapper is not a delivery, whatever its tx_hash says', () => {
+    for (const txHash of [TX, 'not-a-hash']) {
+      expect(merchantAnswerNotADeliveryFor(200, kitAnswer('payment_reversed_by_merchant', { payment: { tx_hash: txHash } }))).toEqual({
+        answer: 'unknown_settled_answer',
+        callFailed: false,
+      })
+    }
+  })
+
+  it('classifies without a receipt hash: an answer naming any transaction is still not a delivery', () => {
+    // The function takes no hash at all; the same answer about another
+    // transaction than the one a caller holds is the same answer.
+    const other = `0x${'ee'.repeat(32)}`
+    expect(merchantAnswerNotADeliveryFor(200, kitAnswer('upstream_failed_after_settlement', { payment: { tx_hash: other } }))).toEqual({
+      answer: 'upstream_failed_after_settlement',
+      callFailed: true,
+    })
+    expect(merchantAnswerNotADeliveryFor.length).toBe(2)
+  })
+
+  it('is not set off by a delivered answer, a malformed hash, another status, or an ordinary body', () => {
+    expect(MERCHANT_SETTLED_NOT_FAILED_ERRORS).toContain('payment_already_delivered')
+    expect(merchantAnswerNotADeliveryFor(200, kitAnswer('payment_already_delivered'))).toBeNull()
+    // A known code with a missing or malformed tx_hash: no classifier reads it,
+    // and the settled-call retry treats it as delivered.
+    expect(merchantAnswerNotADeliveryFor(200, kitAnswer('upstream_failed_after_settlement', { payment: {} }))).toBeNull()
+    expect(merchantAnswerNotADeliveryFor(200, kitAnswer('upstream_failed_after_settlement', { payment: { tx_hash: '0x1234' } }))).toBeNull()
+    expect(merchantAnswerNotADeliveryFor(200, kitAnswer('payment_in_flight', { payment: { tx_hash: 'x' } }))).toBeNull()
+    expect(merchantAnswerNotADeliveryFor(201, kitAnswer('upstream_failed_after_settlement'))).toBeNull()
+    expect(merchantAnswerNotADeliveryFor(502, kitAnswer('upstream_failed_after_settlement'))).toBeNull()
+    for (const body of [JSON.stringify({ result: 'ok' }), { result: 'ok' }, '', 'paid content', 'error', '{"error":"nope"}', null, undefined]) {
+      expect(merchantAnswerNotADeliveryFor(200, body), String(body)).toBeNull()
+    }
   })
 })

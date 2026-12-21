@@ -344,6 +344,10 @@ export type { MerchantCallFailedAfterSettlement, MerchantCallFailedCode } from '
 // classifier of every settled answer it can meet.
 export { MERCHANT_SETTLED_NOT_FAILED_ERRORS, merchantSettledAnswerFor } from './merchant-call-failed.js'
 export type { MerchantSettledAnswer, MerchantSettledAnswerCode } from './merchant-call-failed.js'
+// #5241: the one predicate for an answer that may not be reported as a
+// delivery, shared by the SDK, the hosted report tool and the backend.
+export { merchantAnswerNotADeliveryFor } from './merchant-call-failed.js'
+export type { MerchantAnswerNotADelivery, MerchantAnswerNotADeliveryCode } from './merchant-call-failed.js'
 export {
   MAX_SETTLED_CALL_RETRIES,
   MAX_SETTLED_CALL_WAIT_SECONDS,

@@ -164,3 +164,56 @@ function settledAnswerFor(
     forwardsLeft: typeof left === 'number' && Number.isInteger(left) && left >= 0 && left <= 3 ? left : null,
   }
 }
+
+/** #5241: the `merchant_answer` of an answer that is not a delivery. */
+export type MerchantAnswerNotADeliveryCode =
+  | MerchantCallFailedCode
+  | 'payment_in_flight'
+  | 'payment_used_for_other_product'
+  | 'unknown_settled_answer'
+
+export interface MerchantAnswerNotADelivery {
+  /**
+   * The kit's `error`, or `unknown_settled_answer` for the settled wrapper
+   * under an `error` this SDK does not know.
+   */
+  answer: MerchantAnswerNotADeliveryCode
+  /**
+   * True only for the eight failed-call codes (`MERCHANT_CALL_FAILED_ERRORS`):
+   * the answers a `call_failed` report can record.
+   */
+  callFailed: boolean
+}
+
+/**
+ * #5241: is this merchant answer one that may NOT be reported as a delivery
+ * (outcome `accepted`)? The one predicate the SDK's `reportMerchantOutcome`,
+ * the hosted `haven_report_x402_outcome` and the backend evidence route use.
+ *
+ * It classifies the answer by itself, WITHOUT a receipt settlement hash: an
+ * answer about a settled payment is no delivery whichever transaction it names.
+ * Not a delivery:
+ *
+ * - any of the eight failed-call codes with a well-formed `payment.tx_hash`;
+ * - `payment_in_flight` and `payment_used_for_other_product`, same rule;
+ * - an unknown settled wrapper (`isUnknownSettledAnswer`).
+ *
+ * NOT refused (returns `null`): `payment_already_delivered` (it was
+ * delivered); a known code with a missing or malformed `payment.tx_hash` (no
+ * classifier reads it, and the settled-call retry treats it as delivered); any
+ * other status than 200; any other body.
+ *
+ * `body` is the parsed JSON or the raw text. TOTAL: never throws.
+ */
+export function merchantAnswerNotADeliveryFor(status: number, body: unknown): MerchantAnswerNotADelivery | null {
+  const settled = merchantSettledAnswerFor(status, body)
+  if (settled) {
+    if (settled.code === 'payment_already_delivered') return null
+    return {
+      answer: settled.code,
+      callFailed: (MERCHANT_CALL_FAILED_ERRORS as readonly string[]).includes(settled.code),
+    }
+  }
+  if (isUnknownSettledAnswer(status, body)) return { answer: 'unknown_settled_answer', callFailed: false }
+  return null
+}

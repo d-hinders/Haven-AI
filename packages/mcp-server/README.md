@@ -194,6 +194,18 @@ The recorded answer names no tool and next action `stop_and_tell_user`: the
 money is with the merchant, so there is nothing to sweep, and paying again
 would pay twice.
 
+Such an answer is never `accepted` (#5241). An `accepted` report whose
+`merchant_body` or `merchant_response` is a settled answer that is not a
+delivery (a failed call, `payment_in_flight`, `payment_used_for_other_product`,
+or a settled wrapper under an unknown `error`) is refused before anything is
+written, its folded evidence included. A failed call it can hand back is
+`ACCEPTED_OUTCOME_IS_CALL_FAILED`: `next_arguments` are the same call with
+`outcome: "call_failed"`, the answer as `merchant_body`, the evidence as sent
+and `payment_header`, so re-sending them records the failed call. Anything
+else is `ACCEPTED_OUTCOME_NOT_A_DELIVERY`, naming `haven_get_payment_status`.
+Neither names a payment tool or the sweep. `payment_already_delivered` is
+still reported `accepted`.
+
 `outcome: "rejected"` writes the same open
 `merchant_retry_rejected_after_payment` reconciliation event the SDK's own
 retry path writes, so `haven_get_payment_status` answers

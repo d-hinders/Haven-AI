@@ -445,6 +445,31 @@ describe('#4120 characterization — hosted completeX402MerchantCall', () => {
     expect(evidenceTxHashes(fetchMock)).toEqual([fundingTxHash, headerTx])
     expect(bodyOf(backendCalls(fetchMock, '/machine-payments/evidence')[0])).toMatchObject({ protocolReceiptHeaderName: 'PAYMENT-RESPONSE' })
   })
+
+  // ── #5241: the merchant kit's settled-call wrapper on this path ──────────
+  //
+  // Documented, not built (owner decision, 2026-12-21): this path decides on
+  // `httpOk && !inBandRejection` and calls none of the classifiers in
+  // `merchant-call-failed.ts`. A merchant kit proxy is a plain-HTTP merchant
+  // whose discovery document has no `mcp_url`, so it is never routed here.
+  // If an MCP merchant adopts the wrapper, this test is the one to change.
+
+  it('#5241 documented, not built: a merchant kit settled-call wrapper is read as delivered here (ok: true, evidence posted) — a kit proxy is plain HTTP and never reaches this path', async () => {
+    const wrapper = {
+      error: 'upstream_failed_after_settlement',
+      message: 'The payment settled and the upstream call failed.',
+      payment: { tx_hash: headerTx, chain: 'eip155:8453' },
+      retry: { forwards_left: 2 },
+    }
+    const { fetchMock, result } = hosted(() =>
+      json(wrapper, { headers: { 'PAYMENT-RESPONSE': btoa(JSON.stringify({ transaction: headerTx })) } }),
+    )
+    const res = await result
+    expect(res.ok).toBe(true)
+    expect(res.settlementTxHash).toBe(headerTx)
+    expect(evidenceTxHashes(fetchMock)).toEqual([fundingTxHash, headerTx])
+    expect(backendCalls(fetchMock, '/machine-payments/reconciliation-events')).toHaveLength(0)
+  })
 })
 
 // ── local: MerchantCompletion.retryRequest (through fetch) ────────────────

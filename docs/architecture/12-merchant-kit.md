@@ -2684,6 +2684,26 @@ with `haven_report_x402_outcome` and outcome `call_failed`.
 `payment_used_for_other_product` are not in the set: none of them is a failed
 call for the request.
 
+**Which buyer paths read the wrapper (#5241).** Two do: the local SDK's own paid
+request (and its settled-call retry), and the agent's report on the plain-HTTP
+path, `haven_report_x402_outcome`. Since #5241 that report also refuses
+outcome `accepted` for any settled answer that is not a delivery (the eight
+failed-call answers, `payment_in_flight`, `payment_used_for_other_product` and
+a settled wrapper under an unknown `error`), and so does the backend evidence
+route for such a `merchantResponse`; a failed call is handed back as the same
+call with outcome `call_failed`. `payment_already_delivered` may still be
+reported `accepted`. The hosted MCP completion path
+(`completeX402MerchantCall`) does not read the wrapper: it decides on the HTTP
+status and the MCP tool result alone, and calls none of the classifiers. A kit
+proxy never reaches it, because that path sends the paid request as a JSON-RPC
+`tools/call` to a merchant with an MCP endpoint, and a kit proxy is a
+plain-HTTP merchant whose discovery document has no `mcp_url`. Owner decision
+of 2026-12-21: documented, not built. An SDK test whose name starts
+`#5241 documented, not built`, in the hosted `completeX402MerchantCall`
+characterization, pins today's result (a 200 kit wrapper there is read as
+delivered, and delivery evidence is posted); revisit if an MCP merchant adopts
+the wrapper.
+
 ## 9. The limits Haven's hosted path puts on a response
 
 `packages/sdk/src/merchant-egress.ts` installs the strict hosted policy:

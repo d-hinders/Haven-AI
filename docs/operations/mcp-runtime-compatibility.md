@@ -795,7 +795,7 @@ last-verified: "2026-12-21"
 > - **Hosted delivery picks this up on deploy.**
 > - **Local MCP users need an `@haven_ai/mcp` release** and **connect users an
 >   `@haven_ai/connect` release** — both pin `@haven_ai/sdk` exactly
->   (`packages/mcp/package.json:57`, `packages/connect/package.json:58`), so
+>   (`packages/mcp/package.json:58`, `packages/connect/package.json:58`), so
 >   upgrading the SDK alone does nothing for them.
 > - **An already installed `SKILL.md` stays stale until reinstalled** (the
 >   skill's plain-HTTP settlement guidance now points at
@@ -2460,8 +2460,8 @@ moved is the reason and the words:
 - `POST /machine-payments/budget-precheck` and both x402 legs (erc7710 and the
   EIP-3009 funding leg) now answer `delegation_expired` with *"this budget ended
   on `<YYYY-MM-DD>`; ask the owner to set a new one"*
-  (`modules/budget-scope/refusal-body.ts:257-272`,
-  `modules/x402/delegation-authorize.ts:483,699`).
+  (`modules/budget-scope/refusal-body.ts:290-324`,
+  `modules/x402/delegation-authorize.ts:490,721`).
 - The expired-row read is narrow and lives in
   `modules/budget-scope/expired-budget.ts`; it is consulted ONLY on paths that
   were already refusing, never on a live one (#3919).

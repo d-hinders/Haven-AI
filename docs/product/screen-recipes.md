@@ -61,7 +61,7 @@ covers:
   - packages/sdk/src/sweep.ts
   - packages/frontend/src/components/ui/SettingsSection.tsx
   - packages/frontend/src/components/ui/Checkbox.tsx
-last-verified: "2026-11-30"
+last-verified: "2026-12-21"
 ---
 
 # Haven Screen Recipes

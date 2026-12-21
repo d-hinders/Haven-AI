@@ -89,7 +89,7 @@ covers:
   - scripts/ci/check-stale-client-compat.mjs
   - packages/mcp-server/src/next-arguments-corpus.json
   - packages/mcp-server/src/tool-contract-snapshot.test.ts
-last-verified: "2026-11-26"
+last-verified: "2026-12-21"
 ---
 
 > **Contract change (#5241, 2026-12-21): an `accepted` outcome whose answer

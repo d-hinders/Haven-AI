@@ -45,7 +45,7 @@ covers:
   - packages/signer/src/siwx.ts
   - packages/mcp-server/src/tools/support/mcp-context.ts
   - packages/mcp-server/src/tools/plain-http-x402.ts
-last-verified: "2026-12-06"
+last-verified: "2026-12-21"
 ---
 
 # Merchant kit: design

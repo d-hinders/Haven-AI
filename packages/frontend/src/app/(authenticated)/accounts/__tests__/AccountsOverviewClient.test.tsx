@@ -645,3 +645,87 @@ describe('AccountsOverviewClient — the agent count matches the Agents page def
     expect(within(getAccountCard('Base account')).getByText('0 agents')).toBeInTheDocument()
   })
 })
+
+/**
+ * The per-token value rows on a card are one column (#5194): four decimals
+ * on every row when any value is under half a cent, each value rounded to
+ * four as received. The card total above them stays `formatFiat`.
+ */
+describe('AccountsOverviewClient — token values under half a cent (#5194)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockUseAgents.mockReturnValue({ agents: [] })
+    mockUsePreferences.mockReturnValue({ currency: 'USD' })
+    mockUseAccounts.mockReturnValue({ accounts: [BASE], loading: false })
+    mockUseAuth.mockReturnValue({ user: { accounts: [BASE] } })
+  })
+
+  function portfolio(values: Array<{ usd: number; eur?: number; sek?: number }>, totalUsd: number) {
+    const symbols = ['USDC', 'ETH', 'DAI']
+    return {
+      totalUsd,
+      totalEur: totalUsd,
+      totalSek: totalUsd,
+      breakdown: values.map((value, index) => ({
+        symbol: symbols[index],
+        balance: '1000000',
+        formatted: '1.00',
+        usdValue: value.usd,
+        eurValue: value.eur ?? value.usd,
+        sekValue: value.sek ?? value.usd,
+      })),
+      lastOutgoingAt: null,
+      loading: false,
+    }
+  }
+
+  /** The value figure of one token row: the last span of the row the symbol sits in. */
+  function tokenValue(card: HTMLElement, symbol: string): string {
+    const row = within(card).getByText(symbol).closest('div')!
+    return row.lastElementChild!.textContent ?? ''
+  }
+
+  it('prints four decimals on both rows when one value is under half a cent; the total stays two', () => {
+    mockUsePortfolio.mockReturnValue(portfolio([{ usd: 12.4983 }, { usd: 0.0031 }], 12.5014))
+    render(<AccountsOverviewClient />)
+    const card = getAccountCard('Base account')
+    expect(tokenValue(card, 'USDC')).toBe('$12.4983')
+    expect(tokenValue(card, 'ETH')).toBe('$0.0031')
+    expect(within(card).getByText('$12.50')).toBeInTheDocument()
+    expect(within(card).queryByText('$12.5014')).toBeNull()
+  })
+
+  it('prints two decimals on both rows when no value is under half a cent', () => {
+    mockUsePortfolio.mockReturnValue(portfolio([{ usd: 12.4983 }, { usd: 0.018 }], 12.5163))
+    render(<AccountsOverviewClient />)
+    const card = getAccountCard('Base account')
+    expect(tokenValue(card, 'USDC')).toBe('$12.50')
+    expect(tokenValue(card, 'ETH')).toBe('$0.02')
+    expect(within(card).getByText('$12.52')).toBeInTheDocument()
+  })
+
+  it('reads "<" for a value under the four-decimal floor, in a four-decimal column', () => {
+    mockUsePortfolio.mockReturnValue(portfolio([{ usd: 12.5 }, { usd: 0.00002 }], 12.5))
+    render(<AccountsOverviewClient />)
+    const card = getAccountCard('Base account')
+    expect(tokenValue(card, 'USDC')).toBe('$12.5000')
+    expect(tokenValue(card, 'ETH')).toBe('<$0.0001')
+  })
+
+  it('decides on the display currency: a value under half a cent only in another currency does not count', () => {
+    mockUsePortfolio.mockReturnValue(portfolio([{ usd: 12.4983 }, { usd: 0.018, eur: 0.0031, sek: 0.0031 }], 12.5163))
+    render(<AccountsOverviewClient />)
+    const card = getAccountCard('Base account')
+    expect(tokenValue(card, 'USDC')).toBe('$12.50')
+    expect(tokenValue(card, 'ETH')).toBe('$0.02')
+  })
+
+  it('keeps the SEK voice at four decimals', () => {
+    mockUsePreferences.mockReturnValue({ currency: 'SEK' })
+    mockUsePortfolio.mockReturnValue(portfolio([{ usd: 1, sek: 12.4983 }, { usd: 1, sek: 0.0031 }], 12.5014))
+    render(<AccountsOverviewClient />)
+    const card = getAccountCard('Base account')
+    expect(tokenValue(card, 'USDC')).toBe('12,4983\u00a0kr')
+    expect(tokenValue(card, 'ETH')).toBe('0,0031\u00a0kr')
+  })
+})

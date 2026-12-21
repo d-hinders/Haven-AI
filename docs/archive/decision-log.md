@@ -35,6 +35,7 @@ named where they belong below.
 
 | Date | Decision | Refs |
 |---|---|---|
+| 2026-12-10 | A booked or converted figure shows four decimals only under half a cent; in a four-decimal column each cell shows its booked figure | #5194 (answers question 4 of #5192) |
 | 2026-12-09 | Amounts show two decimals by default and four when needed, app-wide; tables decide per column | #5192, #5193 (supersedes the 2026-10-22 "under a cent" and 2026-11-25 "revenue sums" decisions) |
 | 2026-10-29 | Accounting enabled in production for every account; Accounted first, Fortnox later | #4497 (supersedes #2858's dev-only exposure, except Fortnox) |
 | 2026-10-29 | A superseded agent keeps its tint until it is archived, and a replacement is never recoloured — reverses the inheritance half of #4428 (a) | #4448 (supersedes #4428's inheritance half) |
@@ -64,6 +65,26 @@ named where they belong below.
 
 ---
 
+## 2026-12-10 — a booked or converted figure shows four decimals only under half a cent (#5194)
+
+Question 4 of #5192, left open by the entry below: how "needs four" is judged
+where only a booked or converted figure is known (Transactions, the dashboard,
+Analytics spend, account pages). The choice was A, frontend only, the figure
+under half a cent as before plus the column rule; or B, carry the exact token
+amount on the reads, a backend change.
+
+**The decisions.** d-hinders, 2026-12-10, verbatim: *"on the last question do
+A"*. Antonio, 2026-12-21, on two readings the spec review of #5194 raised: in a
+four-decimal column each cell shows its booked figure rounded to four decimals
+(`$12.4983` beside `$0.0031`), not a two-decimal rounding padded with zeros;
+and "a balance never reads higher than it is" covers token amounts only, so a
+fiat valuation of a balance rounds to nearest like any other booked figure.
+
+**Where it lives.** `fiatDecimals` in `packages/frontend/src/lib/format.ts`,
+asked by `formatFiatDisplay`; `docs/product/design-system.md` states the rule
+and lists which surfaces are columns, standalone figures and feeds. Fiat
+balance totals, token figures and budgets are #5195.
+
 ## 2026-12-09 — amounts show two decimals by default and four when needed (#5192, #5193)
 
 Owner decisions, 2026-12-04 in session and 2026-12-09 on scope. One rule for how
@@ -92,8 +113,8 @@ unconverted that is the whole test, and in a converted currency only a remainder
 under half a cent after conversion counts, so a figure struck at today's rate
 never claims precision it lacks. The `<$0.0001` floor stays. "Needs four", where
 only a booked or converted figure is known (Transactions, the dashboard,
-Analytics spend, account pages), is **not settled** — owner question 4, #5194 —
-and those figures keep the 2026-10-22 output until it lands.
+Analytics spend, account pages), was **not settled** here — owner question 4;
+answered 2026-12-10, see the entry above.
 
 **Supersession.** This supersedes two owner decisions this log never recorded:
 the 2026-10-22 "under a cent" rule (four decimals for a non-zero figure under

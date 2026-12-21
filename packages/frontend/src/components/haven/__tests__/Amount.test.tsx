@@ -192,3 +192,34 @@ describe('Amount never wraps (#4400)', () => {
     }
   })
 })
+
+describe('Amount currency mode with a column decimal count (#5194)', () => {
+  it('decimals={4} prints four decimals, the value rounded to four as received', () => {
+    expect(renderAmount({ amount: 12.5, currency: 'USD', decimals: 4 }).textContent).toBe('$12.5000')
+    expect(renderAmount({ amount: 12.4983, currency: 'USD', decimals: 4 }).textContent).toBe('$12.4983')
+    expect(renderAmount({ amount: 12.4983, currency: 'SEK', decimals: 4 }).textContent).toBe('12,4983\u00a0kr')
+  })
+
+  it('decimals={4} keeps the sign and the approx mark around the four-decimal figure', () => {
+    const el = renderAmount({ amount: 12.5, currency: 'USD', decimals: 4, direction: 'out', approx: true })
+    expect(el.textContent).toBe('≈ -$12.5000')
+  })
+
+  it('decimals={2} cannot hide a figure under half a cent', () => {
+    expect(renderAmount({ amount: 0.0031, currency: 'USD', decimals: 2 }).textContent).toBe('$0.0031')
+    expect(renderAmount({ amount: 0.00002, currency: 'USD', decimals: 2 }).textContent).toBe('<$0.0001')
+  })
+
+  it('decimals={2} and absent print two for a figure at or above half a cent', () => {
+    expect(renderAmount({ amount: 12.4983, currency: 'USD', decimals: 2 }).textContent).toBe('$12.50')
+    expect(renderAmount({ amount: 12.4983, currency: 'USD' }).textContent).toBe('$12.50')
+    expect(renderAmount({ amount: 12.5, currency: 'USD' }).textContent).toBe('$12.50')
+    expect(renderAmount({ amount: 0.0031, currency: 'USD' }).textContent).toBe('$0.0031')
+  })
+
+  it('an unknown amount is still the em dash at any decimal count', () => {
+    expect(renderAmount({ amount: null, currency: 'USD', decimals: 4 }).textContent).toBe('\u2014')
+    expect(renderAmount({ amount: null, currency: 'USD', decimals: 2 }).textContent).toBe('\u2014')
+    expect(renderAmount({ amount: Number.NaN, currency: 'SEK', decimals: 4 }).textContent).toBe('\u2014')
+  })
+})

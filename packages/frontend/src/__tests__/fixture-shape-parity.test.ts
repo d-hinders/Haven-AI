@@ -39,6 +39,7 @@ import {
   analyticsOverview,
   analyticsOverviewEmpty,
   analyticsOverviewFailure,
+  analyticsOverviewSpendSubCent,
 } from '../../e2e/fixtures/analytics-overview'
 import {
   testUser,
@@ -621,5 +622,49 @@ describe('the /analytics overview fixtures are the harness’s, verbatim (#3038)
     const harnessFailure = httpError(503, { error: 'Service Unavailable' })
     expect(analyticsOverviewFailure.status).toBe(503)
     expect(harnessFailure.status).toBe(503)
+  })
+})
+
+/**
+ * The `spend-subcent` scenario's body (#5194) has no key of its own in the
+ * harness: it is derived from the populated overview in the fixture layer.
+ * The pin is therefore the harness's own fixture rule, applied to it: only
+ * booked amounts moved, and the parts still add up to the total.
+ */
+describe('the /analytics spend-subcent fixture is the populated overview with only amounts moved (#5194)', () => {
+  const cents = (amounts: string[]) => Math.round(amounts.reduce((sum, amount) => sum + Number(amount), 0) * 10_000)
+  const total = Math.round(Number(analyticsOverviewSpendSubCent.totals.spent) * 10_000)
+
+  it('keeps every field of the populated overview except the booked amounts and the shares', () => {
+    const strip = (overview: typeof analyticsOverviewSpendSubCent) => ({
+      ...overview,
+      totals: { ...overview.totals, spent: null, spent_previous: null, fees: null },
+      by_day: overview.by_day.map((day) => ({ ...day, spent_by_agent: Object.keys(day.spent_by_agent) })),
+      agents: overview.agents.map((agent) => ({ ...agent, spent: null, share: null })),
+      merchants: overview.merchants.map((merchant) => ({ ...merchant, spent: null })),
+    })
+    expect(strip(analyticsOverviewSpendSubCent)).toEqual(
+      // The literal's inferred type is narrower than the wire type; the values are what is compared.
+      strip(analyticsOverview as unknown as typeof analyticsOverviewSpendSubCent),
+    )
+    // …and the populated overview is the harness's, by the pin above.
+    expect(analyticsOverview).toEqual(FIXTURE_ANALYTICS_OVERVIEW)
+  })
+
+  it('agents, merchants and days each sum to totals.spent', () => {
+    expect(total).toBe(3_125_014)
+    expect(cents(analyticsOverviewSpendSubCent.agents.map((agent) => agent.spent))).toBe(total)
+    expect(cents(analyticsOverviewSpendSubCent.merchants.map((merchant) => merchant.spent))).toBe(total)
+    expect(
+      cents(analyticsOverviewSpendSubCent.by_day.flatMap((day) => Object.values(day.spent_by_agent))),
+    ).toBe(total)
+  })
+
+  it('holds exactly one agent and one merchant under half a cent', () => {
+    const subCent = (amount: string) => Number(amount) !== 0 && Number(amount) < 0.005
+    expect(analyticsOverviewSpendSubCent.agents.filter((agent) => subCent(agent.spent))).toHaveLength(1)
+    expect(analyticsOverviewSpendSubCent.merchants.filter((merchant) => subCent(merchant.spent))).toHaveLength(1)
+    expect(subCent(analyticsOverviewSpendSubCent.totals.fees.amount)).toBe(true)
+    expect(subCent(analyticsOverviewSpendSubCent.totals.spent)).toBe(false)
   })
 })

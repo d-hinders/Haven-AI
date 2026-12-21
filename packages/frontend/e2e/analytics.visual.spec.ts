@@ -14,7 +14,7 @@
  *
  * ── The capture matrix ───────────────────────────────────────────────────────
  *
- * Six scenarios × two viewports × two colour schemes = twenty-four baselines, all
+ * Seven scenarios × two viewports × two colour schemes = twenty-eight baselines, all
  * named `<scenario>-<viewport>[-dark].png` under
  * `e2e/__screenshots__/analytics.visual.spec.ts/`.
  *
@@ -139,6 +139,7 @@ import {
   analyticsOverview,
   analyticsOverviewEmpty,
   analyticsOverviewFailure,
+  analyticsOverviewSpendSubCent,
 } from './fixtures/analytics-overview'
 // The theme seed key is the APP'S OWN constant (#2929), the same contract
 // `seedAuthenticatedSession` holds with `auth-storage.ts`: a storage-key
@@ -288,10 +289,10 @@ const OVERVIEW_PATH = '/analytics/overview'
 /** The 503 the `analytics-error` capture scenario serves — the harness's own answer. */
 const OVERVIEW_FAILURE = analyticsOverviewFailure
 
-type OverviewBody = typeof analyticsOverview | typeof analyticsOverviewEmpty
+type OverviewBody = typeof analyticsOverview | typeof analyticsOverviewEmpty | typeof analyticsOverviewSpendSubCent
 
 type Scenario = {
-  name: 'populated' | 'empty' | 'error' | 'filtered' | 'revenue' | 'revenue-subcent'
+  name: 'populated' | 'empty' | 'error' | 'filtered' | 'revenue' | 'revenue-subcent' | 'spend-subcent'
   /**
    * The query the page is opened with. `filtered` (#4401) lands on
    * `?agentId=agent-research`, whose agent the `/agents` handler then names
@@ -702,6 +703,54 @@ const SCENARIOS: Scenario[] = [
       await expect(revenue).not.toContainText('kr')
       await expectFigureOnOneLine(revenue, 'Analytics Revenue')
       await expectFigureOnOneLine(tiles.getByTestId('stat-tile-average-sale'), 'Analytics Average sale')
+      expect(await expectNoHorizontalOverflow(page)).toMatchObject({ hasOverflow: false })
+    },
+  },
+  {
+    // #5194: the spend side with one agent and one merchant under half a
+    // cent. Both Spent columns print four decimals in every cell, each value
+    // as booked; the phone cards and the tiles decide per value.
+    name: 'spend-subcent',
+    body: analyticsOverviewSpendSubCent,
+    async assert(page, vp) {
+      // ── The tiles: standalone figures, each on its own count ──────────────
+      const tiles = section(page, 'analytics-tiles')
+      await expect(tiles).toHaveCount(1)
+      const spent = section(page, 'stat-tile-spent')
+      await expect(spent.getByText('$312.50', { exact: true })).toHaveCount(1)
+      await expect(spent.getByText('vs $0.0049 the 30 days before')).toHaveCount(1)
+      const fees = section(page, 'stat-tile-fees-paid-to-haven')
+      await expect(fees).toHaveCount(1)
+      await expect(fees.getByText('$0.0031', { exact: true })).toHaveCount(1)
+      // No tile prints a non-zero figure as zero.
+      await expect(tiles.getByText('$0.00', { exact: true })).toHaveCount(0)
+
+      const agents = section(page, 'analytics-agents-section')
+      const merchants = section(page, 'analytics-merchants-section')
+      await expect(agents).toHaveCount(1)
+      await expect(merchants).toHaveCount(1)
+      const shown = (scope: typeof agents, text: string, exact = true) =>
+        scope.getByText(text, { exact }).filter({ visible: true })
+
+      if (vp.width >= 1024) {
+        // ── The desktop columns: four decimals in every cell ────────────────
+        await expect(shown(agents, '$312.4983')).toHaveCount(1)
+        await expect(shown(agents, '$0.0031')).toHaveCount(1)
+        await expect(shown(agents, '$312.50')).toHaveCount(0)
+        await expect(shown(merchants, '$225.2483')).toHaveCount(1)
+        await expect(shown(merchants, '$87.2500')).toHaveCount(1)
+        await expect(shown(merchants, '$0.0031')).toHaveCount(1)
+      } else {
+        // ── The phone cards: per value, compact above half a cent ───────────
+        await expect(shown(agents, '$312.50 spent', false)).toHaveCount(1)
+        await expect(shown(agents, '$0.0031 spent', false)).toHaveCount(1)
+        await expect(shown(merchants, '$225.25 spent', false)).toHaveCount(1)
+        await expect(shown(merchants, '$87.25 spent', false)).toHaveCount(1)
+        await expect(shown(merchants, '$0.0031 spent', false)).toHaveCount(1)
+      }
+
+      await expectFigureOnOneLine(spent, 'Analytics Spent')
+      await expectFigureOnOneLine(fees, 'Analytics Fees paid to Haven')
       expect(await expectNoHorizontalOverflow(page)).toMatchObject({ hasOverflow: false })
     },
   },

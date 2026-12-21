@@ -1460,18 +1460,49 @@ answered: *"App-wide"*.
   it lacks. The floor stays: a non-zero figure under `0.00005` reads `<$0.0001`
   (`<0,0001 kr`, `<0,0001 €`), never `$0.00`.
 - **"Needs four", where only a booked or converted figure is known**
-  (Transactions, the dashboard, Analytics spend, account pages): **NOT settled**
-  — owner question 4, #5194. **Until #5194 lands those figures keep the
-  2026-10-22 rule unchanged:** a non-zero figure with `|value| < 0.005`
-  (`isSubCent`) renders with EXACTLY 4 decimals in the currency's own format —
-  `$0.0010`, `$0.0049`, `0,0010 kr`, `0,0010 €` — and one that would still show
-  `0.0000` renders `<$0.0001`. Zero stays `$0.00`; everything from `0.005` up
-  rounds at 2 decimals. That rule lives in `formatFiatDisplay`, not
-  `formatFiat`, which also drives the balance count-up, the "since yesterday"
-  line and /accounts and keeps plain rounding. `Amount`'s currency mode, the
-  budget caption's fiat mode and the dashboard summary use it; the summary goes
-  further and reads a week under a cent as a payment count rather than any
-  figure.
+  (Transactions, the dashboard, Analytics spend and balance, the agent page's
+  spent figure, the per-token values on account pages; #5194, owner answer A,
+  2026-12-10: frontend only, *"on the last question do A"*): only a non-zero
+  figure with `|value| < 0.005` (`isSubCent`). It renders with EXACTLY 4
+  decimals in the currency's own format — `$0.0010`, `$0.0049`, `0,0010 kr`,
+  `0,0010 €` — and one that would still show `0.0000` renders `<$0.0001`. Zero
+  stays `$0.00`; everything from `0.005` up rounds at 2 decimals, so a booked
+  0.018 reads `$0.02` here where an exact 0.018 reads `$0.0180` on Sales. These
+  reads carry no exact token amount: the third and fourth decimals of a booked
+  figure are a rate's rounding, not money.
+  - **In a column** the rule above applies: if any value is under half a cent
+    every cell shows four. Each cell then shows its booked figure rounded to
+    four decimals as received — `$12.4983` beside `$0.0031`, not a two-decimal
+    rounding padded with zeros (owner decision, Antonio, 2026-12-21). That
+    four-decimal form is the booked figure, not an exact amount. The columns:
+    the Spend column of Analytics' agents and merchants tables (decided once
+    over the rows the table receives), the Money panel's rows on the dashboard
+    (the agents, "N other agents" and "Agents since removed"; the headline
+    above them is standalone), and the per-token value rows of each card on
+    the accounts overview.
+  - **Standalone, per value:** tiles, the comparison caption, the Money
+    panel's "since yesterday" amount, the mobile card of each Analytics table
+    and its disclosure line, the Last 30 days figures, and the value under
+    each holding on the account page (a secondary line under its token, not a
+    column). Chart tooltips, data tables and spoken summaries are per value.
+  - **Feeds, per value:** the Transactions ledger and the dashboard activity.
+  - Rounding is to nearest. "A balance never reads higher than it is" covers
+    token amounts; a fiat valuation of a balance is a booked figure like any
+    other (owner decision, Antonio, 2026-12-21).
+  - The decision is `fiatDecimals` in `lib/format.ts`, for one value or a
+    column; `formatFiatDisplay` asks it, and takes a column's answer as an
+    optional third argument that can only raise precision. `Amount`'s currency
+    mode passes it on as `decimals`; Analytics' `formatAnalyticsAmount`,
+    `formatAnalyticsAmountCompact` and `formatAnalyticsValue` print through
+    `formatFiatDisplay`. The compact form has no four-decimal notation, so
+    under half a cent it reads as the full form does. `formatFiat`, plain two
+    decimals, still drives the fiat balance totals (the dashboard total and
+    its count-up, the accounts overview total, the account page total), the
+    rate line and the budget sentence until #5195. The dashboard summary goes
+    further and reads a week under a cent as a payment count rather than any
+    figure.
+  - Not reachable from the frontend: a transaction under 0.00005 arrives as
+    `0` in the four-decimal wire fields and reads `$0.00`.
 
 Settled details (spec review, 2026-12-09; none changes the rule above): judged
 on the magnitude, so a negative figure follows the same rule; judged on the
@@ -1482,11 +1513,13 @@ reads `<$0.0001`; chart axis ticks keep their own step rule (whole steps show no
 decimals) and are exempt, while chart tooltips, By day bars and spoken totals
 are per value; a count-up animation decides once, on its end value.
 
-The decision is ONE function — `amountDecimals` in `lib/sales.ts`, which answers
-for one atomic amount and for a set of them (a column) — and `salesAmountText`,
-`salesSumAmountText`, `tokenText` and `SalesBreakdownCard`'s Revenue column all
-ask it. `formatFiatDisplay`'s signature and threshold are untouched, so every
-surface outside Sales and Analytics revenue keeps today's output.
+Where the exact amount is known the decision is ONE function — `amountDecimals`
+in `lib/sales.ts`, which answers for one atomic amount and for a set of them (a
+column) — and `salesAmountText`, `salesSumAmountText`, `tokenText` and
+`SalesBreakdownCard`'s Revenue column all ask it. Where only a booked figure is
+known it is `fiatDecimals` in `lib/format.ts` (#5194). Both end in the same
+threshold, `isSubCent`. `formatFiatDisplay`'s output for a single value is what
+it was before #5194.
 
 The sign still comes only from `direction` (a negative magnitude cannot
 double-sign it); `symbol` is not allowed in `Amount`'s currency mode. `≈` (with

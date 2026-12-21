@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { useState } from 'react'
 import { HAVEN_FALLBACK_NAME } from '@haven_ai/core'
 import {
+  analyticsColumnDecimals,
   formatAnalyticsAmount,
   formatAnalyticsAmountCompact,
   formatRefusedCount,
@@ -203,6 +204,10 @@ export function AgentsTable({
   currency: AnalyticsCurrency
 }) {
   const router = useRouter()
+  // #5194: the Spend column decides once, over the rows this table receives:
+  // four decimals in every cell when any row is under half a cent. The mobile
+  // card and the disclosure line are standalone figures and decide per value.
+  const spendDecimals = analyticsColumnDecimals(agents.map((agent) => agent.spent))
   return (
     <Card hover={false} className="overflow-hidden">
       <Card.Header as="h2" title="Agents" />
@@ -248,7 +253,7 @@ export function AgentsTable({
                       #4428), so the table carries one colour per agent
                       without a second mark in this cell. */}
                   <span className="v2-tabular block text-sm font-medium text-[var(--v2-ink)]">
-                    {formatAnalyticsAmount(agent.spent, currency)}
+                    {formatAnalyticsAmount(agent.spent, currency, spendDecimals)}
                   </span>
                   {/* The former Share column, merged into the figure it was a
                       share of (#4333): one cell, the amount leading and its

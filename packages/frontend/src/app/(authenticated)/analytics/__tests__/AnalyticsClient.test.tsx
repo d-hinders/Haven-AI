@@ -669,6 +669,33 @@ describe('Analytics — the populated page (#4333 tiles)', () => {
   })
 })
 
+describe('Analytics — tiles under half a cent (#5194)', () => {
+  const SUB_CENT: AnalyticsOverviewResponse = {
+    ...POPULATED,
+    totals: {
+      ...POPULATED.totals,
+      spent: '0.0031',
+      spent_previous: '0.00002',
+      fees: { amount: '0.0031', previous: '0', flag_on: true },
+    },
+  }
+
+  it('reads the Spent tile at four decimals, and "<" for a previous window under the floor', () => {
+    mockUseAnalyticsOverview.mockReturnValue(settled({ data: SUB_CENT }))
+    render(<AnalyticsClient />)
+    const tile = screen.getByTestId('stat-tile-spent')
+    expect(within(tile).getByText('$0.0031')).toBeTruthy()
+    expect(tile.textContent).toContain('vs <$0.0001 the 30 days before')
+  })
+
+  it('reads the fees tile at four decimals', () => {
+    mockUseAnalyticsOverview.mockReturnValue(settled({ data: SUB_CENT }))
+    render(<AnalyticsClient />)
+    const tile = screen.getByTestId('stat-tile-fees-paid-to-haven')
+    expect(within(tile).getByText('$0.0031')).toBeTruthy()
+  })
+})
+
 describe('Analytics — the sparse window (#4333: the band is gone)', () => {
   beforeEach(() => {
     mockUseAnalyticsOverview.mockReturnValue({

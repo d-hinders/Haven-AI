@@ -370,3 +370,44 @@ describe('MerchantsTable — the card it lives in, and the copy it is allowed to
     expect(container.textContent).not.toMatch(/NaN|undefined/)
   })
 })
+
+/**
+ * The Spent column decides its decimals once (#5194): four in every cell when
+ * any row is under half a cent, each value rounded to four as received. The
+ * phone card is a standalone figure and decides per value.
+ */
+describe('MerchantsTable — the Spent column under half a cent (#5194)', () => {
+  function mountSpends(spends: string[]) {
+    return mount(spends.map((spent, index) => ({ ...MERCHANTS[index], spent }))).container
+  }
+
+  function spentCells(container: HTMLElement): Array<string | null> {
+    return desktopRows(container).map((tr) => tr.querySelectorAll('td')[1].textContent)
+  }
+
+  /** One phone card per merchant, in display order. */
+  function phoneCards(container: HTMLElement): HTMLElement[] {
+    return Array.from(mobileOf(container)!.querySelectorAll(':scope > div')) as HTMLElement[]
+  }
+
+  it('prints four decimals in every cell when one row is under half a cent', () => {
+    expect(spentCells(mountSpends(['12.4983', '0.0031']))).toEqual(['$12.4983', '$0.0031'])
+  })
+
+  it('prints two decimals in every cell when no row is under half a cent', () => {
+    expect(spentCells(mountSpends(['12.4983', '0.018']))).toEqual(['$12.50', '$0.02'])
+  })
+
+  it('reads "<" for a row under the four-decimal floor, in a four-decimal column', () => {
+    expect(spentCells(mountSpends(['12.5', '0.0031', '0.00002']))).toEqual(['$12.5000', '$0.0031', '<$0.0001'])
+  })
+
+  it('keeps the phone card per value: compact two decimals beside a sub-cent neighbour', () => {
+    const cards = phoneCards(mountSpends(['12.4983', '0.0031', '0.00002']))
+    expect(cards).toHaveLength(3)
+    expect(cards[0].textContent).toContain('$12.50 spent')
+    expect(cards[0].textContent).not.toContain('$12.4983')
+    expect(cards[1].textContent).toContain('$0.0031 spent')
+    expect(cards[2].textContent).toContain('<$0.0001 spent')
+  })
+})

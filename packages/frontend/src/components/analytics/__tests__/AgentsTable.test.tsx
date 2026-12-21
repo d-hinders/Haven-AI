@@ -533,3 +533,67 @@ describe('AgentsTable — the card it lives in', () => {
     expect(container.textContent).not.toMatch(/No agent activity/)
   })
 })
+
+/**
+ * The Spent column decides its decimals once (#5194): four in every cell when
+ * any row is under half a cent, each value rounded to four as received. The
+ * phone card and the disclosure line are standalone figures and decide per
+ * value.
+ */
+describe('AgentsTable — the Spent column under half a cent (#5194)', () => {
+  function mountSpends(spends: string[]) {
+    const agents = spends.map((spent, index) => ({
+      ...(index === 0 ? RESEARCH : RETIRED),
+      id: `agent-5194-${index}`,
+      name: `Agent ${index + 1}`,
+      spent,
+    }))
+    const view = render(<AgentsTable agents={agents} currency="USD" />)
+    return view.container as HTMLElement
+  }
+
+  /** The figure of each desktop Spent cell, without the share line under it. */
+  function spentCells(container: HTMLElement): Array<string | null> {
+    return Array.from(desktopOf(container)!.querySelectorAll('tbody tr')).map(
+      (tr) => tr.querySelectorAll('td')[1].querySelector('span')!.textContent,
+    )
+  }
+
+  it('prints four decimals in every cell when one row is under half a cent', () => {
+    expect(spentCells(mountSpends(['12.4983', '0.0031']))).toEqual(['$12.4983', '$0.0031'])
+  })
+
+  it('prints two decimals in every cell when no row is under half a cent', () => {
+    expect(spentCells(mountSpends(['12.4983', '0.018']))).toEqual(['$12.50', '$0.02'])
+  })
+
+  it('reads "<" for a row under the four-decimal floor, in a four-decimal column', () => {
+    expect(spentCells(mountSpends(['12.4983', '0.00002']))).toEqual(['$12.4983', '<$0.0001'])
+    expect(spentCells(mountSpends(['12.5', '0.0031', '0.00002']))).toEqual(['$12.5000', '$0.0031', '<$0.0001'])
+  })
+
+  it('keeps the phone card per value: compact two decimals beside a sub-cent neighbour', () => {
+    const container = mountSpends(['12.4983', '0.0031'])
+    const [first, second] = phoneRowsOf(container)
+    expect(first.textContent).toContain('$12.50 spent')
+    expect(first.textContent).not.toContain('$12.4983')
+    expect(second.textContent).toContain('$0.0031 spent')
+  })
+
+  it('reads "<" on the phone card for a spend under the four-decimal floor', () => {
+    const [, second] = phoneRowsOf(mountSpends(['12.4983', '0.00002']))
+    expect(second.textContent).toContain('<$0.0001 spent')
+  })
+
+  it('keeps the disclosure Spend line per value', async () => {
+    const container = mountSpends(['12.4983', '0.0031'])
+    const [first, second] = phoneRowsOf(container)
+    const spendLine = (row: HTMLElement) =>
+      Array.from(row.querySelectorAll('dl > div')).find((line) => line.querySelector('dt')?.textContent === 'Spend')
+        ?.querySelector('dd')?.textContent
+    await userEvent.click(within(first).getByRole('button', { name: 'More' }))
+    await userEvent.click(within(second).getByRole('button', { name: 'More' }))
+    expect(spendLine(first)).toBe('$12.50')
+    expect(spendLine(second)).toBe('$0.0031')
+  })
+})

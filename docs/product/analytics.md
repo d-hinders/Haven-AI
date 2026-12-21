@@ -106,7 +106,15 @@ them — the Revenue tile, the Not counted tile, the chart's spoken total and th
 By product rows, whose Revenue column is decided once for the whole column so
 the decimal points line up. The average sale is the one exception: two decimals
 unless it is under a cent. The full rule, converted currencies included, is in
-[`design-system.md`](design-system.md). In USDC mode the Revenue tile carries "USDC" in its
+[`design-system.md`](design-system.md). The spending view follows the same rule
+in its booked form (#5194): its figures have no exact token amount behind them,
+so a figure shows four decimals only when it is under half a cent (`$0.0031`,
+`<$0.0001` below the floor) and two otherwise. The Spend column of the agents
+table and of the merchants table decides once for the whole column, so one row
+under half a cent puts four decimals in every cell, each its booked figure
+(`$12.4983`); the tiles, the comparison caption, the phone cards, the chart's
+tooltip, data table and spoken summary, and the Balance over time chart decide
+per value. In USDC mode the Revenue tile carries "USDC" in its
 unit slot and, from 1,000 USDC, the compact value size, so a five-digit total
 stays on one line (#5105).
 

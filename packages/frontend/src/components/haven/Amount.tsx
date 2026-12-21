@@ -18,8 +18,9 @@
  * #3824's `approxAmount`), the caller passes the unsigned magnitude and the
  * currency it is denominated in, and the component formats through
  * `formatFiatDisplay` (`lib/format.ts`: `formatFiat`, plus exactly 4 decimals
- * for a non-zero figure under a cent — "<$0.0001" when even that would show
- * 0.0000; owner decision 2026-10-22, superseding #3897's "<$0.01") — the one
+ * for a non-zero figure under half a cent — "<$0.0001" when even that would
+ * show 0.0000; owner decision 2026-10-22, superseding #3897's "<$0.01"; the
+ * two-or-four rule for a booked figure since #5194) — the one
  * formatter, so a SEK figure on one screen cannot disagree with the same
  * figure on the next. It never converts
  * and never fetches a rate: the sign comes only from `direction` (a negative
@@ -50,7 +51,7 @@
  * this mode must not.
  */
 
-import { formatFiatDisplay } from '@/lib/format'
+import { formatFiatDisplay, type FiatDecimals } from '@/lib/format'
 import type { ReactNode } from 'react'
 
 const SIZE_CLASS = {
@@ -103,6 +104,14 @@ interface CurrencyAmountProps {
   currency: AmountCurrency
   /** `≈` before the sign — pass `shouldMarkApprox`'s answer, never a raw provenance flag (#4165). */
   approx?: boolean
+  /**
+   * A COLUMN's decimal count (#5194): pass `fiatDecimals` of every value in
+   * the column so the decimal points line up. It can only raise precision —
+   * at 4 this figure prints four decimals; at 2 or absent it decides for
+   * itself, so a figure under half a cent never reads `0.00`. Omit for a
+   * standalone figure or a feed row.
+   */
+  decimals?: FiatDecimals
   direction?: AmountDirection
   failed?: boolean
   size?: keyof typeof SIZE_CLASS
@@ -139,7 +148,7 @@ export function Amount(props: AmountProps) {
       // formatted through its absolute value: no double sign. A non-zero
       // figure under a cent reads 4 decimals, "<$0.0001" below 0.00005 —
       // never "$0.00" (owner decision 2026-10-22, superseding #3897).
-      body = formatFiatDisplay(Math.abs(props.amount), props.currency)
+      body = formatFiatDisplay(Math.abs(props.amount), props.currency, props.decimals)
     }
   } else {
     body = props.symbol ? `${props.value} ${props.symbol}` : props.value

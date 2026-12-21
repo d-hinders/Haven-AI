@@ -69,6 +69,26 @@ describe('IssueSubBudgetModal (#3506)', () => {
     expect(screen.queryByText(/No approval needed/)).toBeNull()
   })
 
+  it('#5243: every date in a sentence stays on one line (a no-wrap span), and the text is unchanged', async () => {
+    renderModal()
+    const nowrapDateIn = (testId: string) => {
+      const span = screen.getByTestId(testId).querySelector('span.whitespace-nowrap')
+      expect(span, testId).not.toBeNull()
+      expect(span!.textContent).toMatch(/^\d{1,2} [A-Z][a-z]{2} \d{4}$/)
+    }
+    nowrapDateIn('sub-budget-ceiling')
+    // The clamped hint: an end date past the parent's end is pulled back to it.
+    fireEvent.change(screen.getByLabelText('Ends on'), { target: { value: '2999-01-01' } })
+    nowrapDateIn('sub-budget-end-clamped')
+    // The pending sentence, after issuing.
+    mockIssue.mockResolvedValue({ sub_budget: { expires_at: FAR }, parent_child_sub_budget: {}, next_action: 'x', sign_targets: [] })
+    fill()
+    fireEvent.click(screen.getByText('Issue sub-budget', { selector: 'button' }))
+    await waitFor(() => expect(screen.getByTestId('sub-budget-pending')).toBeTruthy())
+    nowrapDateIn('sub-budget-pending')
+    expect(screen.getByTestId('sub-budget-pending').textContent).toMatch(/nothing has moved\. It ends \d{1,2} [A-Z][a-z]{2} \d{4}\./)
+  })
+
   it('validates before calling the API', async () => {
     renderModal()
     fireEvent.click(screen.getByText('Issue sub-budget', { selector: 'button' }))

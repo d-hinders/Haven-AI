@@ -40,9 +40,12 @@
 // ESCAPE. A reviewed exception carries
 //   // amount-format: <reason of at least 20 characters>
 // (or `{/* amount-format: … */}` in JSX) on the offending line or the line
-// directly above it — the one placement rule of `lib/lint-escapes.mjs`. The
-// reason says why the site is not routed through a formatter (an exact
-// amount the user signs or types, a non-money number). A marker whose reason
+// directly above it. The marker must directly follow its comment opener
+// (`//`, `/*` or `/**`, only whitespace between, #5243): text such as
+// `'http://x amount-format: …'` is not a marker. The placement is the one
+// rule of `lib/lint-escapes.mjs`. The reason says why the site is not
+// routed through a formatter (an exact amount the user signs or types, a
+// non-money number). A marker whose reason
 // is shorter than 20 characters (trimmed) does not escape anything and FAILS
 // the run on its own, before the ratchet is consulted, as a malformed marker:
 // a label is not a reason.
@@ -56,7 +59,10 @@
 // KNOWN LIMIT. These are text patterns. Formatting by string slicing
 // (`fraction.slice(0, 2)`, `padEnd`) or by float division (`n / 1e6`) is NOT
 // seen, nor is a helper that wraps one of the keys under another name in a
-// file the ratchet already baselines. Review is the backstop for those.
+// file the ratchet already baselines. A string literal whose text is an
+// opener directly followed by the marker (`'// amount-format: …'`) still
+// counts as a marker: the rule narrows the heuristic, it does not parse
+// strings. Review is the backstop for those.
 //
 //   node scripts/lint-amount-format.mjs            # check against the baseline
 //   node scripts/lint-amount-format.mjs --update   # tighten after a reduction
@@ -145,15 +151,22 @@ export function codeLines(source) {
   return out
 }
 
+/**
+ * A marker directly after its comment opener: `//`, `/*` or `/**` (JSX's
+ * `{/*` included), then only whitespace, then `amount-format:` (#5243).
+ */
+const MARKER_AFTER_OPENER = /(?:\/\/|\/\*\*?)\s*amount-format:/
+
 /** The reason text of a marker on `line`, or null when the line has none. */
 export function markerReason(line) {
-  const at = line.indexOf(MARKER)
-  if (at === -1) return null
-  const before = line.slice(0, at)
-  // A marker is a comment: `//` or `/*` must open somewhere before it.
-  if (!before.includes('//') && !before.includes('/*')) return null
+  // The opener must come directly before the marker, so text such as
+  // `'http://x amount-format: …'` in a string is not a marker (#5243). The
+  // reason is read after the first such match, so a fake marker in a string
+  // before a real trailing one does not hide it.
+  const match = MARKER_AFTER_OPENER.exec(line)
+  if (!match) return null
   return line
-    .slice(at + MARKER.length)
+    .slice(match.index + match[0].length)
     .replace(/\*\/\s*\}?\s*$/, '')
     .trim()
 }

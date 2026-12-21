@@ -218,7 +218,12 @@ export default function IssueSubBudgetModal({ open, onClose, agentId, budgets, t
           <p className="text-sm text-[var(--v2-ink-2)]">
             It stays pending until {delegatingName} approves it with its own key. It can&rsquo;t be spent from yet,
             and nothing has moved.
-            {result.sub_budget?.expires_at ? ` It ends ${formatSubBudgetDate(result.sub_budget.expires_at)}.` : ''}
+            {/* #5243: the date stays on one line; it broke as "15 / Jan 2027". */}
+            {result.sub_budget?.expires_at ? (
+              <>
+                {' '}It ends <span className="whitespace-nowrap">{formatSubBudgetDate(result.sub_budget.expires_at)}</span>.
+              </>
+            ) : null}
           </p>
           <p className="text-sm text-[var(--v2-ink-2)]">
             Ask {delegatingName} to finish setting it up — it approves the sub-budget the next time it checks in with
@@ -250,7 +255,7 @@ export default function IssueSubBudgetModal({ open, onClose, agentId, budgets, t
 
           <p className="text-sm text-[var(--v2-ink-2)]" data-testid="sub-budget-ceiling">
             {delegatingName}&rsquo;s budget is {parentAmount} {symbol} {periodLabel}, until{' '}
-            {formatSubBudgetDate(budget.expires_at)}. A sub-budget can be this size or smaller, ends no later,
+            <span className="whitespace-nowrap">{formatSubBudgetDate(budget.expires_at)}</span>. A sub-budget can be this size or smaller, ends no later,
             and refills on the same schedule.
           </p>
 
@@ -315,7 +320,7 @@ export default function IssueSubBudgetModal({ open, onClose, agentId, budgets, t
             {endMessage ? <InlineAlert>{endMessage}</InlineAlert> : null}
             {endClamped ? (
               <p className="text-xs text-[var(--v2-ink-3)]" data-testid="sub-budget-end-clamped">
-                Ends {formatSubBudgetDate(budget.expires_at)}, when {delegatingName}&rsquo;s budget ends.
+                Ends <span className="whitespace-nowrap">{formatSubBudgetDate(budget.expires_at)}</span>, when {delegatingName}&rsquo;s budget ends.
               </p>
             ) : null}
           </div>

@@ -1475,7 +1475,9 @@ Structure:
    the tiles and tables stay.
 5. The agents table: the agent's `Monogram` and name (revoked agents get the
    shared `StatusBadge` "Revoked", not a truncated row), Spent with "N% of
-   spend" under it (the Share column merged in), Payments, Refused as a link
+   spend" under it (the Share column merged in; "<1%" or ">99%" where a whole
+   percent would read 0% or 100% of a share that is neither, and always on one
+   line, #5233), Payments, Refused as a link
    to that agent's refused attempts, Budget captioned by the shared
    budget-caption helper's compact `style: 'row'` caption (#3806, #4426 —
    whose symbol-decimals fallback, #4333, makes a 1.00 USDC budget read

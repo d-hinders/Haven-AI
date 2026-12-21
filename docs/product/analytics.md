@@ -249,7 +249,9 @@ budget can still be spent and the Agents-near-their-budget tile counts it)
 (#3540). Its columns (#4333): the agent's Monogram and name (a revoked agent
 gets the shared "Revoked" badge, not a truncated row), **Spent** with "N% of
 spend" under it (the former Share column merged into the figure it was a share
-of), Payments, **Refused** as a link to that agent's refused attempts
+of; a share that is not zero never reads 0% and one that is not the whole never
+reads 100%, so the caption reads "<1% of spend" or ">99% of spend" there, and
+it stays on one line in every row, #5233), Payments, **Refused** as a link to that agent's refused attempts
 ("1 · 2 attempts" when the attempts differ, on one line, the same string the
 phone row prints — #4426), **Budget** through the shared caption helper's
 compact `style: 'row'` caption, the one the dashboard agent row uses, with no

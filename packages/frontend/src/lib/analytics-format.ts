@@ -92,9 +92,20 @@ export function formatAnalyticsAmountCompact(amount: string, currency: Analytics
   }).format(value)
 }
 
-/** A percentage of an integer count ("72%") — used by the share column. */
+/**
+ * A share in [0, 1] as a whole percent ("72%") — the Agents table's "N% of
+ * spend" caption and its phone disclosure line.
+ *
+ * A share that is not zero never reads "0%", and a share that is not the whole
+ * never reads "100%" (#5233): a rounded 0 reads "<1%" and a rounded 100 reads
+ * ">99%". The same floor the amount rule has, where a non-zero figure never
+ * reads as zero.
+ */
 export function formatSharePercent(share: number): string {
-  return `${Math.round(share * 100)}%`
+  const rounded = Math.round(share * 100)
+  if (share > 0 && rounded === 0) return '<1%'
+  if (share < 1 && rounded === 100) return '>99%'
+  return `${rounded}%`
 }
 
 /**

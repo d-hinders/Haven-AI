@@ -650,6 +650,23 @@ merchant (`X402AlreadySettledError`). Otherwise it re-signs the same nonce,
 which a merchant kit proxy refuses with 402 `payment_mismatch`, and the SDK
 records that as a rejected retry.
 
+**What `accepted` may not carry (#5241).** `reportX402MerchantOutcome` refuses
+outcome `accepted` when `merchantBody` or `merchantResponse` (each read by
+itself) is a merchant kit answer about a settled payment that is not a
+delivery: one of the eight failed-call answers with a well-formed
+`payment.tx_hash`, `payment_in_flight`, `payment_used_for_other_product`, or a
+settled wrapper in the kit's shape under an `error` this SDK does not know (a
+non-empty `error` and a well-formed `payment.tx_hash`). It throws
+`HavenApiError` 400, before any request, with body
+`{ error_code: 'merchant_answer_not_a_delivery', merchant_answer, call_failed }`;
+when `call_failed` is `true`, report the same answer as outcome `call_failed`
+as above. The classification needs no settlement hash, so a hash that differs
+from the answer's does not let it through. `payment_already_delivered`, a
+known code with no well-formed `payment.tx_hash`, any other status and any
+other body are reported as before. The predicate is exported as
+`merchantAnswerNotADeliveryFor(status, body)`, and Haven's evidence route
+refuses such a `merchantResponse` too (400, same `error_code`).
+
 **The SDK retries such a call itself (#5199).** When `HavenClient.fetch()` or
 `payX402Quote()` gets that answer and it carries a `sign_in_with_x` challenge,
 the SDK presents the same payment again, in the same call: the same request,

@@ -355,7 +355,9 @@ the SAME request again with the SAME payment header plus the
 never a new payment. Then report once: \`"accepted"\` if a retry delivered,
 otherwise \`"call_failed"\` with, as \`merchant_body\`, the last body that says
 the call failed, and the evidence fields below. Never sweep for it, and tell
-the user. On a rejection, also pass the merchant's
+the user. Never report such a body, or one saying \`payment_in_flight\` or
+\`payment_used_for_other_product\`, as \`"accepted"\`: Haven refuses it and
+records nothing. On a rejection, also pass the merchant's
 body as \`merchant_body\` so its reason is recorded. Because Haven never sent
 that paid request, this is the only way it can learn the purchase failed —
 without it a failed purchase reads as complete for fifteen minutes. If the merchant's

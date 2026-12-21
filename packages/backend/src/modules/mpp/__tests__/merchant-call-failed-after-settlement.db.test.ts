@@ -22,7 +22,29 @@
  * - stops the agent-facing status from offering a fresh, re-signed payment,
  *   which would pay the merchant twice.
  */
-import { beforeAll, beforeEach, expect, it } from 'vitest'
+import { beforeAll, beforeEach, expect, it, vi } from 'vitest'
+
+// #5241: the erc7710 completion seam, stubbed so a test can see whether the
+// attach reached it. By default it is the real function (a no-op for every
+// payment that is not a pending erc7710 one); a test may make it confirm.
+const observeErc7710 = vi.hoisted(() => ({ override: null as null | ((...args: unknown[]) => Promise<unknown>), calls: 0 }))
+vi.mock('../../x402/settlement-observed.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../x402/settlement-observed.js')>()
+  return {
+    ...actual,
+    observeErc7710Settlement: async (...args: Parameters<typeof actual.observeErc7710Settlement>) => {
+      observeErc7710.calls += 1
+      return observeErc7710.override ? observeErc7710.override(...args) : actual.observeErc7710Settlement(...args)
+    },
+  }
+})
+// The evidence write captures book-time FX over the live network; this file
+// asserts nothing about FX (same stub as delivery-reference.test.ts).
+vi.mock('../../../infra/fiat-values.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../infra/fiat-values.js')>()),
+  getBookTimeCapture: async () => null,
+}))
+
 import db from '../../../db.js'
 import { describeDb, initDbHarness, resetDb } from '../../../infra/__tests__/helpers/db-harness.js'
 import {
@@ -47,6 +69,7 @@ import {
 import { type AgentContext } from '../../../middleware/agentAuth.js'
 import { getAgentPaymentStatus, isFundedX402AwaitingMerchantLeg } from '../../payments/agent-payment-status.js'
 import { handleReconciliationEvent, RECONCILIATION_EVENT_TYPES } from '../reconciliation.js'
+import { attachEvidenceHandler } from '../evidence.js'
 
 const CALL_FAILED = 'merchant_call_failed_after_settlement'
 const REJECTED = 'merchant_retry_rejected_after_payment'
@@ -74,6 +97,8 @@ interface SeedOptions {
   events?: string[]
   evidenceProofStatus?: 'payment_confirmed' | 'merchant_response_observed' | 'protocol_receipt_attached'
   confirmedMinutesAgo?: number
+  /** #5241: an unconfirmed intent (`submitted`, no tx hash), as an erc7710 payment sits before its settlement is reported. */
+  submitted?: boolean
 }
 
 /** A confirmed x402 EIP-3009 payment, with the open events and the evidence row asked for. */
@@ -105,8 +130,8 @@ async function seed(opts: SeedOptions = {}): Promise<Seeded> {
      VALUES ($1, $2, $3, $4, 'USDC',
              '0x036cbd53842c5426634e7929541ec2318f3dcf7e',
              '0x00000000000000000000000000000000000000c1',
-             '100000', '0.10', $5, 0, '0xsign', 'confirmed', $6,
-             NOW() - ($7 || ' minutes')::interval,
+             '100000', '0.10', $5, 0, '0xsign', $10::TEXT, $6,
+             CASE WHEN $10::TEXT = 'confirmed' THEN NOW() - ($7 || ' minutes')::interval END,
              NOW() + interval '10 minutes', $8, $8,
              'https://merchant.example/v1/items/1',
              '0x00000000000000000000000000000000000000c1', $9::jsonb)
@@ -117,13 +142,14 @@ async function seed(opts: SeedOptions = {}): Promise<Seeded> {
       ACCOUNT,
       CHAIN_ID,
       DELEGATE,
-      txHash,
+      opts.submitted ? null : txHash,
       String(opts.confirmedMinutesAgo ?? 60),
       opts.rail ?? 'x402',
       JSON.stringify({
         ...(opts.scheme === null ? {} : { settlement_scheme: opts.scheme ?? 'eip3009' }),
         ...(opts.verifiedSettlement ? { merchant_settlement_tx_hash: `0x${'5e'.repeat(32)}` } : {}),
       }),
+      opts.submitted ? 'submitted' : 'confirmed',
     ],
   )
   const paymentId = intent.rows[0].id
@@ -443,5 +469,157 @@ describeDb('#5199: a payment the merchant took and whose call failed', () => {
   it('a stranded-funds event on the same payment still answers sweep', async () => {
     const s = await seed({ events: [REJECTED, CALL_FAILED] })
     expect((await getAgentPaymentStatus(s.agent, s.paymentId))?.next_action).toBe('sweep_stranded_funds')
+  })
+})
+
+// ── #5241: the evidence route refuses a merchant response that is not a delivery ──
+
+const SETTLEMENT_TX = `0x${'cd'.repeat(32)}`
+const RESOURCE = 'https://merchant.example/v1/items/1'
+/** The merchant kit's 200 answer about a settled payment. */
+const kitAnswer = (error: string, over: Record<string, unknown> = {}): Record<string, unknown> => ({
+  error,
+  message: 'The payment settled and the upstream call failed.',
+  payment: { tx_hash: SETTLEMENT_TX, chain: 'eip155:84532' },
+  retry: { forwards_left: 2 },
+  ...over,
+})
+
+async function evidenceRows(paymentId: string): Promise<Array<{ proof_status: string }>> {
+  const result = await db.query<{ proof_status: string }>(
+    `SELECT proof_status FROM machine_payment_evidence WHERE payment_intent_id = $1 ORDER BY created_at`,
+    [paymentId],
+  )
+  return result.rows
+}
+
+async function intentRow(paymentId: string): Promise<{ status: string; tx_hash: string | null; merchant_settlement_tx_hash: string | null }> {
+  const result = await db.query<{ status: string; tx_hash: string | null; merchant_settlement_tx_hash: string | null }>(
+    `SELECT status, tx_hash, machine_metadata->>'merchant_settlement_tx_hash' AS merchant_settlement_tx_hash
+       FROM payment_intents WHERE id = $1`,
+    [paymentId],
+  )
+  return result.rows[0]
+}
+
+describeDb('#5241: the evidence route never records a merchant answer that is not a delivery', () => {
+  beforeAll(initDbHarness)
+  beforeEach(async () => {
+    await resetDb()
+    observeErc7710.override = null
+    observeErc7710.calls = 0
+  })
+
+  const notADelivery: Array<[string, Record<string, unknown>]> = [
+    ['a failed call', kitAnswer('upstream_failed_after_settlement')],
+    ['a call still in flight', kitAnswer('payment_in_flight')],
+    ['a payment used for another product', kitAnswer('payment_used_for_other_product')],
+    ['an unknown settled answer', kitAnswer('payment_reversed')],
+  ]
+
+  it.each(notADelivery)('%s: 400 with a typed code, no evidence row, proof status unchanged, the open failed-call event still open', async (_name, answer) => {
+    const s = await seed({ verifiedSettlement: true, evidenceProofStatus: 'payment_confirmed', events: [CALL_FAILED] })
+    const result = await attachEvidenceHandler(s.agent.id, {
+      paymentId: s.paymentId,
+      rail: 'x402',
+      txHash: s.txHash,
+      resourceUrl: RESOURCE,
+      merchantStatus: 200,
+      merchantResponse: answer,
+    })
+    expect(result.statusCode).toBe(400)
+    expect(result.body).toMatchObject({ error_code: 'merchant_answer_not_a_delivery' })
+    expect(await evidenceRows(s.paymentId)).toEqual([{ proof_status: 'payment_confirmed' }])
+    expect(await eventStatus(s.paymentId, CALL_FAILED)).toBe('open')
+  })
+
+  it('with no merchantStatus at all, the answer is still refused', async () => {
+    const s = await seed({ verifiedSettlement: true, events: [CALL_FAILED] })
+    const result = await attachEvidenceHandler(s.agent.id, {
+      paymentId: s.paymentId,
+      rail: 'x402',
+      txHash: s.txHash,
+      merchantResponse: kitAnswer('sell_check_refused'),
+    })
+    expect(result.statusCode).toBe(400)
+    expect(result.body).toMatchObject({ error_code: 'merchant_answer_not_a_delivery' })
+    expect(await evidenceRows(s.paymentId)).toEqual([])
+    expect(await eventStatus(s.paymentId, CALL_FAILED)).toBe('open')
+  })
+
+  it('reported with the merchant\'s settlement hash on an eip3009 payment: refused, and no settlement hash is written', async () => {
+    const s = await seed({ scheme: 'eip3009' })
+    const result = await attachEvidenceHandler(s.agent.id, {
+      paymentId: s.paymentId,
+      rail: 'x402',
+      txHash: SETTLEMENT_TX,
+      merchantStatus: 200,
+      merchantResponse: kitAnswer('upstream_failed_after_settlement'),
+      paymentProofHeader: 'aGVhZGVy',
+    })
+    expect(result.statusCode).toBe(400)
+    expect(await intentRow(s.paymentId)).toMatchObject({ status: 'confirmed', tx_hash: s.txHash, merchant_settlement_tx_hash: null })
+    expect(await evidenceRows(s.paymentId)).toEqual([])
+  })
+
+  it('on an erc7710 payment still `submitted`: refused before the completion seam, so the intent is left unconfirmed', async () => {
+    const s = await seed({ scheme: 'erc7710', submitted: true })
+    // Were the seam reached, it would confirm the intent from the reported hash.
+    observeErc7710.override = async () => {
+      await db.query(`UPDATE payment_intents SET status = 'confirmed', tx_hash = $2, confirmed_at = NOW() WHERE id = $1`, [
+        s.paymentId,
+        SETTLEMENT_TX,
+      ])
+      return { outcome: 'confirmed' }
+    }
+    const result = await attachEvidenceHandler(s.agent.id, {
+      paymentId: s.paymentId,
+      rail: 'x402',
+      txHash: SETTLEMENT_TX,
+      resourceUrl: RESOURCE,
+      merchantStatus: 200,
+      merchantResponse: kitAnswer('upstream_failed_after_settlement'),
+    })
+    expect(result.statusCode).toBe(400)
+    expect(result.body).toMatchObject({ error_code: 'merchant_answer_not_a_delivery' })
+    expect(observeErc7710.calls).toBe(0)
+    expect(await intentRow(s.paymentId)).toMatchObject({ status: 'submitted', tx_hash: null })
+    expect(await evidenceRows(s.paymentId)).toEqual([])
+  })
+
+  it('is refused before the payment is read: an unknown payment answers 400, not 404', async () => {
+    const s = await seed()
+    const result = await attachEvidenceHandler(s.agent.id, {
+      paymentId: '00000000-0000-4000-8000-000000005241',
+      rail: 'x402',
+      txHash: s.txHash,
+      merchantStatus: 200,
+      merchantResponse: kitAnswer('payment_in_flight'),
+    })
+    expect(result.statusCode).toBe(400)
+    expect(result.body).toMatchObject({ error_code: 'merchant_answer_not_a_delivery' })
+  })
+
+  it.each([
+    ['no merchantResponse', undefined, 200],
+    ['an ordinary merchantResponse', { invoice_id: 'inv_5241', status: 'paid' }, 200],
+    ['a delivered answer', kitAnswer('payment_already_delivered'), 200],
+    ['a failed-call code with a malformed tx_hash', kitAnswer('upstream_failed_after_settlement', { payment: { tx_hash: '0x12' } }), 200],
+    ['the failure answer under another status than 200', kitAnswer('upstream_failed_after_settlement'), 201],
+    ['an unknown wrapper with an empty error (another merchant\'s delivery)', { error: '', payment: { tx_hash: '' } }, 200],
+    ['an unknown wrapper with a placeholder hash', { error: 'none', payment: { tx_hash: 'n/a' }, result: 'delivered' }, 200],
+  ])('an attach with %s is unchanged: 202, the merchant response recorded, the open event closed', async (_name, merchantResponse, merchantStatus) => {
+    const s = await seed({ verifiedSettlement: true, evidenceProofStatus: 'payment_confirmed', events: [CALL_FAILED] })
+    const result = await attachEvidenceHandler(s.agent.id, {
+      paymentId: s.paymentId,
+      rail: 'x402',
+      txHash: s.txHash,
+      resourceUrl: RESOURCE,
+      merchantStatus,
+      ...(merchantResponse ? { merchantResponse } : {}),
+    })
+    expect(result.statusCode).toBe(202)
+    expect((await evidenceRows(s.paymentId)).map((row) => row.proof_status)).toContain('merchant_response_observed')
+    expect(await eventStatus(s.paymentId, CALL_FAILED)).toBe('resolved')
   })
 })

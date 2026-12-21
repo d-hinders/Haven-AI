@@ -303,6 +303,103 @@ function callFailedSettlementRefusal(
   })
 }
 
+/**
+ * #5241: the longest `merchant_body` `haven_report_x402_outcome` accepts
+ * (`contracts.ts`). A body longer than this cannot be handed back.
+ */
+const REPORT_MERCHANT_BODY_MAX_LENGTH = 4096
+
+/**
+ * #5241: the answer an `accepted` report refused as not a delivery can be
+ * handed back with, as a `call_failed` report, or `null`. Chosen up front from
+ * what the call itself carried; `acceptedNotADeliveryHandoff` builds the step.
+ *
+ * Handed back only when the answer the call carried
+ * is a failed call that the report will record as it stands: read by the same
+ * classifier, against the same settlement hash, and short enough for
+ * `merchant_body`. The handed-back arguments are this call's own: the answer
+ * (as `merchant_body`, or the `merchant_response` object as JSON when only
+ * that was sent), the evidence as sent, and the payment header. Not carried:
+ * `delivery_reference`, `purchase_group_id` and `merchant_response`, which a
+ * `call_failed` report does not use. Otherwise (a call still in flight, a
+ * payment for another product, an unknown settled answer, or a failed call
+ * that cannot be handed back) the status read, never a payment tool or the
+ * sweep.
+ */
+function callFailedAnswerToHandBack(
+  args: Record<string, any>,
+  evidence: { settlementTxHash: string } | null,
+): string | null {
+  const answer: string | undefined =
+    typeof args.merchant_body === 'string'
+      ? args.merchant_body
+      : args.merchant_response !== undefined
+        ? JSON.stringify(args.merchant_response)
+        : undefined
+  if (answer === undefined || answer.length > REPORT_MERCHANT_BODY_MAX_LENGTH) return null
+  return merchantCallFailedAfterSettlementFor(args.merchant_status, answer, evidence?.settlementTxHash) !== null
+    ? answer
+    : null
+}
+
+/** #5241: the handoff for the answer chosen by `callFailedAnswerToHandBack` (`null`: the status read). */
+function acceptedNotADeliveryHandoff(callFailedAnswer: string | null, args: Record<string, any>): HostedHandoff {
+  if (callFailedAnswer === null) return paymentStatusHandoff(args.payment_id)
+  return {
+    nextTool: 'haven_report_x402_outcome',
+    nextArguments: {
+      payment_id: args.payment_id,
+      outcome: 'call_failed',
+      merchant_status: args.merchant_status,
+      merchant_body: callFailedAnswer,
+      ...(args.settlement_tx_hash ? { settlement_tx_hash: args.settlement_tx_hash } : {}),
+      ...(args.payment_response ? { payment_response: args.payment_response } : {}),
+      ...prefillablePaymentHeader(args.payment_header),
+    },
+  }
+}
+
+/**
+ * #5241: Haven refused an `accepted` report because the merchant's answer is
+ * not a delivery (the SDK's `merchant_answer_not_a_delivery`, raised before
+ * anything is read or written). Two codes, by the handoff chosen above:
+ * `ACCEPTED_OUTCOME_IS_CALL_FAILED` hands back the same call as `call_failed`;
+ * `ACCEPTED_OUTCOME_NOT_A_DELIVERY` names the status read. The merchant's
+ * code is from the SDK's closed set (or `unknown_settled_answer`); nothing
+ * else of the body is repeated.
+ */
+function acceptedNotADeliveryRefusal(
+  err: unknown,
+  args: Record<string, any>,
+  evidence: { settlementTxHash: string } | null,
+): HostedToolError | null {
+  if (args.outcome !== 'accepted') return null
+  if (!(err instanceof HavenApiError) || err.statusCode !== 400) return null
+  const body = err.body as { error_code?: unknown; merchant_answer?: unknown } | undefined
+  if (body?.error_code !== 'merchant_answer_not_a_delivery') return null
+  const paymentId: string = args.payment_id
+  const merchantAnswer = typeof body.merchant_answer === 'string' ? body.merchant_answer : 'unknown_settled_answer'
+  const callFailedAnswer = callFailedAnswerToHandBack(args, evidence)
+  const callFailed = callFailedAnswer !== null
+  return new HostedToolError({
+    code: callFailed ? 'ACCEPTED_OUTCOME_IS_CALL_FAILED' : 'ACCEPTED_OUTCOME_NOT_A_DELIVERY',
+    message:
+      `Payment ${paymentId}: outcome "accepted" was refused and nothing was recorded. The merchant's answer ` +
+      `(${merchantAnswer}) is about a settled payment and is not a delivery. ` +
+      (callFailed
+        ? 'It says the call this payment paid for failed: report it with outcome "call_failed", as next_arguments ' +
+          'carry it (the same answer and evidence). '
+        : 'Read the payment status; do not report this answer as "accepted" again. ') +
+      'Do not sweep and do not pay again.',
+    statusCode: 400,
+    paymentId,
+    nextStep: refusalNextStep({
+      nextAction: callFailed ? AgentPaymentNextAction.RetryWithExplicitContext : AgentPaymentNextAction.CheckStatusLater,
+      ...acceptedNotADeliveryHandoff(callFailedAnswer, args),
+    }),
+  })
+}
+
 function reportOutcomeHandoff(
   outcome: 'accepted' | 'rejected' | 'call_failed',
   offerSettlementEvidence: boolean,
@@ -1957,6 +2054,10 @@ export function createPlainHttpX402Handlers(
             throw (
               erc7710OutcomeRefusal(err, args, evidence) ??
               (args.outcome === 'call_failed' ? callFailedSettlementRefusal(err, args.payment_id, callFailedEvidence) : null) ??
+              // #5241: an `accepted` report whose answer is not a delivery,
+              // refused by the SDK before anything was read or written. The
+              // folded evidence below is then not posted either.
+              acceptedNotADeliveryRefusal(err, args, evidence) ??
               err
             )
           })

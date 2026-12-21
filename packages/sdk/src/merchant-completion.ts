@@ -29,6 +29,7 @@ import { x402PaymentHeaderNamesFor, x402PaymentHeaderNamesSent, x402PaymentHeade
 import { decidePostFundingMerchantAnswer, parseProtocolReceiptHeader } from './merchant-answer.js'
 import {
   MERCHANT_CALL_FAILED_STATUS,
+  merchantAnswerNotADeliveryFor,
   merchantCallFailedAfterSettlementFor,
   type MerchantCallFailedAfterSettlement,
   type MerchantCallFailedCode,
@@ -113,6 +114,12 @@ const MERCHANT_BODY_SNIPPET_LIMIT = 1000
 
 /** #5199: the reconciliation event for a payment the merchant took and whose call failed. */
 export const MERCHANT_CALL_FAILED_EVENT_TYPE = 'merchant_call_failed_after_settlement'
+
+/**
+ * #5241: the `error_code` of the refusal of an `accepted` report whose answer
+ * is not a delivery. The hosted report tool maps it by this code.
+ */
+const MERCHANT_ANSWER_NOT_A_DELIVERY_CODE = 'merchant_answer_not_a_delivery'
 
 /**
  * #5199: what the event carries. Only values from the classifier's closed
@@ -1272,6 +1279,39 @@ export class MerchantCompletion {
         undefined,
         input.paymentId,
       )
+    }
+    // #5241: an `accepted` report records the payment as delivered, which
+    // closes any open failed-call event and makes every later `call_failed`
+    // report refused. So an answer that is not a delivery (a failed call, a
+    // call still in flight, a payment for another product, an unknown settled
+    // answer) is refused HERE, before the status read and before anything is
+    // written. Read in `merchantBody` and in `merchantResponse`, each by itself.
+    // Classified without any settlement hash: an answer about a settled
+    // payment is no delivery whichever transaction it names.
+    if (input.outcome === 'accepted') {
+      const notADelivery =
+        (input.merchantBody !== undefined ? merchantAnswerNotADeliveryFor(input.merchantStatus, input.merchantBody) : null) ??
+        (input.merchantResponse !== undefined
+          ? merchantAnswerNotADeliveryFor(input.merchantStatus, input.merchantResponse)
+          : null)
+      if (notADelivery) {
+        throw new HavenApiError(
+          `outcome "accepted" refused: the merchant's answer is not a delivery (${notADelivery.answer}). ` +
+            (notADelivery.callFailed
+              ? 'It says the payment settled and the call was not delivered: report it as outcome "call_failed" ' +
+                'with the same answer as merchant_body. '
+              : 'It says the payment settled and was not delivered for this call: read the payment status, ' +
+                'and do not report this answer again. ') +
+            'Nothing was recorded. Do not sweep and do not pay again.',
+          400,
+          {
+            error_code: MERCHANT_ANSWER_NOT_A_DELIVERY_CODE,
+            merchant_answer: notADelivery.answer,
+            call_failed: notADelivery.callFailed,
+          },
+          input.paymentId,
+        )
+      }
     }
 
     const status = await this.getPaymentStatus(input.paymentId)

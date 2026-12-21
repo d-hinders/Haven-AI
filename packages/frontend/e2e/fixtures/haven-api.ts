@@ -580,7 +580,7 @@ const balances = [
     symbol: 'USDC',
     address: '0xddafbb505ad214d7b80b1f830fccc89b60fb7a83',
     balance: '1250000000',
-    formatted: '1250',
+    formatted: '1250.00',
     decimals: 6,
   },
 ]
@@ -1978,7 +1978,7 @@ export async function mockHavenApi(page: Page) {
           {
             symbol: 'USDC',
             balance: '1250000000',
-            formatted: '1250',
+            formatted: '1250.00',
             usdValue: 1250,
             eurValue: 1138,
             sekValue: 13450,

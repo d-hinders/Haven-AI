@@ -513,6 +513,49 @@ describe('AccountDetailClient', () => {
       })
     })
 
+    // #5195: the Holdings amount is the token rule (two or four, rounded
+    // down, always two), and the page total is a booked figure per value.
+    describe('token amounts and the total (#5195)', () => {
+      function pageWith(formatted: string, totalUsd: number) {
+        mockUsePortfolio.mockReturnValue({
+          totalUsd,
+          totalEur: totalUsd,
+          totalSek: totalUsd,
+          breakdown: [
+            { symbol: 'USDC', balance: '1234000', formatted, usdValue: totalUsd, eurValue: totalUsd, sekValue: totalUsd },
+          ],
+          loading: false,
+          error: null,
+          refetch: vi.fn(),
+        })
+        render(<AccountDetailClient />)
+        return screen.getByRole('region', { name: 'Holdings' })
+      }
+
+      it('a third decimal prints four, never three; the served string stays the tooltip', () => {
+        const section = pageWith('1.234', 1.23)
+        expect(within(section).getByText('1.2340')).toHaveAttribute('title', '1.234')
+        expect(within(section).queryByText('1.234')).toBeNull()
+      })
+
+      it('an amount served without decimals is padded to two', () => {
+        const section = pageWith('1250', 1250)
+        expect(within(section).getByText('1250.00')).toHaveAttribute('title', '1250')
+      })
+
+      it('the page total under half a cent reads four decimals, never $0.00', () => {
+        pageWith('0.0031', 0.0031)
+        const balance = screen.getByRole('region', { name: 'Balance' })
+        expect(within(balance).getByText('$0.0031')).toBeInTheDocument()
+        expect(within(balance).queryByText('$0.00')).toBeNull()
+      })
+
+      it('the page total of half a cent or more stays at two, rounded to nearest', () => {
+        pageWith('12.4983', 12.4983)
+        expect(within(screen.getByRole('region', { name: 'Balance' })).getByText('$12.50')).toBeInTheDocument()
+      })
+    })
+
     // #5194: each Holdings value is a secondary line under its own token,
     // not a column, so it decides per value: a holding under half a cent
     // reads four decimals and never raises the ones beside it.

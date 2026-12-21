@@ -97,8 +97,8 @@ describe('holdingRows (#4097)', () => {
   })
 })
 
-describe('holdingDisplayAmount (#4197)', () => {
-  // The five owner examples, verbatim from the issue.
+describe('holdingDisplayAmount (#4197, #5195)', () => {
+  // The five owner examples of #4197, verbatim from the issue.
   it.each([
     ['8.225255', '8.2252'],
     ['0.99999', '0.9999'],
@@ -109,34 +109,70 @@ describe('holdingDisplayAmount (#4197)', () => {
     expect(holdingDisplayAmount(served)).toBe(displayed)
   })
 
-  it('rounds DOWN by string truncation, never through floats (0.57 is not 0.5699)', () => {
-    // The float path the issue bars: Math.floor(parseFloat('0.57') * 1e4) / 1e4
-    // lands at 0.5699. String truncation cannot.
+  it('rounds DOWN in string arithmetic, never through floats (0.57 is not 0.5699)', () => {
+    // The float path #4197 bars: Math.floor(parseFloat('0.57') * 1e4) / 1e4
+    // lands at 0.5699. String arithmetic cannot.
     expect(holdingDisplayAmount('0.570009')).toBe('0.57')
     expect(holdingDisplayAmount('1.999999')).toBe('1.9999')
     expect(holdingDisplayAmount('12.345679')).toBe('12.3456')
   })
 
-  it('keeps the 2-decimal minimum — trailing zeros the cut exposes trim back to it', () => {
+  it('prints two decimals when the amount cut to four is a whole hundredth', () => {
     expect(holdingDisplayAmount('42.00')).toBe('42.00')
     expect(holdingDisplayAmount('12.50')).toBe('12.50')
     expect(holdingDisplayAmount('10.00005')).toBe('10.00')
     expect(holdingDisplayAmount('1.230049')).toBe('1.23')
   })
 
+  it('#5195: never three decimals — a third decimal prints four', () => {
+    expect(holdingDisplayAmount('1.234')).toBe('1.2340')
+    expect(holdingDisplayAmount('0.018')).toBe('0.0180')
+    expect(holdingDisplayAmount('0.001')).toBe('0.0010')
+  })
+
   it('a non-zero amount below 0.0001 reads "<0.0001", never "0.0000"', () => {
     expect(holdingDisplayAmount('0.000099')).toBe('<0.0001')
-    // 0.0001 itself is exactly at the threshold and renders as served.
+    // 0.0001 itself is exactly at the threshold.
     expect(holdingDisplayAmount('0.0001')).toBe('0.0001')
     expect(holdingDisplayAmount('0.00010')).toBe('0.0001')
   })
 
-  it('a zero read renders as served — "<0.0001" would claim a hidden remainder', () => {
+  it('#5195: a zero reads 0.00 (always two), never "<0.0001"', () => {
     expect(holdingDisplayAmount('0.00')).toBe('0.00')
-    expect(holdingDisplayAmount('0')).toBe('0')
+    expect(holdingDisplayAmount('0')).toBe('0.00')
+    expect(holdingDisplayAmount('0.000000')).toBe('0.00')
   })
 
-  it('an integer-shaped wire string passes through untouched', () => {
-    expect(holdingDisplayAmount('42')).toBe('42')
+  it('#5195: an integer-shaped string is padded to two decimals', () => {
+    expect(holdingDisplayAmount('42')).toBe('42.00')
+    expect(holdingDisplayAmount('1250')).toBe('1250.00')
+  })
+
+  it('a string the formatter cannot read prints as served', () => {
+    expect(holdingDisplayAmount('1,250.00')).toBe('1,250.00')
+    expect(holdingDisplayAmount('')).toBe('')
+    expect(holdingDisplayAmount('n/a')).toBe('n/a')
+  })
+})
+
+describe('holdingRateLine — a booked figure (#5195)', () => {
+  const row = (rate: number | null) => ({ symbol: 'PEPE', amount: '1.00', value: null, rate })
+
+  it('a rate under half a cent reads four decimals, never 0.00', () => {
+    expect(holdingRateLine(row(0.0031), 'SEK')).toBe('1 PEPE = 0,0031\u00a0kr')
+    expect(holdingRateLine(row(0.0031), 'EUR')).toBe('1 PEPE = 0,0031\u00a0\u20ac')
+  })
+
+  it('a rate under the four-decimal floor reads "<"', () => {
+    expect(holdingRateLine(row(0.00002), 'SEK')).toBe('1 PEPE = <0,0001\u00a0kr')
+  })
+
+  it('a rate of half a cent or more reads two decimals, rounded to nearest', () => {
+    expect(holdingRateLine(row(9.4983), 'SEK')).toBe('1 PEPE = 9,50\u00a0kr')
+    expect(holdingRateLine(row(0.018), 'SEK')).toBe('1 PEPE = 0,02\u00a0kr')
+  })
+
+  it('no rate, no line', () => {
+    expect(holdingRateLine(row(null), 'SEK')).toBeNull()
   })
 })

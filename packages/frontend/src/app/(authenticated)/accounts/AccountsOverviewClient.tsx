@@ -11,7 +11,8 @@ import { usePortfolio } from '@/hooks/usePortfolio'
 import { usePreferences } from '@/hooks/usePreferences'
 import { DEFAULT_CHAIN_ID } from '@/lib/chains'
 import { ARCHIVED_FACET, facetMatches } from '@/lib/agent-list-filters'
-import { formatFiat, formatFiatDisplay, fiatDecimals, timeAgo } from '@/lib/format'
+import { formatFiatDisplay, fiatDecimals, timeAgo } from '@/lib/format'
+import { holdingDisplayAmount } from '@/lib/account-holdings'
 import { isTestnetChain } from '@/lib/marketplace'
 import { hasNonZeroBalance } from '@/lib/portfolio-breakdown'
 import { BalanceFreshnessIndicator } from '@/components/haven'
@@ -163,7 +164,7 @@ function AccountCard({
         ) : (
           <div className="flex flex-wrap items-baseline gap-2">
             <p className="v2-tabular text-2xl font-semibold tracking-tight text-[var(--v2-ink)]">
-              {formatFiat(fiatTotal, currency)}
+              {formatFiatDisplay(fiatTotal, currency)}
             </p>
             {degradedFreshness && (
               <span className="relative z-[var(--v2-z-content)]">
@@ -238,7 +239,12 @@ function AccountCard({
                   >
                     <span className="truncate">
                       <span className="font-medium text-[var(--v2-ink)]">{item.symbol}</span>{' '}
-                      <span className="v2-tabular text-[var(--v2-ink-3)]">{item.formatted}</span>
+                      {/* #5195: the token rule, per value (two or four
+                          decimals, rounded down); the title carries the
+                          amount as served. */}
+                      <span className="v2-tabular text-[var(--v2-ink-3)]" title={item.formatted}>
+                        {holdingDisplayAmount(item.formatted)}
+                      </span>
                     </span>
                     <span className="v2-tabular flex-shrink-0 text-[var(--v2-ink-3)]">
                       {formatFiatDisplay(fiatValue ?? 0, currency, tokenValueDecimals)}

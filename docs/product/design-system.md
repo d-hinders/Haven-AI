@@ -117,6 +117,9 @@ covers:
   - packages/frontend/src/__tests__/token-contrast.test.ts
   - packages/frontend/src/__tests__/z-index-scale.test.ts
   - packages/frontend/src/app/(authenticated)/accounts/AccountsOverviewClient.tsx
+  - packages/frontend/src/lib/token-amount.ts
+  - packages/frontend/src/lib/account-holdings.ts
+  - packages/frontend/src/components/marketplace/MerchantCard.tsx
   - packages/frontend/src/app/(authenticated)/contacts/page.tsx
   - packages/frontend/src/components/contacts/ContactDialog.tsx
   - packages/frontend/src/components/AgentPanel.tsx
@@ -1457,8 +1460,12 @@ answered: *"App-wide"*.
   `$1.2345`, 1.00001 reads `$1.00` and 0.30 + 0.20 still reads `$0.50`. In a
   converted currency ("≈") only a remainder under half a cent after conversion
   does (`isSubCent`), so a figure struck at today's rate never claims precision
-  it lacks. The floor stays: a non-zero figure under `0.00005` reads `<$0.0001`
-  (`<0,0001 kr`, `<0,0001 €`), never `$0.00`.
+  it lacks. The floor (#5195): unconverted, a non-zero amount under 0.0001
+  reads `<$0.0001` (`<0.0001 USDC` in USDC mode), never `$0.00` and never
+  `$0.0001`, which would read higher than it is. Converted, such an amount
+  keeps its own magnitude at four decimals (60 atomic at a rate of 10.5 reads
+  `0,0006 kr`), and `<0,0001 kr` only when the converted figure is itself
+  under `0.00005`.
 - **"Needs four", where only a booked or converted figure is known**
   (Transactions, the dashboard, Analytics spend and balance, the agent page's
   spent figure, the per-token values on account pages; #5194, owner answer A,
@@ -1496,12 +1503,16 @@ answered: *"App-wide"*.
     mode passes it on as `decimals`; Analytics' `formatAnalyticsAmount`,
     `formatAnalyticsAmountCompact` and `formatAnalyticsValue` print through
     `formatFiatDisplay`. The compact form has no four-decimal notation, so
-    under half a cent it reads as the full form does. `formatFiat`, plain two
-    decimals, still drives the fiat balance totals (the dashboard total and
-    its count-up, the accounts overview total, the account page total), the
-    rate line and the budget sentence until #5195. The dashboard summary goes
-    further and reads a week under a cent as a payment count rather than any
-    figure.
+    under half a cent it reads as the full form does. The fiat balance totals
+    (the dashboard total, the accounts overview card total, the account page
+    total), the sparkline's spoken range and the rate line print through
+    `formatFiatDisplay`, per value, since #5195 step 1a. The dashboard total
+    decides once, on its end value: a total that needs four decimals is shown
+    at once with no count-up, and any other total counts up with every frame
+    at two. Outside `lib/format.ts`, `formatFiat` (plain two decimals) now
+    has one caller, the budget sentence in `lib/agent-spend-summary.ts`,
+    until #5195 step 1b. The dashboard summary goes further and reads a week
+    under a cent as a payment count rather than any figure.
   - Not reachable from the frontend: a transaction under 0.00005 arrives as
     `0` in the four-decimal wire fields and reads `$0.00`.
 
@@ -1516,11 +1527,76 @@ are per value; a count-up animation decides once, on its end value.
 
 Where the exact amount is known the decision is ONE function — `amountDecimals`
 in `lib/sales.ts`, which answers for one atomic amount and for a set of them (a
-column) — and `salesAmountText`, `salesSumAmountText`, `tokenText` and
-`SalesBreakdownCard`'s Revenue column all ask it. Where only a booked figure is
+column) — and `salesAmountText`, `salesNumberText`, `salesSumAmountText`
+(through `salesAmountText`) and `SalesBreakdownCard`'s Revenue column
+(`salesColumnTexts`) ask it. `tokenText` and `usdcText` do not: a per-value
+USDC figure is decided and printed by the token formatter (`formatTokenAmount`,
+below), which every USDC-mode figure of the functions above prints through too,
+so the two agree. Where only a booked figure is
 known it is `fiatDecimals` in `lib/format.ts` (#5194). A converted figure is
 judged by the same threshold in both, `isSubCent`. `formatFiatDisplay`'s output for a single value is what
 it was before #5194.
+
+**Token amounts (#5195; owner decisions d-hinders 2026-12-10 on #5192, Antonio
+2026-12-21).** A displayed token amount — a balance or a budget figure — follows
+the same two-or-four rule through ONE formatter, `formatTokenAmount` in
+`lib/token-amount.ts`, in integer and string arithmetic (never a float):
+
+- **Two or four, always two.** Two decimals, four when the amount rounded to
+  four is not a whole hundredth; never one, three, five or none. d-hinders,
+  2026-12-10: two by default, four when the third or fourth is not zero, never
+  three or five, and more than four is rounded down to four. Antonio,
+  2026-12-21: **always two** — token balances and budgets are padded to two
+  decimals everywhere (`250.00 USDC per day`, `187.50 USDC left`, a zero
+  balance `0.00`).
+- **Balances round down.** d-hinders, 2026-12-10: a balance never reads higher
+  than it is. `1.239999` reads `1.2399`, `1.234` reads `1.2340`, `1.00001`
+  reads `1.00`. Antonio, 2026-12-21: rounding down covers token amounts only; a
+  fiat valuation of a balance is a booked figure (nearest, four decimals only
+  under half a cent).
+- **Budgets: left and budget down, used up.** d-hinders, 2026-12-10: displayed
+  budget figures follow the same rule, rounded down. Antonio, 2026-12-21: in a
+  budget line the remaining and the budget figures round **down**; a **used**
+  or **spent** figure rounds **up** to four decimals, so no line shows more
+  room than there is.
+- **Capped at the budget.** A used figure never prints higher than the budget
+  printed beside it: used = budget = 1.239999 reads `1.2399 of 1.2399 USDC
+  used`, not `1.24 of 1.2399` (Antonio, 2026-12-21).
+- **The floor string.** Rounded down, a non-zero amount that would print
+  `0.0000` prints `<0.0001` (Antonio, 2026-12-21: as Holdings does, not its
+  exact digits; d-hinders, 2026-12-10: a non-zero amount under 0.0001 never
+  reads 0.0000). Rounded up, the smallest non-zero output is `0.0001` and the
+  floor string is never printed.
+- **Grouping is the caller's.** Holdings and the accounts overview are
+  ungrouped (`1250.00`); Sales groups (`1,234.50 USDC`).
+
+Where it applies after step 1a: the Holdings amount on the account page and the
+token amount on an accounts-overview card (both through `holdingDisplayAmount`
+in `lib/account-holdings.ts`, rounded down, with the served string as the
+figure's tooltip), and Sales' USDC figures (`tokenText`, `usdcText` and the
+USDC mode of `salesAmountText`, `salesNumberText` and `salesColumnTexts` in
+`lib/sales.ts`, rounded down, grouped). The average sale in USDC mode keeps
+the 2026-10-22 rule. **Budget lines land in #5195 step 1b**: until then they
+print as before, and the used-up direction and the cap have no caller.
+
+**Exempt — these stay exact and never pass through the formatter:**
+
+- **Typed, prefilled, about to be signed, and just signed.** d-hinders,
+  2026-12-10: an amount the user types, prefills or is about to sign stays
+  exact. Antonio, 2026-12-21: just signed is exact — the connect flow's done
+  sentence ("… can now spend up to X …") shows the exact amount, as the
+  approval step before it does. The Stop-budget confirm reads the same string
+  as the budget row it belongs to (the signature carries no amount); the
+  replaced budget inside the Fund review step is exact, like the old amount in
+  the Edit review step.
+- **Prices.** Antonio, 2026-12-21: prices stay exact — the marketplace card's
+  price (`MerchantCard`) and the Sales product price (`usdcExactText`) are not
+  rounded, since a price rounded down would read lower than what is charged.
+- **The arrival line** (`formatUsdcArrival` in `lib/usdc-arrival.ts`): the
+  arrived amount in the funds toast and in Receive, up to six decimals.
+- **Backend strings shown as served**: `tx.valueFormatted`, `price_display`,
+  `amountHuman`, `delegateBalance.usdc`, `sweep_min_usdc`,
+  `minimum_useful_human`.
 
 The sign still comes only from `direction` (a negative magnitude cannot
 double-sign it); `symbol` is not allowed in `Amount`'s currency mode. `≈` (with
@@ -4485,7 +4561,7 @@ The public website (epic [#3572](https://github.com/d-hinders/Haven-AI/issues/35
 
 - **No entrance animations on first paint.** Respect `prefers-reduced-motion`.
 - **Allowed:** hover transitions (≤200ms), toast enter/exit transitions, the pulsing brand dot in eyebrow pills and "live" indicators, hover lift on cards, the slow `v2-step-halo` on one active user-turn marker inside a dialog, and **`Milestone`** (#4702) — Peak's `check-pop` + `v2-bloom` on a first in your Haven life, Step's `check-pop` on a change you watch happen, and Live's 1600ms brand-soft row fade on a row that arrives while the page is open. Each plays once per event, and the first-paint ban below still holds for everything else.
-- **Allowed: the dashboard balance count-up, on entrance only** (#4704; owner decision 3 on #4701). The balance counts up the first time it appears after Haven opens in a tab, launches on a phone, or after signing out and back in. A reload, a return from another page, and any balance change while the page is open show the number straight away, and a balance that first loads as zero uses up the entrance, so funding later shows straight away too. "Has this tab had its entrance?" is the entry latch (`lib/entry-latch.ts`), per tab and per user in `sessionStorage`, one key per consumer; sign-out clears it. Reduced motion shows the final number from the first render. Accepted residual: switching back to an installed phone app usually does not reload it, so the count-up there seems to happen only sometimes.
+- **Allowed: the dashboard balance count-up, on entrance only** (#4704; owner decision 3 on #4701). The balance counts up the first time it appears after Haven opens in a tab, launches on a phone, or after signing out and back in. A reload, a return from another page, and any balance change while the page is open show the number straight away, and a balance that first loads as zero, or under half a cent (it needs four decimals and is shown at once, #5195), uses up the entrance, so funding later shows straight away too. "Has this tab had its entrance?" is the entry latch (`lib/entry-latch.ts`), per tab and per user in `sessionStorage`, one key per consumer; sign-out clears it. Reduced motion shows the final number from the first render. Accepted residual: switching back to an installed phone app usually does not reload it, so the count-up there seems to happen only sometimes.
 - **Allowed on the public site** (`components/marketing/site/**`, #3575): in-view animation loops **inside a product frame or mini card** — the home page's hero payment loop, the how-it-works cards (step 3's terminal printing its lines among them) and the accounting feed, each cycling the mockup's choreography only while its region is in view and the tab is visible, resetting to the section's settled state between cycles — the developers band's **402-session transcript** (#3684), its lines revealing one step at a time to the full transcript, on the same in-view-and-visible gate — and the enforcement receipt's **row-by-row assembly, replaying on each entry**. A public-site loop shows its settled state under `prefers-reduced-motion: reduce`, never shifts layout, never announces (no live region, no inserted or removed text; the animated frames are hidden from assistive technology — the two terminals, step 3's connector terminal and the developers transcript, stay real content: their reveals are opacity-only, so the full text is readable at every moment), and confirms with text and a check icon in the success colour — never a pill or a button.
 - **Banned everywhere:** staggered fade‑ups, page‑level animated blobs, shimmer on text, parallax, multiple step halos on one screen, a step halo outside a dialog, and entrance animation on first paint outside the allowances above — nothing animates on first paint above the fold except inside the hero product frame.
 

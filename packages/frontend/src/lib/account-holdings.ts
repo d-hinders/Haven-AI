@@ -12,12 +12,12 @@
  *   that the balance does not already say.
  * - Two or more tokens each show their value.
  *
- * **SUPERSEDED 2026-10-21 by #4197 (display only).** The Holdings amount is
- * no longer rendered at full precision: it shows at most 4 decimals, rounded
- * down by truncating the decimal string (`holdingDisplayAmount`), with the
- * served amount carried in the figure's tooltip. The rule below still
- * describes what the WIRE carries — the `amount` field stays the exact
- * `formatted` string; only the display changed.
+ * **SUPERSEDED 2026-10-21 by #4197, then 2026-12-21 by #5195 (display
+ * only).** The Holdings amount is no longer rendered at full precision: it
+ * prints through the one token formatter (`formatTokenAmount`, rounded
+ * down): two decimals, or four when it needs them, with the served amount
+ * carried in the figure's tooltip. The `amount` field stays the exact
+ * `formatted` string the wire carries; only the display changed.
  *
  * The freshness markers (#3295) are NOT decided here: the caller keeps
  * rendering `BalanceFreshnessIndicator` beside whatever these helpers
@@ -25,9 +25,10 @@
  */
 import type { PortfolioBreakdown } from '@/types/transactions'
 import { nonZeroBreakdown } from '@/lib/portfolio-breakdown'
-import { formatFiat } from '@/lib/format'
+import { formatFiatDisplay } from '@/lib/format'
+import { formatTokenAmount } from '@/lib/token-amount'
 
-/** The display currency, as `usePreferences` and `formatFiat` spell it. */
+/** The display currency, as `usePreferences` and `formatFiatDisplay` spell it. */
 export type DisplayCurrency = 'USD' | 'EUR' | 'SEK'
 
 /** One token's Holdings row: the amount, plus a value or a rate, never both. */
@@ -102,33 +103,30 @@ export function holdingRows(
   }))
 }
 
-/** "1 USDC = 9,50 kr" — the rate line, rendered only for a computable rate. */
+/**
+ * "1 USDC = 9,50 kr" — the rate line, rendered only for a computable rate.
+ * The rate is a booked figure (#5195): `formatFiatDisplay`, so two decimals
+ * rounded to nearest, and four only for a rate under half a cent
+ * ("1 PEPE = 0,0031 kr"), which never reads `0,00 kr`.
+ */
 export function holdingRateLine(row: HoldingRow, currency: DisplayCurrency): string | null {
   if (row.rate == null) return null
-  return `1 ${row.symbol} = ${formatFiat(row.rate, currency)}`
+  return `1 ${row.symbol} = ${formatFiatDisplay(row.rate, currency)}`
 }
 
 /**
- * The Holdings figure as RENDERED (#4197): at most 4 decimals, rounded down
- * by TRUNCATING THE DECIMAL STRING — never through floats, which land
- * `0.57` at `0.5699` via `Math.floor(parseFloat('0.57') * 1e4) / 1e4`. The
- * wire's 2-decimal minimum ("42.00") is kept as served; only a longer
- * fraction is cut. A non-zero amount under 0.0001 reads "<0.0001", never
- * "0.0000" — and a zero read renders as served, since "<0.0001" would claim
- * a hidden remainder a zero does not have. The caller carries `row.amount`
- * (the served string, up to 6 decimals) in the figure's tooltip.
+ * A token balance as RENDERED (#4197, #5195): through the one token formatter
+ * (`formatTokenAmount` in `lib/token-amount.ts`), rounded DOWN in string
+ * arithmetic, never through floats. Two decimals, or four when the amount
+ * cut to four is not a whole hundredth: `1.234` reads `1.2340`, `8.225255`
+ * reads `8.2252`, `42` and `42.00` read `42.00`, a zero reads `0.00`. A
+ * non-zero amount under 0.0001 reads "<0.0001", never "0.0000". The Holdings
+ * list and the accounts-overview card both print it, and each carries the
+ * served string (up to 6 decimals) in the figure's tooltip.
+ *
+ * A string the formatter cannot read (not plain digits with at most one
+ * `.`) is printed as served, as before #5195.
  */
 export function holdingDisplayAmount(formatted: string): string {
-  const dot = formatted.indexOf('.')
-  if (dot === -1) return formatted
-  const intPart = formatted.slice(0, dot)
-  const frac = formatted.slice(dot + 1)
-  if (!/[1-9]/.test(intPart) && !/[1-9]/.test(frac)) return formatted
-  const intIsZero = /^0+$/.test(intPart)
-  if (intIsZero && /^0{4}/.test(frac)) return '<0.0001'
-  if (frac.length <= 4) return formatted
-  // Trailing zeros the truncation exposes are trimmed back to the wire's
-  // 2-decimal minimum — the same shape `formatTokenValue` serves.
-  const cut = frac.slice(0, 4).replace(/0+$/, '').padEnd(2, '0')
-  return `${intPart}.${cut}`
+  return formatTokenAmount(formatted, 'down') ?? formatted
 }

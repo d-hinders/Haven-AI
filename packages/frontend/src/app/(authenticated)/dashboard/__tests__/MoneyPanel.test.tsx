@@ -11,11 +11,12 @@
  * states is never contradicted by its own rows.
  */
 
-import { render, screen, within } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { act, render, screen, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import MoneyPanel from '../MoneyPanel'
 import { seriesColorForAgent } from '@/lib/avatar-tint'
+import { hasEntered } from '@/lib/entry-latch'
 import type {
   DashboardAgentPreview,
   DashboardOverviewResponse,
@@ -766,3 +767,162 @@ describe('MoneyPanel — the "since yesterday" amount under half a cent (#5194)'
     expect(changeLine(12.34, 1.23)).toBe('+$12.34 (+1.23%) since yesterday (UTC)')
   })
 })
+
+/**
+ * #5195: the balance total is a booked figure, per value (`formatFiatDisplay`):
+ * two decimals, four only under half a cent. A total that needs four does
+ * not count up; any other total counts as before, every frame at two.
+ */
+describe('MoneyPanel — the balance total under half a cent (#5195)', () => {
+  const USER = 'user-5195'
+
+  function setReducedMotion(reduce: boolean) {
+    Object.defineProperty(window, 'matchMedia', {
+      writable: true,
+      configurable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches: reduce && query === '(prefers-reduced-motion: reduce)',
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    })
+  }
+
+  // A hand-driven animation clock: frames run only when the test says so.
+  let now = 0
+  let queued: Array<(t: number) => void> = []
+  function runFrames(ms: number) {
+    const steps = Math.ceil(ms / 16)
+    for (let i = 0; i < steps; i++) {
+      now += 16
+      const callbacks = queued
+      queued = []
+      act(() => {
+        for (const cb of callbacks) cb(now)
+      })
+    }
+  }
+
+  beforeEach(() => {
+    setReducedMotion(false)
+    window.sessionStorage.clear()
+    now = 0
+    queued = []
+    vi.spyOn(performance, 'now').mockImplementation(() => now)
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb: FrameRequestCallback) => {
+      queued.push(cb)
+      return queued.length
+    })
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    setReducedMotion(true)
+    window.sessionStorage.clear()
+  })
+
+  /** The headline figure of the Balance half. */
+  function total(): string {
+    const balance = screen.getByRole('region', { name: 'Balance' })
+    return balance.querySelector('p.text-4xl')!.textContent ?? ''
+  }
+
+  function panel(totalFiat: number, currency: 'USD' | 'SEK' = 'USD') {
+    return render(
+      <MoneyPanel
+        {...baseProps}
+        currency={currency}
+        totalFiat={totalFiat}
+        countUpUserId={USER}
+        overview={overview({ d30NetUsd: 0, agents: [] })}
+      />,
+    )
+  }
+
+  it('shows a total under half a cent at once, at four decimals, with no count-up', () => {
+    panel(0.0031)
+    // The very first render is the end value: no frame of $0.00.
+    expect(total()).toBe('$0.0031')
+    // The count never starts: nothing asked for an animation frame.
+    expect(window.requestAnimationFrame).not.toHaveBeenCalled()
+    runFrames(700)
+    expect(total()).toBe('$0.0031')
+  })
+
+  it('a total under half a cent uses the entrance up, as a zero balance does', () => {
+    panel(0.0031)
+    expect(hasEntered('count-up', USER)).toBe(true)
+  })
+
+  it('reads "<" for a total under the four-decimal floor, and keeps the currency voice', () => {
+    const view = panel(0.00002)
+    expect(total()).toBe('<$0.0001')
+    view.unmount()
+    panel(0.0031, 'SEK')
+    expect(total()).toBe('0,0031\u00a0kr')
+  })
+
+  it('any other total still counts up on the entrance, every frame at two decimals', () => {
+    // 0.02 is at or above half a cent, so it counts; its first frames are
+    // under half a cent and must still read two decimals, never four and
+    // never the floor string.
+    panel(0.02)
+    expect(window.requestAnimationFrame).toHaveBeenCalled()
+    const seen = [total()]
+    for (let i = 0; i < 45; i++) {
+      runFrames(16)
+      seen.push(total())
+    }
+    expect(seen[0]).toBe('$0.00')
+    expect(seen[1]).toBe('$0.00')
+    for (const text of seen) expect(text).toMatch(/^\$0\.0[0-2]$/)
+    expect(seen).toContain('$0.01')
+    expect(seen[seen.length - 1]).toBe('$0.02')
+  })
+
+  it('a total of half a cent or more reads two decimals, rounded to nearest', () => {
+    setReducedMotion(true)
+    panel(12.4983)
+    expect(total()).toBe('$12.50')
+  })
+
+  it('a zero total reads $0.00', () => {
+    panel(0)
+    expect(total()).toBe('$0.00')
+  })
+})
+
+describe('MoneyPanel — the sparkline\u2019s spoken range, per value (#5195)', () => {
+  function withSeries(values: number[]) {
+    const data = overview({ d30NetUsd: 0, agents: [] })
+    data.spend!.balance_by_day = values.map((value, index) => ({
+      snapshotDate: `2026-12-${String(10 + index).padStart(2, '0')}`,
+      totalUsd: value,
+      totalEur: value,
+      totalSek: value,
+    })) as NonNullable<DashboardOverviewResponse['spend']>['balance_by_day']
+    render(<MoneyPanel {...baseProps} currency="USD" totalFiat={0} overview={data} />)
+    return screen.getByTestId('money-card-sparkline').querySelector('[role="img"]')!.getAttribute('aria-label')
+  }
+
+  it('each figure decides for itself: four under half a cent beside two', () => {
+    expect(withSeries([0.0031, 5, 12.4983])).toBe(
+      'Balance over the last 30 UTC days, from $0.0031 to $12.50.',
+    )
+  })
+
+  it('reads "<" for a figure under the four-decimal floor', () => {
+    expect(withSeries([12, 5, 0.00002])).toBe('Balance over the last 30 UTC days, from $12.00 to <$0.0001.')
+  })
+
+  it('keeps two decimals when neither end is under half a cent', () => {
+    expect(withSeries([0.018, 5, 1234.5612])).toBe('Balance over the last 30 UTC days, from $0.02 to $1,234.56.')
+  })
+})
+

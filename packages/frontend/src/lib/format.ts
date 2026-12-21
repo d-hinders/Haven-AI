@@ -204,10 +204,12 @@ export function fiatDecimals(value: number | readonly number[]): FiatDecimals {
  * 2026-12-21), and at 2 or absent a figure under half a cent still prints
  * four. No caller can make a non-zero figure read `0.00`.
  *
- * Deliberately NOT folded into `formatFiat`: that one still drives the fiat
- * balance totals (the dashboard total and its count-up, the accounts
- * overview total, the account page total) and the rate line, which keep
- * plain 2-decimal rounding until #5195.
+ * Deliberately NOT folded into `formatFiat`, which stays the plain
+ * two-decimal formatter this one builds on. Since #5195 step 1a the fiat
+ * balance totals (the dashboard total, the accounts overview total, the
+ * account page total), the sparkline's spoken range and the rate line print
+ * through this function; outside this file `formatFiat` has one caller left,
+ * the budget sentence in `lib/agent-spend-summary.ts`, until #5195 step 1b.
  */
 export function formatFiatDisplay(
   value: number,

@@ -729,3 +729,77 @@ describe('AccountsOverviewClient — token values under half a cent (#5194)', ()
     expect(tokenValue(card, 'ETH')).toBe('0,0031\u00a0kr')
   })
 })
+
+describe('AccountsOverviewClient — token amounts and the card total (#5195)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockUseAgents.mockReturnValue({ agents: [] })
+    mockUsePreferences.mockReturnValue({ currency: 'USD' })
+    mockUseAccounts.mockReturnValue({ accounts: [BASE], loading: false })
+    mockUseAuth.mockReturnValue({ user: { accounts: [BASE] } })
+  })
+
+  function portfolio(formatted: string[], totalUsd: number) {
+    const symbols = ['USDC', 'ETH', 'DAI', 'WBTC']
+    return {
+      totalUsd,
+      totalEur: totalUsd,
+      totalSek: totalUsd,
+      breakdown: formatted.map((value, index) => ({
+        symbol: symbols[index],
+        balance: '1000000',
+        formatted: value,
+        usdValue: 1,
+        eurValue: 1,
+        sekValue: 1,
+      })),
+      lastOutgoingAt: null,
+      loading: false,
+    }
+  }
+
+  /** The token amount of one row: the span after the symbol. */
+  function tokenAmount(card: HTMLElement, symbol: string): HTMLElement {
+    return within(card).getByText(symbol).nextElementSibling as HTMLElement
+  }
+
+  it('prints each token amount by the token rule, per value, with the served string as its tooltip', () => {
+    mockUsePortfolio.mockReturnValue(portfolio(['8.225255', '1.234', '1250.00', '0.00005'], 4))
+    render(<AccountsOverviewClient />)
+    const card = getAccountCard('Base account')
+    // Rounded DOWN to four, never 8.2253; the wire's six decimals stay in the title.
+    expect(tokenAmount(card, 'USDC').textContent).toBe('8.2252')
+    expect(tokenAmount(card, 'USDC')).toHaveAttribute('title', '8.225255')
+    // Never three decimals.
+    expect(tokenAmount(card, 'ETH').textContent).toBe('1.2340')
+    expect(tokenAmount(card, 'ETH')).toHaveAttribute('title', '1.234')
+    // Per value: two decimals beside four.
+    expect(tokenAmount(card, 'DAI').textContent).toBe('1250.00')
+    // Non-zero under 0.0001: the floor string, never 0.0000.
+    expect(tokenAmount(card, 'WBTC').textContent).toBe('<0.0001')
+    expect(tokenAmount(card, 'WBTC')).toHaveAttribute('title', '0.00005')
+  })
+
+  it('pads an amount the wire serves without decimals', () => {
+    mockUsePortfolio.mockReturnValue(portfolio(['1250', '0.01'], 2))
+    render(<AccountsOverviewClient />)
+    const card = getAccountCard('Base account')
+    expect(tokenAmount(card, 'USDC').textContent).toBe('1250.00')
+    expect(tokenAmount(card, 'USDC')).toHaveAttribute('title', '1250')
+  })
+
+  it('the card total under half a cent reads four decimals, never $0.00', () => {
+    mockUsePortfolio.mockReturnValue(portfolio(['0.0031'], 0.0031))
+    render(<AccountsOverviewClient />)
+    const card = getAccountCard('Base account')
+    expect(within(card).getByText('$0.0031')).toBeInTheDocument()
+    expect(within(card).queryByText('$0.00')).toBeNull()
+  })
+
+  it('the card total of half a cent or more stays at two, rounded to nearest', () => {
+    mockUsePortfolio.mockReturnValue(portfolio(['12.4983'], 12.4983))
+    render(<AccountsOverviewClient />)
+    expect(within(getAccountCard('Base account')).getByText('$12.50')).toBeInTheDocument()
+  })
+})
+

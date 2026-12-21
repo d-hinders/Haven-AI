@@ -170,8 +170,8 @@ key cannot test whether a hash paid another account.
 **None of these answers is a go-ahead to deliver.** Haven's answer says only
 whether the sale was stored for your Sales page. Deliver on your own settlement
 result, never on Haven's answer, and never withhold a paid call because of it:
-a `201` does not confirm a payment for you, and a `425` or a refusal does not
-undo one.
+a `201` is not a payment confirmation to deliver on, and a `425` or a refusal
+does not undo a payment.
 
 ## 3. Selling MCP tools
 

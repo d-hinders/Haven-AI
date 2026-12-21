@@ -551,21 +551,21 @@ Preferred pattern:
 Merchant services review (#4888), decided by the owner on 2026-12-21. No line above is removed or changed. The decision is recorded part by part [on the issue](https://github.com/d-hinders/Haven-AI/issues/4888#issuecomment-7909489848) and in [its changelog entry](casp-changelog/2026-12-21-4888.md).
 
 - **Allowed, with a condition:**
-  - The merchant kit. The merchant runs the proxy, settles with its own Coinbase developer keys and receives into its own account. The kit has no default that points at a Haven Coinbase key, a Haven-operated endpoint or a Haven receiving address.
+  - The merchant kit. The merchant runs the proxy, settles with its own Coinbase developer keys and receives into its own account. The kit has no default that points at a Haven Coinbase key, a Haven-operated endpoint or a Haven receiving address, and its README says the merchant supplies all three.
   - Receiving into the Sales account. It stays a standard user-owned account, with no Haven signer and no special delegation.
   - Sale records and the Sales page. They are reporting. Haven's answer to a sale report is never a signal a merchant delivers on.
   - Directory listings. A listing never routes payment through Haven and never hosts the endpoint.
   - A Stripe receiving mode in the kit. The key lives only in the merchant's own kit configuration. Haven never receives, stores or proxies it.
-  - The kit's receipt and VAT treatment. Seller details and the VAT rule are the merchant's configuration, with no tax default that makes a judgment for them.
+  - The kit's receipt and VAT treatment. Seller details and the VAT rule are the merchant's configuration, with no tax default that makes a judgment for them, and the documents say the merchant is responsible for its treatment.
   - Stripe as the receiving wallet, on dev and the Stripe sandbox only. Haven reads transfers to a registered deposit address from the chain and shows them marked as Stripe-held, outside every Haven balance, with no Stripe key and no Stripe write. Production needs a proof of deposit-address ownership and a new owner decision.
 - **Allowed as is:** revenue analytics, and Haven as merchant of record for its own demo products.
 - **Not allowed:**
-  - Haven's own Coinbase key used for a merchant other than Haven, outside Haven-run demos on a test network.
+  - Haven's own Coinbase key used for a merchant other than Haven, outside Haven-run demos on Base Sepolia.
   - A fee taken as a deduction from, or a split of, a merchant's settlement. A software fee billed separately gets its own review when it is scheduled.
-  - A signed "you got paid" webhook that a merchant fulfils on.
+  - A signed "you got paid" webhook that a merchant fulfils on. An informational notification is decided when that slice is filed.
   - Haven as merchant of record for a third party's sales.
 - **Not touched:** settling merchant balances. No part keeps a balance for a merchant.
-- **Not applicable:** the Haven-run inference demo, which was not built.
+- **Not applicable:** the Haven-run inference demo, which was not built. If such a demo is ever run, the conditions are Base Sepolia only, marked an internal technical demo, and Haven's seller details.
 
 The review does not open Base mainnet for the merchant kit. That is a separate go-live step by the owner (#5061).
 

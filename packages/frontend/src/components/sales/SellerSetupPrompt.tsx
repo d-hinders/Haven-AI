@@ -31,7 +31,8 @@ const BASE_SEPOLIA_CHAIN_ID = 84532
  * "Copy own-server prompt"), so a query for one never matches the other.
  *
  * **Base Sepolia only.** The merchant kit's README says this release runs on
- * Base Sepolia only, and #4891 holds the mainnet step until #4888. A Sales
+ * Base Sepolia only. Mainnet opens by the owner's go-live step (#5061); the
+ * #4888 review is decided and does not open it. A Sales
  * account can be on Base (`modules/merchant-services.ts` accepts every
  * delegation-rail chain, which includes 8453), so on any other chain this
  * renders the pilot-only line and the README link and offers neither prompt.

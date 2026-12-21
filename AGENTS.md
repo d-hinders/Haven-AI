@@ -29,7 +29,7 @@ covers:
   - .agents/skills/**
   - .claude/agents/**
   - .claude/commands/**
-last-verified: "2026-11-10"
+last-verified: "2026-12-15"
 ---
 
 # Haven Codex Instructions
@@ -126,11 +126,11 @@ defects of this shape). If it is not plainly load, file an issue and link it nex
 the list you quote in the PR body. An unknown flag exits 2; pass flags after `--`.
 
 **`npm run quality` is not this.** It chains `typecheck && test:unit && build`.
-That covers most of the 37 per-package gates the battery knows (every
-`typecheck -w` and `test -w`, via `--workspaces`) — but **none of the 23
+That covers most of the 43 per-package gates the battery knows (every
+`typecheck -w` and `test -w`, via `--workspaces`) — but **none of the 27
 ratchets**, which is what these incidents reddened on. The counts are
 `npm run (typecheck|test|build) -w packages/*` and `npm run (lint|check|docs):*`
-respectively, out of 78 (`npm run preflight -- --list --all` at `1579908a4`);
+respectively, out of 88 (`npm run preflight -- --list --all` at `7500f1c4a`);
 the rest are the per-workflow one-offs.
 
 Even the covered part is not total: root `build` is **not** `--workspaces`, it is

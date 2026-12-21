@@ -283,7 +283,11 @@ export type DiscoveryHint =
       suggested_tool: 'haven_pay_mcp_tool'
       suggested_arguments: { merchant_url: string; tool_name: string; arguments?: Record<string, unknown> }
     }
-  | { suggested_tool: 'haven_pay_x402'; suggested_arguments: { url: string } }
+  // #5249: a plain-HTTP row's whole declared call, not its URL alone.
+  | {
+      suggested_tool: 'haven_pay_x402'
+      suggested_arguments: { url: string; method?: string; headers?: Record<string, string>; body?: string }
+    }
   | { suggested_tool_omitted_reason: string }
 
 /** One `haven_discover_tools` entry on the local surface (wire-shaped). */
@@ -1535,7 +1539,7 @@ function httpCallArguments(entry: {
   resourceUrl: string
   httpMethod?: string | null
   bodyExample?: Record<string, unknown> | null
-}): { url: string; method?: string; headers?: Record<string, string>; body?: string } {
+}): Extract<DiscoveryHint, { suggested_tool: 'haven_pay_x402' }>['suggested_arguments'] {
   return {
     url: entry.resourceUrl,
     ...(entry.httpMethod ? { method: entry.httpMethod } : {}),

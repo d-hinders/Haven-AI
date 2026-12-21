@@ -167,7 +167,7 @@ export type DiscoveryHint =
   // haven_quote_x402's schema (url, method, headers, body), which already
   // takes all three; a GET-only hint for a POST-declared resource is what
   // made the Anchor rows unbuyable as listed.
-  | { suggested_tool: 'haven_quote_x402'; suggested_arguments: { url: string; method?: string; body?: string } }
+  | { suggested_tool: 'haven_quote_x402'; suggested_arguments: { url: string; method?: string; headers?: Record<string, string>; body?: string } }
   | { suggested_tool_omitted_reason: string }
 
 /** One `haven_discover_tools` entry on the hosted surface (wire-shaped). */

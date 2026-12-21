@@ -2594,16 +2594,24 @@ yourself, with no approval step. You need three things:
 
 - **The proxy running on a public https address, taking payments.** A preview
   (`PREVIEW=on`) cannot be listed.
-- **A domain whose DNS you control**, pointed at the proxy. A platform address
+- **A domain whose DNS you control**, pointed at the proxy, with `PUBLIC_BASE_URL`
+  set to that `https` origin and the proxy restarted before you submit. The
+  listing check does not catch a wrong value, but buyers' tools do: the challenge
+  names that address, and a buyer's retry of a failed call is refused when it
+  differs from the address they called. A platform address
   such as `your-service.up.railway.app` cannot be listed yet: the proof below is
   a DNS record, and you cannot publish one on the platform's domain. The proof
   can also be a file on your domain, but the kit does not serve that file.
 - **One product Haven can call from your discovery document alone.** Haven takes
   the first of your first 20 products that is a `GET` or `POST` route with no
-  path parameter, and that answers without a redirect. A `POST` product also
-  needs an `input_example`, a JSON object of at most 16 KiB and 32 levels.
+  path parameter, and tries no other. A `POST` product also needs an
+  `input_example`, a JSON object of at most 16 KiB and 32 levels. An unpaid call
+  to that product, with that example as the body, must answer 402: anything else,
+  a redirect or a 400 included, fails the check. Try it before you submit.
 
-1. **Submit your address.** The host is what counts; the path is not used.
+1. **Submit your address, without a path.** Haven first asks this exact address
+   whether it is an MCP server, with one `POST`. Your proxy answers 404 at `/`; a
+   product path would count as one more unpaid call to that product.
 
    ```bash
    curl -s -X POST https://havenbackend-dev-8b95.up.railway.app/catalog/submit \
@@ -2619,19 +2627,24 @@ yourself, with no approval step. You need three things:
    ```
 
    While the proof is open the answer carries `instructions.dns_txt`: a `name`,
-   `_haven-verify.api.example.com`, and a `value`.
+   `_haven-verify.api.example.com`, and a `value`. If there is no `instructions`,
+   the proof is not switched on at that Haven address yet.
 3. **Publish it** as a TXT record at that name, with exactly that value. You have
    seven days from the submission.
 4. **Wait, and read the status again.** Haven looks every five minutes. The
    status goes from `submitted` to `ownership_verified`, then to
    `verified_payable`, and the listing is then live. `failed` means the proof
-   expired or three checks in a row failed; submit again.
+   expired or three checks in a row failed; submit again, and publish the new
+   value.
 
-To check your product, Haven reads `https://<your host>/.well-known/x402` and
-sends **one unpaid request** to the product, with your `input_example` as the
-body. It pays nothing. The request counts against your limit on unpaid calls, and
-a product with a `sell_check` runs that check. Haven repeats this about once a
-day, and three failures in a row take the listing down.
+To check your product, Haven asks the submitted address whether it is an MCP
+server, reads `https://<your host>/.well-known/x402`, and sends **one unpaid
+request** to the product, with your `input_example` as the body. It pays
+nothing. The request counts against your limit on unpaid calls, and a product
+with a `sell_check` runs that check. Haven repeats this about once a
+day, and three failures in a row take the listing down. Each request has five
+seconds to answer, so on Railway keep Sleep off while you are listed: a cold start
+has been measured at 3.8 to 5.0 s.
 
 **What the listing shows and means.** One product, not your whole list: its name,
 description, address and network. The Verified mark means that you control the
@@ -2640,8 +2653,9 @@ pay. It says nothing about the quality of what you sell, and it is not an
 approval by Haven. Haven stores no price: a buyer gets it from your proxy when it
 asks. The buyer pays your address directly, and no payment passes through Haven.
 
-The kit runs on Base Sepolia only, so the listing is a test-network listing. Only
-agents on Base Sepolia find it.
+The kit runs on Base Sepolia only, so the listing is a test-network listing. Of
+agents, only those on Base Sepolia find it; people see it in a Haven Marketplace
+that lists test networks.
 
 This has not been tried with a deployed proxy yet.
 

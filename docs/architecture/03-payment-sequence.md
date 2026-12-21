@@ -458,8 +458,10 @@ their OWN saved deposit address at an off-ramp venue (Safello, Coinbase):
   is what the owner signed.
 
 Haven never holds the settlement key, never off-ramps, and never settles for
-third parties — the position recorded with counsel in
+third parties — the position recorded in the receive-side note of
 [docs/regulatory/casp-risk-guardrails.md](../regulatory/casp-risk-guardrails.md).
+The owner confirmed its receiving half on 2026-12-21 (#4888); no counsel
+sign-off is recorded.
 
 ### 4. The catalogue — what the account sells (#4899, epic #4885)
 

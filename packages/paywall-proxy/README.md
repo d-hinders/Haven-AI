@@ -2600,8 +2600,8 @@ yourself, with no approval step. You need three things:
   can also be a file on your domain, but the kit does not serve that file.
 - **One product Haven can call from your discovery document alone.** Haven takes
   the first of your first 20 products that is a `GET` or `POST` route with no
-  path parameter. A `POST` product also needs an `input_example`, a JSON object
-  of at most 16 KiB.
+  path parameter, and that answers without a redirect. A `POST` product also
+  needs an `input_example`, a JSON object of at most 16 KiB and 32 levels.
 
 1. **Submit your address.** The host is what counts; the path is not used.
 

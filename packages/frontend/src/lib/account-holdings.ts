@@ -26,7 +26,7 @@
 import type { PortfolioBreakdown } from '@/types/transactions'
 import { nonZeroBreakdown } from '@/lib/portfolio-breakdown'
 import { formatFiatDisplay } from '@/lib/format'
-import { formatTokenAmount } from '@/lib/token-amount'
+import { formatTokenAmount, TOKEN_AMOUNT_FLOOR } from '@/lib/token-amount'
 
 /** The display currency, as `usePreferences` and `formatFiatDisplay` spell it. */
 export type DisplayCurrency = 'USD' | 'EUR' | 'SEK'
@@ -124,9 +124,19 @@ export function holdingRateLine(row: HoldingRow, currency: DisplayCurrency): str
  * list and the accounts-overview card both print it, and each carries the
  * served string (up to 6 decimals) in the figure's tooltip.
  *
+ * The wire serves `0` for a true zero and caps every other amount at six
+ * decimals (`formatTokenValue` in the backend), so a served `0.000000` is a
+ * NON-zero amount under 0.000001 (five wei of an 18-decimal token): it reads
+ * "<0.0001" too, never `0.00` for money that is there. `0` and `0.00` are a
+ * zero.
+ *
  * A string the formatter cannot read (not plain digits with at most one
  * `.`) is printed as served, as before #5195.
  */
 export function holdingDisplayAmount(formatted: string): string {
+  if (SERVED_DUST.test(formatted)) return TOKEN_AMOUNT_FLOOR
   return formatTokenAmount(formatted, 'down') ?? formatted
 }
+
+/** A served amount whose six capped decimals are all zero: dust, not zero. */
+const SERVED_DUST = /^0+\.0{6}$/

@@ -111,8 +111,8 @@ export function tokenAmountDecimals(amount: TokenAmountInput, direction: TokenRo
  * A token amount as displayed text, WITHOUT its symbol: `1.00`, `1.2340`,
  * `1234.50` (`1,234.50` with `grouping`), `<0.0001`.
  *
- * Malformed input returns `null` and never throws, so a render path cannot
- * crash on a wire surprise and each call site keeps its own fallback (the
+ * A malformed string or amount returns `null` rather than throwing, so a
+ * render path cannot crash on a wire surprise and each call site keeps its own fallback (the
  * Holdings amount prints the served string). Malformed means: a decimal
  * string that is not digits with at most one `.` (a sign, an exponent,
  * grouping, an empty string), an atomic string that is not digits, a negative

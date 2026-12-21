@@ -62,6 +62,10 @@ describe('formatTokenAmount — rounded up', () => {
     expect(formatTokenAmount(usdc('99'), 'up')).toBe('0.0001')
     expect(formatTokenAmount(usdc('999999999'), 'up')).toBe('1000.00')
     expect(formatTokenAmount('0.00001', 'up')).toBe('0.0001')
+    // A decimal string whose only non-zero digit is the sixth still counts.
+    expect(formatTokenAmount('0.000001', 'down')).toBe('<0.0001')
+    expect(formatTokenAmount('1.000001', 'up')).toBe('1.0001')
+    expect(formatTokenAmount('1.000001', 'down')).toBe('1.00')
   })
 })
 

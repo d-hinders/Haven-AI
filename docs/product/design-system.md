@@ -1508,7 +1508,7 @@ answered: *"App-wide"*.
     total), the sparkline's spoken range and the rate line print through
     `formatFiatDisplay`, per value, since #5195 step 1a. The dashboard total
     decides once, on its end value: a total that needs four decimals is shown
-    at once with no count-up, and any other total counts up with every frame
+    at once with no count-up, and any other total, on its entrance, counts up with every frame
     at two. Outside `lib/format.ts`, `formatFiat` (plain two decimals) now
     has one caller, the budget sentence in `lib/agent-spend-summary.ts`,
     until #5195 step 1b. The dashboard summary goes further and reads a week

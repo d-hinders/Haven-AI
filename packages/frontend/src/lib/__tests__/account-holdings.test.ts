@@ -140,7 +140,15 @@ describe('holdingDisplayAmount (#4197, #5195)', () => {
   it('#5195: a zero reads 0.00 (always two), never "<0.0001"', () => {
     expect(holdingDisplayAmount('0.00')).toBe('0.00')
     expect(holdingDisplayAmount('0')).toBe('0.00')
-    expect(holdingDisplayAmount('0.000000')).toBe('0.00')
+  })
+
+  it('#5195: a served 0.000000 is dust, not zero: the wire serves "0" for a true zero', () => {
+    // `formatTokenValue` caps at six decimals, so five wei of an 18-decimal
+    // token arrives as `0.000000`. A row exists only for a non-zero balance.
+    expect(holdingDisplayAmount('0.000000')).toBe('<0.0001')
+    expect(holdingDisplayAmount('0.000001')).toBe('<0.0001')
+    // Fewer than six zero decimals is a zero as served or as a fixture writes it.
+    expect(holdingDisplayAmount('0.0000')).toBe('0.00')
   })
 
   it('#5195: an integer-shaped string is padded to two decimals', () => {

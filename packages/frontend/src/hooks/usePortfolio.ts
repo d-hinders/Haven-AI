@@ -65,7 +65,7 @@ export function usePortfolio(
         `/portfolio/${accountAddress}${chainQuery}`,
       )
       if (generationRef.current === generation) {
-        // `?? 0` — `formatFiat` on the accounts overview calls
+        // `?? 0` — `formatFiatDisplay` on the accounts overview calls
         // `.toLocaleString` on these; an absent key took `/accounts` down (#3093 review).
         setTotalUsd(data.totalUsd ?? 0)
         setTotalEur(data.totalEur ?? 0)

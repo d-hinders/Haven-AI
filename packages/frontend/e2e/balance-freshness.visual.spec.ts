@@ -223,6 +223,11 @@ test.describe('degraded balance renders the last-known value with its stale mark
     // The card total includes the stale leg and names its age.
     await expect(main.getByText('$1,275.00')).toHaveCount(1)
     await expect(main.getByText('as of 45m ago')).toHaveCount(1)
+    // #5195: the token rows read at least two decimals. Asserted as text: the
+    // two characters each row gains are under the screenshot's pixel budget,
+    // so the comparison alone did not see them.
+    await expect(main.getByText('1250.00', { exact: true })).toHaveCount(1)
+    await expect(main.getByText('25.00', { exact: true })).toHaveCount(1)
 
     await expectNoSkeletons(main, '/accounts (degraded)')
     await settleFonts(page)

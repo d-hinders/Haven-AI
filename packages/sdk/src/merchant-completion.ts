@@ -33,6 +33,8 @@ import {
   type MerchantCallFailedAfterSettlement,
   type MerchantCallFailedCode,
 } from './merchant-call-failed.js'
+import { SIGN_IN_WITH_X_HEADER, retrySettledCall, type SettledCallRetryResult } from './settled-call-retry.js'
+import { privateKeyToAccount } from 'viem/accounts'
 // #4763: the two receipt parsers live in merchant-answer.ts now — the leaf both
 // sides can import — so this module's export surface is unchanged while the
 // runtime cycle between the two files is gone.
@@ -515,6 +517,26 @@ export class MerchantCompletion {
       throw err
     }
 
+    return this.concludePaidAnswer(retryResponse, paymentRequired, receipt, { url, init: retryInit })
+  }
+
+  /**
+   * What the merchant answered to a paid request, and what Haven records for
+   * it. `resend`, when given, is how to send that same request again: it is
+   * what allows ONE round of the #5199 retry for a settled payment whose call
+   * failed. The answer of that retry is concluded without it, so a retry can
+   * never start another.
+   */
+  private async concludePaidAnswer(
+    retryResponse: Response,
+    paymentRequired: X402PaymentRequired,
+    receipt: X402Receipt,
+    resend?: { url: string; init: RequestInit | undefined },
+  ): Promise<Response> {
+    // `retryRequest` refused, before anything was sent, a receipt with no
+    // payment header, so this cannot be reached without one. Restated for the
+    // type only: no second error site, and nothing to record without a header.
+    if (!receipt.paymentHeader) return retryResponse
     // #3118: a profile merchant refuses under HTTP 200 with an `isError: true`
     // payment-required tool result or a `_meta["x402/payment-response"]` of
     // `success: false` (#3155 review B2 — the same two signals the hosted
@@ -615,7 +637,18 @@ export class MerchantCompletion {
         merchantStatus: retryResponse.status,
         callFailed,
       })
-      return retryResponse
+      // #5199 step 2: present the same payment again, with a proof, so the
+      // buyer gets the call it paid for. Only where this SDK holds the payer's
+      // key, and only once per paid request (`resend` is absent on the answer
+      // of a retry). A delivered retry is concluded like any delivered answer:
+      // the accepted record it writes is what closes the event recorded above.
+      // Anything else returns the merchant's last answer; nothing more is
+      // written, and the payment is never paid again.
+      const retried = resend ? await this.retrySettledCallFor(retryResponse, callFailed, receipt, resend) : null
+      if (retried?.outcome === 'delivered') {
+        return this.concludePaidAnswer(retried.response, paymentRequired, receipt)
+      }
+      return retried?.response ?? retryResponse
     }
 
     // The receipt the shared decision derived: the PAYMENT-RESPONSE header as
@@ -951,6 +984,49 @@ export class MerchantCompletion {
     } catch {
       return null
     }
+  }
+
+  /**
+   * #5199 step 2: run the retry for a settled payment whose call failed, or
+   * return `null` when this SDK must not: it holds no key for the payer, or
+   * the payment is not an EIP-3009 one (the payer of an erc7710 payment is the
+   * account, whose key this SDK never holds).
+   *
+   * The one signature made here is a sign-in message `siwx.ts` composed from a
+   * challenge it validated against the URL just paid. The payment header is
+   * the one already in `receipt`: it is not copied anywhere, and it goes only
+   * where the paid request went, through the same `deliverPayment` seam and so
+   * the same egress rules.
+   */
+  private async retrySettledCallFor(
+    answered: Response,
+    callFailed: MerchantCallFailedAfterSettlement,
+    receipt: X402Receipt,
+    resend: { url: string; init: RequestInit | undefined },
+  ): Promise<SettledCallRetryResult | null> {
+    const paymentHeader = receipt.paymentHeader
+    if (!this.delegateKey || !paymentHeader) return null
+    if (x402PaymentHeaderSchemeOf(paymentHeader) !== 'eip3009') return null
+    let body: unknown
+    try {
+      body = JSON.parse(await answered.clone().text()) as unknown
+    } catch {
+      return null
+    }
+    const account = privateKeyToAccount(this.delegateKey as `0x${string}`)
+    return retrySettledCall({
+      url: resend.url,
+      chainId: receipt.chainId,
+      address: account.address,
+      signMessage: (message) => account.signMessage({ message }),
+      first: { answer: callFailed, body },
+      send: (signInWithXHeader) => {
+        const headers = new Headers(resend.init?.headers)
+        headers.set(SIGN_IN_WITH_X_HEADER, signInWithXHeader)
+        return this.merchantTransport.deliverPayment(resend.url, { ...resend.init, headers }, paymentHeader)
+      },
+      sleep: this.sleep,
+    })
   }
 
   /**

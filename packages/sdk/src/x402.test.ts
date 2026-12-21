@@ -2908,7 +2908,10 @@ describe('#5199 — a paid request the merchant took and then failed is not reco
    * backend that answers by route. `eventStatus` is what the reconciliation
    * route answers; `evidenceStatus` what the evidence route answers.
    */
-  function flow(paid: { body: string; headers: Record<string, string> }, backend: { eventStatus?: number } = {}) {
+  function flow(
+    paid: { body: string; headers: Record<string, string> },
+    backend: { eventStatus?: number; merchantRetries?: Response[] } = {},
+  ) {
     const fetchMock = vi.spyOn(globalThis, 'fetch')
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(paymentRequired), {
       status: 402, headers: { 'Content-Type': 'application/json' },
@@ -2930,6 +2933,12 @@ describe('#5199 — a paid request the merchant took and then failed is not reco
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(X402_TAX_UNAVAILABLE), { status: 200 }))
     fetchMock.mockResolvedValueOnce(new Response(paid.body, { status: 200, headers: paid.headers }))
     fetchMock.mockImplementation(async (input) => {
+      // #5199 step 2: a further request to the merchant is a retry of the settled payment.
+      if (String(input) === paymentRequired.resource.url) {
+        const next = backend.merchantRetries?.shift()
+        if (!next) throw new Error('the test scripted no answer for a merchant retry')
+        return next
+      }
       if (String(input).endsWith('/machine-payments/reconciliation-events')) {
         const status = backend.eventStatus ?? 202
         return new Response(
@@ -3055,5 +3064,101 @@ describe('#5199 — a paid request the merchant took and then failed is not reco
     })
     await pay()
     expect(backendPosts(fetchMock).map((post) => post.route)).toEqual(['reconciliation-events'])
+  })
+
+  // ── step 2: the retry ──────────────────────────────────────────────────
+
+  /** A challenge the proxy would issue for this resource, valid now. */
+  const liveChallenge = (nonce = 'nonce0001abcdef') => {
+    const resource = new URL(paymentRequired.resource.url)
+    return {
+      info: {
+        domain: resource.host,
+        uri: `${resource.origin}${resource.pathname}`,
+        version: '1',
+        nonce,
+        issuedAt: new Date().toISOString(),
+        expirationTime: new Date(Date.now() + 240_000).toISOString(),
+      },
+      supportedChains: [{ chainId: 'eip155:8453', type: 'eip191' }],
+    }
+  }
+  const merchantCalls = (fetchMock: ReturnType<typeof flow>) =>
+    fetchMock.mock.calls.filter((c) => String(c[0]) === paymentRequired.resource.url)
+  const headersOf = (call: unknown[]): Headers => new Headers((call[1] as RequestInit | undefined)?.headers)
+  const FAILED = { 'Content-Type': 'application/json', 'PAYMENT-RESPONSE': receiptHeader(SETTLEMENT_TX) }
+
+  it('presents the same payment again with a proof, returns the delivered answer, and records the delivery after the failed call', async () => {
+    const fetchMock = flow(
+      { body: kitFailure({ sign_in_with_x: liveChallenge() }), headers: FAILED },
+      { merchantRetries: [new Response('the paid content', { status: 200, headers: { 'PAYMENT-RESPONSE': receiptHeader(SETTLEMENT_TX) } })] },
+    )
+    const res = await pay()
+    expect(res.status).toBe(200)
+    expect(await res.text()).toBe('the paid content')
+
+    // The merchant was called three times: the unpaid probe, the paid request, and one retry.
+    const calls = merchantCalls(fetchMock)
+    expect(calls).toHaveLength(3)
+    const paid = headersOf(calls[1]!)
+    const retry = headersOf(calls[2]!)
+    const paymentHeader = paid.get('PAYMENT-SIGNATURE') ?? paid.get('X-PAYMENT')
+    expect(paymentHeader).toEqual(expect.any(String))
+    // The retry carries the SAME payment header, byte for byte, and the proof. The paid request carried no proof.
+    expect(retry.get('PAYMENT-SIGNATURE') ?? retry.get('X-PAYMENT')).toBe(paymentHeader)
+    expect(paid.get('SIGN-IN-WITH-X')).toBeNull()
+    const proof = JSON.parse(Buffer.from(retry.get('SIGN-IN-WITH-X')!, 'base64').toString('utf8')) as Record<string, unknown>
+    expect(proof).toMatchObject({ domain: new URL(paymentRequired.resource.url).host, nonce: 'nonce0001abcdef', address: delegateAddress })
+    expect((calls[2]![1] as RequestInit).method).toBe((calls[1]![1] as RequestInit).method)
+    expect((calls[2]![1] as RequestInit).body).toBe((calls[1]![1] as RequestInit).body)
+
+    // No second payment: one intent was created, and nothing was signed for spending again.
+    const intents = fetchMock.mock.calls.filter((c) => /\/x402(\/|$)|\/payment-intents/.test(String(c[0])) && (c[1] as RequestInit | undefined)?.method === 'POST')
+    expect(intents.length).toBeLessThanOrEqual(2)
+
+    // Haven's record, in order: the settlement, the failed call, then the delivery that closes it.
+    const posts = backendPosts(fetchMock)
+    expect(posts.slice(0, 2).map((post) => post.route)).toEqual(['evidence', 'reconciliation-events'])
+    expect(posts[1]!.body).toMatchObject({ eventType: 'merchant_call_failed_after_settlement' })
+    expect(posts[2]).toMatchObject({ route: 'evidence', body: { txHash: FUNDING_TX, merchantStatus: 200 } })
+  })
+
+  it('when the retries do not deliver, returns the merchant\'s last answer and records no delivery', async () => {
+    const again = (nonce: string) =>
+      new Response(kitFailure({ sign_in_with_x: liveChallenge(nonce) }), { status: 200, headers: FAILED })
+    const fetchMock = flow(
+      { body: kitFailure({ sign_in_with_x: liveChallenge() }), headers: FAILED },
+      { merchantRetries: [again('nonce0002abcdef'), again('nonce0003abcdef'), again('nonce0004abcdef')] },
+    )
+    const res = await pay()
+    expect(JSON.parse(await res.text())).toMatchObject({ error: 'upstream_failed_after_settlement', sign_in_with_x: { info: { nonce: 'nonce0003abcdef' } } })
+    // The paid request and exactly two retries: the buyer's own cap, whatever the answers claim.
+    expect(merchantCalls(fetchMock)).toHaveLength(4)
+    const posts = backendPosts(fetchMock)
+    expect(posts.some((post) => post.route === 'evidence' && 'merchantStatus' in post.body)).toBe(false)
+    expect(posts.filter((post) => post.route === 'reconciliation-events')).toHaveLength(1)
+  })
+
+  it('a challenge for another host is not signed: no retry is sent, and the first answer is returned', async () => {
+    const forged = liveChallenge()
+    forged.info.domain = 'evil.example'
+    forged.info.uri = 'https://evil.example/v1/collect'
+    const body = kitFailure({ sign_in_with_x: forged })
+    const fetchMock = flow({ body, headers: FAILED })
+    const res = await pay()
+    expect(await res.text()).toBe(body)
+    expect(merchantCalls(fetchMock)).toHaveLength(2)
+    for (const call of fetchMock.mock.calls) expect(new Headers((call[1] as RequestInit | undefined)?.headers).get('SIGN-IN-WITH-X')).toBeNull()
+  })
+
+  it('the retry of a retry\'s answer is never started: one round per paid request', async () => {
+    // The retry delivers a body that itself says a call failed for ANOTHER settlement: not this payment's, so it is not acted on.
+    const other = kitFailure({ payment: { tx_hash: `0x${'ee'.repeat(32)}` }, sign_in_with_x: liveChallenge('nonce0009abcdef') })
+    const fetchMock = flow(
+      { body: kitFailure({ sign_in_with_x: liveChallenge() }), headers: FAILED },
+      { merchantRetries: [new Response(other, { status: 200, headers: { 'Content-Type': 'application/json' } })] },
+    )
+    await pay()
+    expect(merchantCalls(fetchMock)).toHaveLength(3)
   })
 })

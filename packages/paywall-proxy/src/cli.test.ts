@@ -23,6 +23,7 @@ import { buildVersion } from './build.js'
 import { resolveBuildCommit } from './build-commit.js'
 import { runChecks } from './check.js'
 import { parseCommand, USAGE } from './cli.js'
+import { openSqliteConsumedPaymentStore } from './sqlite-store.js'
 import { CDP_SECRET, PAY_TO, SALES_KEY, UPSTREAM_KEY } from './test-harness.js'
 
 const packageDir = dirname(dirname(fileURLToPath(import.meta.url)))
@@ -93,6 +94,8 @@ describe('parseCommand', () => {
     expect(parseCommand(['example-settings'])).toEqual({ kind: 'example', name: 'settings' })
     expect(parseCommand(['check', '--x'])).toEqual({ kind: 'check', args: ['--x'] })
     expect(parseCommand(['report-sale', '0xabc'])).toEqual({ kind: 'report-sale', args: ['0xabc'] })
+    expect(parseCommand(['owed'])).toEqual({ kind: 'owed', args: [] })
+    expect(parseCommand(['owed', '--json'])).toEqual({ kind: 'owed', args: ['--json'] })
     expect(parseCommand(['nonsense'])).toEqual({ kind: 'unknown', command: 'nonsense' })
   })
 })
@@ -104,12 +107,98 @@ describe('--help', () => {
       expect(status).toBe(0)
       expect(stdout).toBe(USAGE)
       const lines = stdout.split('\n').filter((line) => line.trim() !== '')
-      for (const command of ['report-sale', 'example-products', 'example-settings', '--help', '--version', 'check --products']) {
+      for (const command of ['report-sale', 'owed', 'example-products', 'example-settings', '--help', '--version', 'check --products']) {
         expect(lines.filter((line) => line.includes(command))).toHaveLength(1)
       }
       // #5156: `check` has two lines, the whole check and `check --products`.
       expect(lines.filter((line) => line.startsWith('  check  '))).toHaveLength(1)
     }
+  })
+})
+
+describe('owed (#5245), through the built bundle', () => {
+  const PAYER = '0x7a3f9c2e1b4d6f8a0c2e4b6d8f0a2c4e6b8d0f2a'
+  const KEY = `eip3009:84532:${PAYER}:0xnonce`
+
+  /** A store with one payment that settled and whose forward failed, made by the proxy's opener and closed. */
+  async function storeWithOneFailedCall(): Promise<{ dir: string; file: string }> {
+    const dir = tempDir('cli-owed-')
+    const file = join(dir, 'payments.sqlite')
+    const store = openSqliteConsumedPaymentStore(file, { takeoverAfterMs: 210_000 })
+    const reserved = await store.reserve({
+      key: KEY,
+      productId: 'lookup',
+      chain: 'eip155:84532',
+      payer: PAYER,
+      amount: '10000',
+      validBefore: 1_797_757_800,
+      merchantReference: 'sale_01JB8Z3K4M5N6P7Q8R9S0T1V2W',
+      authorizationDigest: 'd'.repeat(64),
+      now: '2026-12-20T09:00:00.000Z',
+      path: '/v1/lookup',
+    })
+    if (!reserved.reserved) throw new Error('expected a reservation')
+    await store.markSettled(KEY, {
+      txHash: `0x${'1'.repeat(64)}`,
+      settledAt: '2026-12-20T09:00:01.000Z',
+      reservationToken: reserved.reservationToken,
+    })
+    await store.markFailed(KEY, { reason: 'upstream_error', failedAt: '2026-12-20T09:00:02.000Z' })
+    store.close()
+    return { dir, file }
+  }
+
+  it('lists the payment with PAYMENTS_DB as the only variable in the environment, and leaves the directory as it was', async () => {
+    const { dir, file } = await storeWithOneFailedCall()
+    const bytes = readFileSync(file)
+
+    const json = runCli(['owed', '--json'], { PAYMENTS_DB: file }, dir)
+    expect(json.status).toBe(0)
+    expect(json.stderr).toBe('')
+    const lines = json.stdout.split('\n').filter((line) => line !== '')
+    expect(lines).toHaveLength(1)
+    expect(JSON.parse(lines[0]!)).toMatchObject({
+      section: 'settled_not_delivered',
+      state: 'failed',
+      key: KEY,
+      payer: PAYER,
+      amount: '10000',
+      amount_usdc: '0.01',
+      forwards_used: 1,
+      forwards_left: 2,
+    })
+
+    const text = runCli(['owed'], { PAYMENTS_DB: file }, dir)
+    expect(text.status).toBe(0)
+    expect(text.stdout).toContain('Settled, not delivered: 1 payment\n')
+    expect(text.stdout).toContain('failed (buyer can still retry)')
+    expect(text.stdout).toContain(`address that paid:    ${PAYER}`)
+    expect(text.stdout.trimEnd().split('\n').at(-1)).toBe('Settled, not delivered: 1 payment, 0.01 USDC on eip155:84532.')
+
+    expect(readdirSync(dir)).toEqual(['payments.sqlite'])
+    expect(readFileSync(file).equals(bytes)).toBe(true)
+  })
+
+  it('exits 1 naming PAYMENTS_DB when it is unset, and 1 naming the path when no file is there, creating none', () => {
+    const dir = tempDir('cli-owed-missing-')
+    const unset = runCli(['owed'], {}, dir)
+    expect(unset.status).toBe(1)
+    expect(unset.stdout).toBe('')
+    expect(unset.stderr).toContain('PAYMENTS_DB is not set')
+
+    const file = join(dir, 'payments.sqlite')
+    const missing = runCli(['owed', '--json'], { PAYMENTS_DB: file }, dir)
+    expect(missing.status).toBe(1)
+    expect(missing.stdout).toBe('')
+    expect(missing.stderr).toContain(file)
+    expect(readdirSync(dir)).toEqual([])
+  })
+
+  it('exits 2 with a message for an argument it does not take', () => {
+    const { stdout, stderr, status } = runCli(['owed', '--nope'])
+    expect(status).toBe(2)
+    expect(stdout).toBe('')
+    expect(stderr).toBe('owed takes no arguments, or --json.\n')
   })
 })
 

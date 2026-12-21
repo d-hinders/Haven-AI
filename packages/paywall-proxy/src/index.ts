@@ -14,6 +14,12 @@
  *   for a sale whose record was cleared or never recorded. It is named in the
  *   README, and it needs the proxy stopped because it opens `PAYMENTS_DB` (§6:
  *   one process per store).
+ * - `owed [--json]` (#5245): list the payments in `PAYMENTS_DB` that settled
+ *   and were never delivered, and apart from them the ones whose settlement
+ *   the store does not know. It opens the store read-only, so it writes
+ *   nothing and makes no network call; it needs the proxy stopped, or
+ *   `PAYMENTS_DB` naming a copy of the store, because a running proxy's lock
+ *   shuts readers out too.
  * - `example-products`, `example-settings` (#5151): print the two example files
  *   as they were at the commit this build was made from, so a merchant who
  *   runs the image writes `products.json` and `.env` without a clone — and
@@ -30,6 +36,7 @@ import { runCheckCommand } from './check.js'
 import { parseCommand, USAGE } from './cli.js'
 import { ConfigError } from './config.js'
 import { startProxy } from './main.js'
+import { runOwedCommand } from './owed.js'
 import { ProductsFileError } from './products.js'
 import { runReportSaleCommand } from './report-sale.js'
 import { StoreLockedError, StorePermissionError } from './sqlite-store.js'
@@ -53,6 +60,9 @@ async function run(): Promise<void> {
       return
     case 'report-sale':
       process.exitCode = await runReportSaleCommand(command.args, process.env)
+      return
+    case 'owed':
+      process.exitCode = await runOwedCommand(command.args, process.env)
       return
     case 'unknown':
       console.error(`Unknown command "${command.command}". Run "haven-paywall-proxy --help" for the commands.`)

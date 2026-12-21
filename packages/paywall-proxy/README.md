@@ -865,8 +865,10 @@ request, because it made that request itself.
 **What a buyer whose payment already settled is owed.** If the payment settled
 and a later forward of it is refused by the check, the buyer has paid and
 received nothing. Your log shows it (`sell_check_refused` with the payment's
-key), and you refund by hand, as for a forward that failed. The proxy cannot
-undo a settlement.
+key), and you refund by hand, as for a forward that failed. The `owed` command
+lists the payment with its amount and product
+([Payments that settled and were not delivered](#payments-that-settled-and-were-not-delivered)).
+The proxy cannot undo a settlement.
 
 **What the check reveals.** Anyone can send an unpaid request and learn, within
 the rate limit, whether a target exists and whether it may buy. That is accepted
@@ -1401,7 +1403,9 @@ and then `stopped` (`cut_at_limit`, and `still_open` when calls were cut: those
 whose handler had not finished when the proxy let go)
 ([Stopping the proxy](#stopping-the-proxy)). A `stopped` line with
 `cut_at_limit` above 0 counts calls that may be owed a retry; the
-`upstream_failed_after_settlement` lines name the paid ones. A request handler
+`upstream_failed_after_settlement` lines name the paid ones, and the `owed`
+command lists the ones still undelivered once the proxy has stopped
+([Payments that settled and were not delivered](#payments-that-settled-and-were-not-delivered)). A request handler
 that fails during a stop logs `stop_handler_error` with the error's class.
 
 The `started` line carries `products` (the ids) and, when the products file
@@ -1656,9 +1660,11 @@ not writable — rather than printing a bare error class.
 **One container per `/data` volume.** The proxy locks `PAYMENTS_DB` and refuses
 to start while another process holds it. So: stop the old container before
 starting the new one, never scale above one replica on a volume, and run
-`report-sale` and the full `check` with the proxy container stopped
+`report-sale`, `owed` and the full `check` with the proxy container stopped
 (`check --products` runs beside it,
-[Check the deployment before real traffic](#check-the-deployment-before-real-traffic)).
+[Check the deployment before real traffic](#check-the-deployment-before-real-traffic);
+`owed` can read a copy of the store instead,
+[Payments that settled and were not delivered](#payments-that-settled-and-were-not-delivered)).
 A second container started on the same volume exits non-zero with the store's
 locked message.
 
@@ -1673,14 +1679,17 @@ docker run --rm --env-file .env -v haven-kit-data:/data \
   ghcr.io/d-hinders/haven-paywall-proxy:dev-<short-sha> report-sale 0x<transaction-hash>
 ```
 
-`--help` lists them all: `check`, `check --products`, `report-sale`,
+`--help` lists them all: `check`, `check --products`, `report-sale`, `owed`,
 `example-products`, `example-settings`, `--version` and `--help`. The last four
 read no setting and open no store, so they run without `--env-file` or a volume.
 `check --products` reads the settings and the products file only, so it needs
-`--env-file` and the products file but no volume.
+`--env-file` and the products file but no volume. `owed` needs the volume and
+no `--env-file`
+([Payments that settled and were not delivered](#payments-that-settled-and-were-not-delivered)).
 
 Put the tag you pin in place of `dev-<short-sha>` ([Which tag to pin](#which-tag-to-pin)).
-An image older than `dev-44b1e80` answers only `check` and `report-sale`.
+An image older than `dev-44b1e80` answers only `check` and `report-sale`, and an
+image built before #5245 does not have `owed`.
 
 ### Stopping the proxy
 
@@ -2315,6 +2324,11 @@ Haven does not retry in the other cases where a settled payment needs a second
 forward: a settle whose outcome was unknown, or a proxy that restarted in the
 middle. Those too are a refund by hand.
 
+The `owed` command lists every payment in the store that settled and was never
+delivered, with its amount, product, transaction hash and the address that
+paid, so you do not have to rebuild that list from the log
+([Payments that settled and were not delivered](#payments-that-settled-and-were-not-delivered)).
+
 A Haven buyer whose agent pays through the EIP-3009 bridge makes two transfers
 for one sale: one from its account to the agent's own address, then the payment
 to your `PAY_TO`. Only the second reaches you; the buyer's history shows both.
@@ -2671,7 +2685,8 @@ front, so it is the path a buyer calls.
 
 `terms` says nothing about retries or the payer-signed `SIGN-IN-WITH-X` proof.
 For the pilot the recourse is your refund by hand, and `terms` does not state
-it. `on_failure_after_settlement`
+it; the `owed` command lists the payments it applies to
+([Payments that settled and were not delivered](#payments-that-settled-and-were-not-delivered)). `on_failure_after_settlement`
 names your `OPERATOR_CONTACT` when you set one, and says you published none when
 you did not.
 
@@ -2923,6 +2938,179 @@ without Haven accepting or refusing it logs `sales_outbox_queued` and then, on a
 `sales_outbox_removed` with the reason. No line, and no response, ever carries
 the key.
 
+### Payments that settled and were not delivered
+
+`owed` lists the payments in the store that settled and were never delivered:
+the ones you may owe a buyer something for. It reads the store and nothing
+else. It writes nothing, makes no network call, reads no chain and moves no
+money.
+
+```bash
+# Stop the proxy first, or set PAYMENTS_DB to a copy of the store (below).
+PAYMENTS_DB=./data/payments.sqlite PRODUCTS_FILE=./products.json \
+  node packages/paywall-proxy/dist/index.js owed
+```
+
+```text
+Settled, not delivered: 2 payments
+
+1. 0.01 USDC on eip155:84532, settled 2026-12-20T09:00:02.000Z
+   state:                failed (buyer can still retry)
+   forwards:             1 of 3 used, 2 left
+   address that paid:    0x52908400098527886e0f7030069857d2e4169ee7
+   product:              lookup (Company lookup)
+   path:                 /v1/lookup
+   transaction:          0x7f3a499dcfbf133e810918c374162df02615e663544d3ec13ab012ee91ef0360
+   key:                  eip3009:84532:0x52908400098527886e0f7030069857d2e4169ee7:0x2858e2371835a24466e745932bd3a37a7fb344833203aa38b5da7227c269b815
+   merchant reference:   sale_01MAD26P5FD7E39EQBJ5Z36QKD
+   reserved:             2026-12-20T09:00:00.000Z
+   valid until:          2026-12-20T09:05:00.000Z
+   last forward started: 2026-12-20T09:00:02.000Z
+   last failure:         upstream_error at 2026-12-20T09:00:03.000Z
+   sale reported:        no
+
+2. 0.25 USDC on eip155:84532, settled 2026-12-20T09:01:02.000Z
+   state:                forwarding (forward did not finish: your API may have received and completed this call; check it before refunding)
+   forwards:             2 of 3 used, 1 left
+   address that paid:    0x7a3f9c2e1b4d6f8a0c2e4b6d8f0a2c4e6b8d0f2a
+   product:              report
+   path:                 /v1/report
+   transaction:          0xc56f0b73e35686aca4d5bbc4868b1c91680b8dcc045a3106fa561aa0a93a17fa
+   key:                  eip3009:84532:0x7a3f9c2e1b4d6f8a0c2e4b6d8f0a2c4e6b8d0f2a:0x028a87877d1a51c8b9c615de41801216bbcbe300f4bc980cebbf66f8bb3dc2d7
+   merchant reference:   sale_01MAD26P5G51QD2XB761TCNYNK
+   reserved:             2026-12-20T09:01:00.000Z
+   valid until:          2026-12-20T09:06:00.000Z
+   last forward started: 2026-12-20T09:01:10.000Z
+   earlier failure:      upstream_error at 2026-12-20T09:01:03.000Z
+   sale reported:        no
+
+Outcome unknown: 1 payment (the store does not know whether it settled)
+
+1. 0.01 USDC on eip155:84532, reserved 2026-12-20T09:06:00.000Z
+   state:                settlement_unknown
+   expires:              2026-12-20T09:11:00.000Z
+   address that paid:    0x7a3f9c2e1b4d6f8a0c2e4b6d8f0a2c4e6b8d0f2a
+   product:              lookup (Company lookup)
+   path:                 /v1/lookup
+   key:                  eip3009:84532:0x7a3f9c2e1b4d6f8a0c2e4b6d8f0a2c4e6b8d0f2a:0x7eec0c53de7ac937e155d664099c21678214e281769e386e90c94e8974da8eeb
+   merchant reference:   sale_01MAD26P5JKDFHQSTSJF06HAA7
+
+Settled, not delivered: 2 payments, 0.26 USDC on eip155:84532. The outcome-unknown payments are not in this total.
+```
+
+With the image, the store is where the image's `PAYMENTS_DB` already points, so
+the volume is all the command needs:
+
+```bash
+docker stop haven-paywall-proxy
+docker run --rm -v haven-kit-data:/data:ro \
+  ghcr.io/d-hinders/haven-paywall-proxy:dev-<short-sha> owed
+```
+
+The command opens the store read-only, so the volume can be mounted read-only
+(`:ro`), as above. Without the products file mounted at `/config/products.json`
+the command prints one line on standard error saying the file could not be
+loaded and lists the products by id.
+
+**The two lists.**
+
+- **Settled, not delivered**: payments in the states `settled`, `forwarding`,
+  `failed` and `exhausted`. Each settled and has a transaction hash, and none
+  has a recorded delivery. Oldest settlement first.
+- **Outcome unknown**: payments in the states `settling` and
+  `settlement_unknown`. The store does not know whether these settled, and the
+  command does not read the chain to find out. `expires` is the time after
+  which the buyer's authorization can no longer be used. Oldest reservation
+  first.
+
+A delivered payment is never listed. When there is nothing to list the command
+prints one line, `No payment is owed: …`, and exits 0.
+
+**What each settled row says.** After the state comes one of three labels:
+
+| Label | Meaning |
+|---|---|
+| `buyer can still retry` | Fewer than three forwards were used, so the proxy has not stopped forwarding this payment: its buyer can present it again with a `SIGN-IN-WITH-X` proof, without a second charge ([Who can pay](#who-can-pay)). |
+| `no retry left` | All three forwards were used. The proxy forwards this payment no more. A `failed` row whose third forward failed says this too, although the store marks it `exhausted` only when a fourth is asked for. |
+| `forward did not finish: your API may have received and completed this call; check it before refunding` | The state is `forwarding`: the store shows a forward that started and has neither a delivery nor a failure recorded for it, as after a proxy that was killed in the middle of a call. Look the call up in your own system first. |
+
+`forwards` gives the count the labels are computed from. `last failure` is the
+reason and time of the last failed forward. On a `forwarding` row it is
+labelled `earlier failure`, because it belongs to an attempt before the one
+that did not finish (`failure_reason` and `failed_at` in the JSON output are
+the same two values, under the same caveat).
+
+**The last line is not an amount to refund.** It is the count and the USDC
+total, per chain, of the payments that settled without a recorded delivery. A
+buyer who can still retry may yet be served, and a `forwarding` call may have
+been completed by your API. The payments whose outcome is unknown are not in
+the total.
+
+**The list never clears.** The command cannot know that you refunded a payment:
+the store has no such state and the command writes nothing. A refunded payment
+stays listed for as long as its record is undelivered, so keep your own record
+of what you refunded, by `key` or by `tx_hash`.
+
+**The address that paid** is the payer the payment's authorization named. The
+command says nothing about where a refund should go; that is decided in the
+refund work of [#4887](https://github.com/d-hinders/Haven-AI/issues/4887).
+
+**The proxy must be stopped, or a copy read.** A running proxy holds the
+store's lock, which shuts readers out too. Run against it, the command exits 1
+and says `PAYMENTS_DB is in use by a running proxy`. Either stop the proxy, run
+the command and start the proxy again, or set `PAYMENTS_DB` to a copy of the
+store. A copy is one of:
+
+- the directory copied with the proxy stopped, as in
+  [Back up and restore `/data`](#back-up-and-restore-data);
+- a disk or volume snapshot that includes the `payments.sqlite-journal` file
+  when there is one beside the store.
+
+Never the `payments.sqlite` file copied alone from a running proxy: it can hold
+half of a write, and without the `-journal` file beside it nothing can tell.
+
+**A store with an unfinished write.** A proxy killed in the middle of a write
+leaves a change that has to be rolled back before the store can be read, and
+rolling it back is a write. The command does not do it: it exits 1, lists
+nothing, leaves the store and its `-journal` file as they are, and says the
+store has an unfinished write. Start the proxy and stop it once (its start
+rolls the half-written change back), then run the command again. If you were
+reading a copy, copy again with the proxy stopped.
+
+**`--json`** prints one JSON object per listed payment, one per line, and
+nothing else: no headings and no total. The first line of the list above:
+
+```json
+{"section":"settled_not_delivered","state":"failed","key":"eip3009:84532:0x52908400098527886e0f7030069857d2e4169ee7:0x2858e2371835a24466e745932bd3a37a7fb344833203aa38b5da7227c269b815","payer":"0x52908400098527886e0f7030069857d2e4169ee7","amount":"10000","amount_usdc":"0.01","chain":"eip155:84532","product_id":"lookup","first_path":"/v1/lookup","tx_hash":"0x7f3a499dcfbf133e810918c374162df02615e663544d3ec13ab012ee91ef0360","reserved_at":"2026-12-20T09:00:00.000Z","settled_at":"2026-12-20T09:00:02.000Z","valid_before":1797757500,"forwarding_started_at":"2026-12-20T09:00:02.000Z","failed_at":"2026-12-20T09:00:03.000Z","forwards_used":1,"forwards_left":2,"failure_reason":"upstream_error","merchant_reference":"sale_01MAD26P5FD7E39EQBJ5Z36QKD","sale_reported":false}
+```
+
+| Field | Value |
+|---|---|
+| `section` | `settled_not_delivered` or `outcome_unknown`. |
+| `state` | The stored state. |
+| `key` | The payment's key in the store. |
+| `payer` | The address that paid. |
+| `amount`, `amount_usdc` | The stored amount in USDC base units, as a string, and the same amount in USDC. |
+| `chain`, `product_id` | As stored. |
+| `first_path` | The path the payment was first presented on; `null` for a payment recorded before the proxy kept it. |
+| `tx_hash` | The settlement's transaction hash; `null` in the unknown section. |
+| `reserved_at`, `settled_at`, `forwarding_started_at`, `failed_at` | Times as stored (ISO 8601, UTC); `null` when the store has none. |
+| `valid_before` | The authorization's expiry as stored, in unix seconds. The text output prints it as a time (`valid until`, or `expires` in the unknown section). |
+| `forwards_used`, `forwards_left` | Integers; they add up to three for a payment forwarded at most three times. |
+| `failure_reason` | The reason of the last failed forward, or `null`. |
+| `merchant_reference` | The sale record's reference. |
+| `sale_reported` | `true` when the store recorded that the sale record was accepted. |
+
+**Settings and exit codes.** The command reads `PAYMENTS_DB` and needs no other
+setting. In the text output it also reads `PRODUCTS_FILE`, when that is set, to
+print a product's `name` beside its id; a product with no name, or one no
+longer in the file, is shown by id, and a products file that cannot be loaded
+costs only the names. `--json` reads no products file. Exit code 0: the store
+was read, an empty list included. 1: the store was not read, because
+`PAYMENTS_DB` is unset, names no file, names a file that is not a payment store
+or cannot be opened, is in use by a running proxy, or has an unfinished write;
+nothing is listed and no file is created. 2: an argument other than `--json`.
+
 ## Haven's own demo on Base Sepolia
 
 The demo this section describes was parked: [#4892](https://github.com/d-hinders/Haven-AI/issues/4892)
@@ -3042,11 +3230,12 @@ to the section that explains it.
 
 - **The image runs on `linux/amd64` only.** On an Apple Silicon Mac it runs
   under emulation ([Which tag to pin](#which-tag-to-pin)).
-- **One container per `/data` volume, and the full `check` and `report-sale`
-  need the proxy stopped.** The proxy locks the store and refuses to start while
+- **One container per `/data` volume, and the full `check`, `report-sale` and
+  `owed` need the proxy stopped.** The proxy locks the store and refuses to start while
   another process holds it, so you cannot scale above one replica
   ([Run it as a container](#run-it-as-a-container)). `check --products` runs
-  beside a running proxy.
+  beside a running proxy, and `owed` can read a copy of the store
+  ([Payments that settled and were not delivered](#payments-that-settled-and-were-not-delivered)).
 - **A stop drains.** Calls in flight finish for up to the drain limit, 290 s by
   default, when the host waits that long
   ([Stopping the proxy](#stopping-the-proxy)).

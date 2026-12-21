@@ -764,7 +764,8 @@ machine-readable code plus one sentence, and says only what the handler does:
 `terms` says nothing about retries or the payer-signed `SIGN-IN-WITH-X` proof:
 they stayed out until the recourse policy was decided (#4884, owner decision
 2, 2026-11-19). A test asserts the absence. The policy was decided for the
-pilot on 2026-12-03 (section 13): the merchant refunds by hand. Whether
+pilot on 2026-12-03 (section 13): the merchant refunds by hand, from the list
+the kit's `owed` command prints (section 12, #5245). Whether
 `terms` should now state it has not been decided.
 
 ### How to pay
@@ -1480,8 +1481,9 @@ signs this proof (`haven_sign_siwx`). A buyer whose client cannot sign it gets
 no further forward whenever the reserving request's own first forward does not
 deliver: it failed, it never ran (a settlement found later on the chain, a
 restart mid-settle, a holder past its deadline), or the proxy restarted
-mid-forward. Its payment can then only be refunded by hand from the merchant's
-log.
+mid-forward. Its payment can then only be refunded by hand. The merchant
+finds it in its log, or in the list the kit's `owed` command prints from the
+store (below, *The owed list*, #5245).
 
 **The challenge.** The answers that leave a record a proof could forward
 (`upstream_failed_after_settlement`, `payment_retry_needs_proof`,
@@ -1586,6 +1588,58 @@ the funds on the delegate with a prompt to recover them. After `validBefore`
 with no event, the authorization can no longer be executed, so nothing was
 paid: the record is released and the payment is refused as unsettled (402
 `settle_failed`).
+
+### The owed list (#5245)
+
+The proxy's command `owed [--json]` reads the store and lists the payments a
+merchant may owe a buyer something for. It is a reader beside the interface
+above, not a method of it: `ConsumedPaymentStore` and the SQLite store are
+unchanged, and the command selects from the `payments` table itself.
+
+| Section | States | Ordered by |
+|---|---|---|
+| `settled_not_delivered` | `settled`, `forwarding`, `failed`, `exhausted` | `settledAt`, then `key` |
+| `outcome_unknown` | `settling`, `settlement_unknown` | `reservedAt`, then `key` |
+
+A `delivered` record is never listed. The settled section is every record that
+has a settlement and no delivery; the unknown section is every record whose
+settlement the store does not know, and the command does not read the chain to
+resolve it. Each row carries the payment's key, the address that paid, the
+stored amount and the same amount in USDC (the core's `formatUsdcAtomic`), the
+chain, the product, the path first presented on (null on a record made before
+#5197), the transaction hash, the stored times and `validBefore`, the forwards
+used and left, the last failure reason, the merchant reference and the
+`saleReported` flag. It never reads the token hash or the authorization digest.
+
+The forwards left are `MAX_FORWARDS_PER_PAYMENT` minus `forwardCount`, never
+read from the state: a `failed` record whose third forward failed has none
+left, although the store marks it `exhausted` only when a fourth is asked for.
+A `forwarding` record is labelled as a forward that did not finish, which the
+merchant's API may have completed, and its failure reason belongs to an
+earlier attempt. The text output ends with the count and the USDC total per
+chain of the settled section; the unknown section is not in it.
+
+The command opens the file with `readOnly: true` and never through the proxy's
+opener, whose startup takes the exclusive lock, creates the schema and clears
+every token hash. It therefore writes nothing: the store's directory holds the
+same bytes after a run. Two consequences:
+
+- **The one-process rule holds for readers.** A running proxy's exclusive lock
+  answers the command's first read with `SQLITE_BUSY`, and the command says the
+  store is in use and exits 1. The merchant stops the proxy, or points
+  `PAYMENTS_DB` at a copy: a copy of the directory taken with the proxy
+  stopped, or a snapshot that includes the `-journal` file.
+- **A store with an unfinished write is not read.** A proxy killed mid-write
+  leaves a journal SQLite must roll back before any read, and a read-only
+  connection cannot: SQLite answers `SQLITE_READONLY_ROLLBACK`. The command
+  exits 1 and leaves the store and its journal as they are. The proxy's own
+  start rolls the write back.
+
+The command reads the columns the table has (`PRAGMA table_info`), so a store
+made before `first_path` existed is listed with a null path and is not
+upgraded. It cannot record that a refund was made: the store has no such
+state, so a refunded payment stays listed. It names the payer only as the
+address that paid, and where a refund goes is not decided here (#4887).
 
 ### Policy per consumer
 
@@ -2648,8 +2702,9 @@ like the first.) `resumeX402Payment` does not present the kept header either;
 it re-signs
 the same nonce, which the proxy refuses with 402 `payment_mismatch`. For those
 cases the 2026-12-03 decision stands (section 13): the merchant's log
-(`upstream_failed_after_settlement`) is where the merchant sees it, and the
-merchant refunds by hand.
+(`upstream_failed_after_settlement`) is where the merchant sees it, the kit's
+`owed` command lists it from the store with its amount and product (section 6,
+*The owed list*, #5245), and the merchant refunds by hand.
 
 **What the buyer's side records since #5199.** The SDK no longer records this
 2xx as an accepted delivery. It reads the answer with a closed-set classifier
@@ -2984,6 +3039,20 @@ What the merchant runs:
   the same refusals; it opens no store and makes no network call, so it runs
   beside a running proxy and answers whether an edited products file would be
   accepted;
+- the owed list, `haven-paywall-proxy owed [--json]` (#5245; section 6, *The
+  owed list*), which the merchant runs with the proxy stopped, or with
+  `PAYMENTS_DB` naming a copy of the store. It prints the payments that settled
+  and were never delivered, and apart from them the ones whose settlement the
+  store does not know: as text with a final count and USDC total per chain for
+  the settled ones, or with `--json` as one JSON object per line. It reads
+  `PAYMENTS_DB` itself and needs no other setting (not `loadConfig`); in the
+  text output it reads `PRODUCTS_FILE` when set, for the products' names, and a
+  products file that does not load costs only the names. It opens the store
+  read-only, writes nothing, makes no network call and moves no money. It exits
+  0 when the store was read, 1 when it was not (the variable unset, no file at
+  the path, a file that is not a payment store, a store in use by a running
+  proxy, a store with an unfinished write), and 2 for an argument other than
+  `--json`;
 - the command line's own answers (#5151): `--help` (and `help`) prints the
   commands, one line each, and exits 0; `--version` (and `version`) prints the
   commit the build was made from — the same value the image's
@@ -3069,7 +3138,8 @@ What the merchant monitors:
   still open at the drain limit, and a paid one among them is owed a retry.
 - **Retry proofs.** The rate of `payment_retry_needs_proof` answers. A spike
   means strangers are replaying public payment headers, or paying buyers
-  cannot sign the proof and are owed a refund by hand.
+  cannot sign the proof and are owed a refund by hand; `owed` lists those
+  payments (#5245).
 - **Overage.** `overage_tokens` in the log: a product whose answers often run
   over its cap is priced too low or capped too high (section 7).
 - **Empty answers.** `empty_answer` in the log: a capped answer that came back

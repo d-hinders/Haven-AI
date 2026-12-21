@@ -2587,6 +2587,64 @@ What you should see: the agent gets the upstream answer with a
 `PAYMENT-RESPONSE` header, the proxy logs `payment_settled` and
 `payment_delivered`, and the USDC arrives in your Sales account.
 
+## Get listed in Haven's catalogue
+
+Haven agents find merchants in Haven's catalogue. You can list your proxy there
+yourself, with no approval step. You need three things:
+
+- **The proxy running on a public https address, taking payments.** A preview
+  (`PREVIEW=on`) cannot be listed.
+- **A domain whose DNS you control**, pointed at the proxy. A platform address
+  such as `your-service.up.railway.app` cannot be listed yet: the proof below is
+  a DNS record, and you cannot publish one on the platform's domain. The proof
+  can also be a file on your domain, but the kit does not serve that file.
+- **One product Haven can call from your discovery document alone.** Haven takes
+  the first of your first 20 products that is a `GET` or `POST` route with no
+  path parameter. A `POST` product also needs an `input_example`, a JSON object
+  of at most 16 KiB.
+
+1. **Submit your address.** The host is what counts; the path is not used.
+
+   ```bash
+   curl -s -X POST https://havenbackend-dev-8b95.up.railway.app/catalog/submit \
+     -H 'Content-Type: application/json' \
+     -d '{"resource_url":"https://api.example.com/","merchant_name":"Example"}'
+   # {"id":"<submission id>","verify_token":"<token>","status":"submitted"}
+   ```
+
+2. **Read the record to publish.**
+
+   ```bash
+   curl -s https://havenbackend-dev-8b95.up.railway.app/catalog/submit/<submission id>
+   ```
+
+   While the proof is open the answer carries `instructions.dns_txt`: a `name`,
+   `_haven-verify.api.example.com`, and a `value`.
+3. **Publish it** as a TXT record at that name, with exactly that value. You have
+   seven days from the submission.
+4. **Wait, and read the status again.** Haven looks every five minutes. The
+   status goes from `submitted` to `ownership_verified`, then to
+   `verified_payable`, and the listing is then live. `failed` means the proof
+   expired or three checks in a row failed; submit again.
+
+To check your product, Haven reads `https://<your host>/.well-known/x402` and
+sends **one unpaid request** to the product, with your `input_example` as the
+body. It pays nothing. The request counts against your limit on unpaid calls, and
+a product with a `sell_check` runs that check. Haven repeats this about once a
+day, and three failures in a row take the listing down.
+
+**What the listing shows and means.** One product, not your whole list: its name,
+description, address and network. The Verified mark means that you control the
+domain and that the address answered with a payment request Haven's agents could
+pay. It says nothing about the quality of what you sell, and it is not an
+approval by Haven. Haven stores no price: a buyer gets it from your proxy when it
+asks. The buyer pays your address directly, and no payment passes through Haven.
+
+The kit runs on Base Sepolia only, so the listing is a test-network listing. Only
+agents on Base Sepolia find it.
+
+This has not been tried with a deployed proxy yet.
+
 ## Reference
 
 ### All settings
@@ -3273,7 +3331,12 @@ to the section that explains it.
   decided on 2026-12-21 and does not open mainnet: that is a separate go-live
   step by the owner (#5061).
 - **No Coinbase directory listing.** `DIRECTORY_LISTING=on` is refused at
-  startup ([All settings](#all-settings)). It is parked in #4887.
+  startup ([All settings](#all-settings)). It is parked in #4887. Haven's own
+  catalogue takes your proxy
+  ([Get listed in Haven's catalogue](#get-listed-in-havens-catalogue)).
+- **A platform domain cannot be listed in Haven's catalogue.** The domain proof
+  is a DNS record, and the kit does not serve the file form of it
+  ([Get listed in Haven's catalogue](#get-listed-in-havens-catalogue)).
 
 ## Where the design lives
 

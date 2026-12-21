@@ -28,6 +28,7 @@ covers:
   - scripts/release-bump.mjs
   - .github/workflows/publish.yml
   - packages/backend/src/routes/machine-payments.ts
+  - packages/backend/src/modules/catalog/http-probe.ts
   - packages/backend/src/routes/merchant-sales.ts
   - packages/backend/src/routes/merchant-sales-reads.ts
   - packages/backend/src/routes/merchant-deposit-addresses.ts
@@ -846,6 +847,30 @@ for readers, so this reduced document does not adopt them. There is no name
 clash: the demo's own `/` document already serves a decimal `price_usdc` in the
 same no-trailing-zero form (`formatUsdc` in its `products.ts`), so `price_usdc`
 here keeps that meaning and format.
+
+### Haven's catalogue reads it too (#5249)
+
+A merchant can list its proxy in Haven's catalogue itself. After the domain
+proof, Haven's catalogue probe
+(`packages/backend/src/modules/catalog/http-probe.ts`) reads this document from
+the submitted hostname and sends one unpaid request to the first product it can
+call from the document alone: a `GET` or `POST` route with no path parameter,
+and for a `POST` an `input_example` to send as the body. The listing passes
+when the answer is a payable 402 on the document's `network` and to its
+`pay_to`.
+
+This reader is stricter than the one behind the Products tab. It needs
+`version` exactly `1`, `network`, `pay_to`, the boolean `testnet` and
+`products`, and refuses a document whose `preview.takes_payment` is `false`. A
+listing keeps the product's `id`, `name`, `description`, URL, method and
+`input_example`, and the network. It stores no price and no recipient. The
+demo merchant's reduced document above has no `testnet` and no `route`, so it
+cannot be listed this way.
+
+The kit has no code for this. It does not serve the file form of the domain
+proof, so a kit merchant proves the domain with a DNS TXT record, which a
+platform domain such as `*.up.railway.app` cannot publish. The rules are in
+`docs/operations/catalog-ingestion.md`.
 
 ### Fields for Coinbase's directory
 

@@ -2349,6 +2349,70 @@ describe('haven_discover_tools (#349)', () => {
   })
 })
 
+describe('haven_discover_tools: a plain-HTTP row carries its call into haven_pay_x402 (#5249)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  const row = {
+    name: 'Company lookup', description: 'One lookup', category: 'api', rail: 'x402', protocol: 'http',
+    // The SDK reads the call fields only when the backend sends this key (it always does, null here).
+    tool_name: null, tool_arguments: null, tool_arguments_schema: null,
+    price_display: null, price_atomic: null, asset: null, network: 'eip155:84532',
+    status: 'active', verified_at: '2026-12-22T10:00:00.000Z',
+    source: 'ingestion', domain_verified: true, verified_payable: true,
+  }
+
+  function localHandlers() {
+    return createToolHandlers(new HavenClient({ apiKey: 'sk_agent_test', delegateKey, baseUrl }))
+  }
+
+  it('a POST row suggests the method, the JSON body and its Content-Type; a GET row neither body nor header', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      jsonResponse({
+        entries: [
+          { ...row, id: 'kit_post', resource_url: 'https://kit.test/v1/enrich', http_method: 'POST', body_type: 'json', body_example: { q: 'acme' } },
+          { ...row, id: 'kit_get', resource_url: 'https://kit.test/v1/lookup', http_method: 'GET', body_type: null, body_example: null },
+        ],
+      }),
+    )
+    const result = await localHandlers().haven_discover_tools({})
+    const data = (result as { data: Array<{ suggested_tool: string; suggested_arguments: unknown }> }).data
+    expect(data.map((e) => e.suggested_tool)).toEqual(['haven_pay_x402', 'haven_pay_x402'])
+    expect(data[0].suggested_arguments).toEqual({
+      url: 'https://kit.test/v1/enrich',
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{"q":"acme"}',
+    })
+    expect(data[1].suggested_arguments).toEqual({ url: 'https://kit.test/v1/lookup', method: 'GET' })
+    for (const entry of data) {
+      expect(z.object(toolSchemas.haven_pay_x402).strict().safeParse(entry.suggested_arguments).success).toBe(true)
+    }
+  })
+
+  it('following the POST hint verbatim sends the merchant a POST with the JSON body and its Content-Type', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) =>
+      String(input).startsWith(baseUrl)
+        ? jsonResponse({
+            entries: [{ ...row, id: 'kit_post', resource_url: 'https://kit.test/v1/enrich', http_method: 'POST', body_type: 'json', body_example: { q: 'acme' } }],
+          })
+        : jsonResponse({ ok: true }),
+    )
+    const h = localHandlers()
+    const discovery = await h.haven_discover_tools({})
+    const [entry] = (discovery as { data: Array<{ suggested_arguments: Record<string, unknown> }> }).data
+    await h.haven_pay_x402(entry.suggested_arguments)
+
+    const merchantCalls = fetchMock.mock.calls.filter(([input]) => String(input).startsWith('https://kit.test/'))
+    expect(merchantCalls).toHaveLength(1)
+    const sent = new Request(merchantCalls[0]![0] as string, merchantCalls[0]![1])
+    expect(sent.method).toBe('POST')
+    expect(sent.headers.get('content-type')).toBe('application/json')
+    expect(await sent.text()).toBe('{"q":"acme"}')
+  })
+})
+
 describe('haven_discover_tools badge fields + verified filter (#1716)', () => {
   afterEach(() => {
     vi.restoreAllMocks()

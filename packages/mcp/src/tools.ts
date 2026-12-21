@@ -1227,7 +1227,7 @@ export function createToolHandlers(haven: HavenClient): Record<HavenMcpToolName,
                 }
             : {
                 suggested_tool: 'haven_pay_x402',
-                suggested_arguments: { url: entry.resourceUrl },
+                suggested_arguments: httpCallArguments(entry),
               }),
         }))
       })
@@ -1520,6 +1520,29 @@ function objectInput<TName extends HavenMcpToolName>(
   input: unknown,
 ): Record<string, any> {
   return z.object(toolSchemas[name]).parse(input ?? {})
+}
+
+/**
+ * #5249: the call a plain-HTTP catalog row declares, in `haven_pay_x402`'s own
+ * vocabulary. The hint used to be the URL alone, so a POST product was called
+ * with GET (a merchant kit answers that 405). The body is the JSON string of
+ * the row's example, and it travels with its `Content-Type`: no Haven tool
+ * infers one, a kit refuses a product with an `input_schema` without it, and
+ * any other API would receive the paid call as plain text. Same fields as the
+ * hosted `discoveryHintFor`.
+ */
+function httpCallArguments(entry: {
+  resourceUrl: string
+  httpMethod?: string | null
+  bodyExample?: Record<string, unknown> | null
+}): { url: string; method?: string; headers?: Record<string, string>; body?: string } {
+  return {
+    url: entry.resourceUrl,
+    ...(entry.httpMethod ? { method: entry.httpMethod } : {}),
+    ...(entry.bodyExample
+      ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(entry.bodyExample) }
+      : {}),
+  }
 }
 
 function requestInit(input: { method?: string; headers?: Record<string, string>; body?: string }): RequestInit | undefined {

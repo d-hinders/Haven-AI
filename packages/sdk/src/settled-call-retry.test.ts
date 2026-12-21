@@ -1,0 +1,254 @@
+/**
+ * #5199 step 2: the retry of a settled payment whose call failed.
+ *
+ * The merchant here is a scripted `send`: each test says what the merchant
+ * answers to each presentation, and asserts what the module did. That a real
+ * merchant kit proxy ACCEPTS the proof this module composes is proven against
+ * the proxy itself, in `packages/paywall-proxy/src/haven-buyer-retry.test.ts`.
+ */
+import { describe, expect, it, vi } from 'vitest'
+import { verifyMessage } from 'viem'
+import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
+import { merchantCallFailedAfterSettlementFor } from './merchant-call-failed.js'
+import {
+  MAX_SETTLED_CALL_RETRIES,
+  MAX_SETTLED_CALL_WAIT_SECONDS,
+  retrySettledCall,
+  type SettledCallRetryInput,
+} from './settled-call-retry.js'
+import { composeSiwxMessage, validateSiwxChallenge } from './siwx.js'
+
+const URL_PAID = 'https://merchant.example/v1/items/1?view=full'
+const TX = `0x${'cd'.repeat(32)}`
+const CHAIN_ID = 84532
+const NOW = new Date('2026-12-21T10:00:00.000Z')
+
+const challenge = (over: Record<string, unknown> = {}, nonce = 'nonce0001abcdef') => ({
+  info: {
+    domain: 'merchant.example',
+    uri: 'https://merchant.example/v1/items/1',
+    version: '1',
+    nonce,
+    issuedAt: NOW.toISOString(),
+    expirationTime: new Date(NOW.getTime() + 240_000).toISOString(),
+    statement: 'Prove you are the payer of this settled payment.',
+    ...over,
+  },
+  supportedChains: [{ chainId: `eip155:${CHAIN_ID}`, type: 'eip191' }],
+})
+
+const settled = (error: string, over: Record<string, unknown> = {}): Record<string, unknown> => ({
+  error,
+  message: 'merchant text',
+  payment: { tx_hash: TX, chain: `eip155:${CHAIN_ID}` },
+  retry: { same_payment: true, proof: 'SIGN-IN-WITH-X', forwards_left: 2 },
+  sign_in_with_x: challenge(),
+  ...over,
+})
+
+const json = (body: unknown, status = 200): Response =>
+  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+
+function setup(answers: Array<Response | Error>, first: Record<string, unknown> = settled('upstream_failed_after_settlement')) {
+  const account = privateKeyToAccount(generatePrivateKey())
+  const sent: string[] = []
+  const signed: string[] = []
+  const slept: number[] = []
+  const answer = merchantCallFailedAfterSettlementFor(200, first, TX)
+  if (!answer) throw new Error('the first answer must be a failed call')
+  const input: SettledCallRetryInput = {
+    url: URL_PAID,
+    chainId: CHAIN_ID,
+    address: account.address,
+    signMessage: async (message) => {
+      signed.push(message)
+      return account.signMessage({ message })
+    },
+    first: { answer, body: first },
+    send: async (header) => {
+      sent.push(header)
+      const next = answers.shift()
+      if (!next) throw new Error('the test scripted no more answers')
+      if (next instanceof Error) throw next
+      return next
+    },
+    sleep: async (ms) => {
+      slept.push(ms)
+    },
+    now: () => NOW,
+  }
+  return { input, account, sent, signed, slept }
+}
+
+const decode = (header: string): Record<string, any> => JSON.parse(Buffer.from(header, 'base64').toString('utf8'))
+
+describe('retrySettledCall (#5199 step 2)', () => {
+  it('presents the payment again with a proof over the answer\'s challenge, and returns the delivered answer', async () => {
+    const { input, account, sent, signed } = setup([new Response('the paid content', { status: 200 })])
+    const result = await retrySettledCall(input)
+    expect(result.outcome).toBe('delivered')
+    if (result.outcome !== 'delivered') return
+    expect(result.retries).toBe(1)
+    expect(await result.response.text()).toBe('the paid content')
+
+    // One proof, for this URL, by the payer, over the challenge's nonce.
+    expect(sent).toHaveLength(1)
+    const payload = decode(sent[0]!)
+    expect(payload).toMatchObject({
+      domain: 'merchant.example',
+      uri: 'https://merchant.example/v1/items/1',
+      nonce: 'nonce0001abcdef',
+      address: account.address,
+      chainId: `eip155:${CHAIN_ID}`,
+      type: 'eip191',
+    })
+    // The one thing signed is the sign-in message this SDK composed, and the signature is the payer's.
+    expect(signed).toHaveLength(1)
+    const fields = validateSiwxChallenge({ url: URL_PAID, challenge: challenge(), chainId: CHAIN_ID, now: NOW })
+    expect(signed[0]).toBe(composeSiwxMessage(fields, account.address))
+    expect(signed[0]!.startsWith('merchant.example wants you to sign in with your Ethereum account:')).toBe(true)
+    expect(await verifyMessage({ address: account.address, message: signed[0]!, signature: payload.signature })).toBe(true)
+  })
+
+  it('a delivered JSON answer is a delivery too', async () => {
+    const { input } = setup([json({ result: 'ok', error: null })])
+    expect((await retrySettledCall(input)).outcome).toBe('delivered')
+  })
+
+  it('retries at most twice, whatever forwards_left the merchant claims, and signs the challenge each answer carries', async () => {
+    const again = (nonce: string) =>
+      json(settled('upstream_failed_after_settlement', { retry: { forwards_left: 99 }, sign_in_with_x: challenge({}, nonce) }))
+    const { input, sent } = setup([again('nonce0002abcdef'), again('nonce0003abcdef'), again('nonce0004abcdef')])
+    const result = await retrySettledCall(input)
+    expect(MAX_SETTLED_CALL_RETRIES).toBe(2)
+    expect(result).toMatchObject({ outcome: 'not_delivered', stop: 'retry_cap_reached', retries: 2, code: 'upstream_failed_after_settlement' })
+    expect(sent).toHaveLength(2)
+    // The first retry signs the first answer's challenge, the second the challenge of the answer to the first.
+    expect(sent.map((header) => decode(header).nonce)).toEqual(['nonce0001abcdef', 'nonce0002abcdef'])
+    // The caller gets the last answer the merchant gave.
+    expect(result.outcome === 'not_delivered' && result.response).toBeInstanceOf(Response)
+  })
+
+  it('delivers on the second retry', async () => {
+    const { input } = setup([
+      json(settled('upstream_failed_after_settlement', { sign_in_with_x: challenge({}, 'nonce0002abcdef') })),
+      new Response('content', { status: 200 }),
+    ])
+    expect(await retrySettledCall(input)).toMatchObject({ outcome: 'delivered', retries: 2 })
+  })
+
+  it.each([
+    ['payment_exhausted'],
+    ['bad_request_after_settlement'],
+    ['sell_check_refused'],
+    ['sell_check_rate_limited'],
+    ['payment_bound_to_other_path'],
+    ['payment_used_for_other_product'],
+  ])('stops on %s, names it, and sends nothing more', async (code) => {
+    const { input, sent } = setup([json(settled(code))])
+    const result = await retrySettledCall(input)
+    expect(result).toMatchObject({ outcome: 'not_delivered', stop: 'merchant_stopped', code, retries: 1 })
+    expect(sent).toHaveLength(1)
+  })
+
+  it.each([
+    ['payment_exhausted'],
+    ['bad_request_after_settlement'],
+    ['sell_check_refused'],
+    ['sell_check_rate_limited'],
+    ['payment_bound_to_other_path'],
+  ])('when the FIRST answer is %s, signs nothing and sends nothing', async (code) => {
+    const { input, sent, signed } = setup([], settled(code))
+    const result = await retrySettledCall(input)
+    expect(result).toMatchObject({ outcome: 'not_delivered', stop: 'merchant_stopped', code, retries: 0, response: null })
+    expect(sent).toEqual([])
+    expect(signed).toEqual([])
+  })
+
+  it('payment_already_delivered and payment_in_flight each have their own stop, and neither is retried', async () => {
+    const delivered = setup([json(settled('payment_already_delivered'))])
+    expect(await retrySettledCall(delivered.input)).toMatchObject({ outcome: 'not_delivered', stop: 'already_delivered', retries: 1 })
+    expect(delivered.sent).toHaveLength(1)
+    const running = setup([json(settled('payment_in_flight', { retry_after_seconds: 5 }))])
+    expect(await retrySettledCall(running.input)).toMatchObject({ outcome: 'not_delivered', stop: 'call_in_flight', retries: 1 })
+    expect(running.sent).toHaveLength(1)
+    expect(running.slept).toEqual([])
+  })
+
+  it('payment_retry_needs_proof is retried with the challenge it carries', async () => {
+    const { input, sent } = setup([
+      json(settled('payment_retry_needs_proof', { sign_in_with_x: challenge({}, 'nonce0002abcdef') })),
+      new Response('content', { status: 200 }),
+    ])
+    expect(await retrySettledCall(input)).toMatchObject({ outcome: 'delivered', retries: 2 })
+    expect(decode(sent[1]!).nonce).toBe('nonce0002abcdef')
+  })
+
+  it('at_capacity_after_settlement waits what the answer names, bounded, then retries; the wait counts as a retry', async () => {
+    const { input, slept } = setup([
+      json(settled('at_capacity_after_settlement', { retry_after_seconds: 10, sign_in_with_x: challenge({}, 'nonce0002abcdef') })),
+      new Response('content', { status: 200 }),
+    ])
+    expect(await retrySettledCall(input)).toMatchObject({ outcome: 'delivered', retries: 2 })
+    expect(slept).toEqual([10_000])
+
+    const long = setup([new Response('content', { status: 200 })], settled('at_capacity_after_settlement', { retry_after_seconds: 3600 }))
+    await retrySettledCall(long.input)
+    expect(long.slept).toEqual([MAX_SETTLED_CALL_WAIT_SECONDS * 1000])
+  })
+
+  it('a failure answer with no challenge stops: the proxy omits it once the last forward is used', async () => {
+    const first = settled('upstream_failed_after_settlement')
+    delete first.sign_in_with_x
+    const { input, sent, signed } = setup([], first)
+    expect(await retrySettledCall(input)).toMatchObject({ outcome: 'not_delivered', stop: 'no_challenge', retries: 0 })
+    expect(sent).toEqual([])
+    expect(signed).toEqual([])
+  })
+
+  it.each([
+    ['another host', { domain: 'evil.example', uri: 'https://evil.example/v1/items/1' }],
+    ['another host in the uri only', { uri: 'https://evil.example/v1/items/1' }],
+    ['a challenge that has expired', { expirationTime: new Date(NOW.getTime() - 120_000).toISOString() }],
+    ['a nonce with a line break', { nonce: 'nonce0001\nabcdef' }],
+  ])('signs nothing for %s, and says why', async (_name, over) => {
+    const { input, sent, signed } = setup([], settled('upstream_failed_after_settlement', { sign_in_with_x: challenge(over) }))
+    const result = await retrySettledCall(input)
+    expect(result).toMatchObject({ outcome: 'not_delivered', stop: 'challenge_refused', retries: 0 })
+    expect(result.outcome === 'not_delivered' && result.detail).toEqual(expect.any(String))
+    expect(signed).toEqual([])
+    expect(sent).toEqual([])
+  })
+
+  it('signs nothing when the URL just paid is not https', async () => {
+    const { input, signed, sent } = setup([])
+    const result = await retrySettledCall({ ...input, url: 'http://merchant.example/v1/items/1' })
+    expect(result).toMatchObject({ outcome: 'not_delivered', stop: 'challenge_refused' })
+    expect(signed).toEqual([])
+    expect(sent).toEqual([])
+  })
+
+  it.each([
+    ['a 402', () => json({ error: 'payment_mismatch' }, 402)],
+    ['a 500', () => new Response('boom', { status: 500 })],
+    ['a settled answer naming another payment', () => json(settled('upstream_failed_after_settlement', { payment: { tx_hash: `0x${'ee'.repeat(32)}` } }))],
+    ['a settled wrapper under an error this SDK does not know', () => json(settled('some_future_settled_answer'))],
+  ])('stops on %s as an answer it does not recognise, and never pays again', async (_name, make) => {
+    const { input, sent } = setup([make()])
+    const result = await retrySettledCall(input)
+    expect(result).toMatchObject({ outcome: 'not_delivered', stop: 'unrecognised_answer', retries: 1 })
+    expect(sent).toHaveLength(1)
+  })
+
+  it('a retry that cannot be sent stops; it is not retried blindly', async () => {
+    const { input, sent } = setup([new Error('socket hang up')])
+    expect(await retrySettledCall(input)).toMatchObject({ outcome: 'not_delivered', stop: 'send_failed', retries: 1 })
+    expect(sent).toHaveLength(1)
+  })
+
+  it('an error that is not a challenge refusal is not swallowed', async () => {
+    const { input } = setup([])
+    const failing = { ...input, signMessage: vi.fn(async () => Promise.reject(new Error('key unavailable'))) }
+    await expect(retrySettledCall(failing)).rejects.toThrow('key unavailable')
+  })
+})

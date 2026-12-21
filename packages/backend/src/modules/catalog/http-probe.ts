@@ -54,7 +54,7 @@
  *   too. No price and no recipient is kept: the recipient is compared and
  *   dropped;
  * - text or a body that Postgres cannot store (a NUL, an unpaired surrogate)
- *   is not kept, so one document cannot make its row's write throw.
+ *   is not kept, so a document cannot make the update of its own row throw.
  *
  * ## Its own reader
  *

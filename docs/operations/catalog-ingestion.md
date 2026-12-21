@@ -151,11 +151,18 @@ and `GET /merchants/{slug}`, and the row's network is in its merchant's
 `networks`. A Base Sepolia listing is therefore not shown to a Base mainnet
 agent, nor on a deployment that lists 8453 only.
 
-**One row cannot stop the tick.** If a success cannot be saved (a value the
-database refuses, or no free merchant slug), the monitor logs
+**One row cannot stop the tick.** If a success cannot be saved, the monitor logs
 `[catalog-ingest] could not save the listing of submission <id>`, counts one
-failure on that row and goes on to the next. Three in a row fail it, as for a
-failed probe. A database that is down still ends the tick.
+failure on that row and goes on to the next. Two cases differ:
+
+- The database refuses the row itself. Three in a row fail it, as for a failed
+  probe.
+- The row is saved but its merchant cannot be founded (no free slug). The row is
+  already listed: it stays listed without a merchant, is missing from
+  `GET /merchants`, and is tried again at each re-probe. It does not fail out,
+  because each saved success resets the count. The log line is the signal.
+
+A database that is down still ends the tick.
 
 **Rolling back.** Code from before #5249 does not read `protocol`. If it runs
 against a database that holds verified plain-HTTP rows (a code rollback, with or

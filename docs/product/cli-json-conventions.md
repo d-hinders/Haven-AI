@@ -79,7 +79,8 @@ carry `convertedAmount` / `convertedCurrency` / `convertedFxRate` — the amount
 in the user's `currency_preference`, currency as a field — plus the row's
 `fxRates` book-time map; all forward untouched through the pass-through.)
 Since #5000 an inbound row into the user's Sales account also carries a `sale`
-object — `productName`, `receiptNumber` and `merchantReference`, each nullable
+object — `productId`, `productName`, `receiptNumber` and `merchantReference`,
+each nullable
 — which `interface Txn` does not declare either.
 
 Since #3132 every `activity list` row also carries `scope: { source: 'wallet',

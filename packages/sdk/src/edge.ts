@@ -143,3 +143,18 @@ export {
   type PermissionLog,
   type RawAccountAddressFields,
 } from './credential-file.js'
+// #5199: the Sign-In-With-X challenge validator and message composer, moved
+// here unchanged from the signer package so the signer and the SDK's own paid
+// request share one of each (`siwx.ts`).
+export {
+  HavenSiwxChallengeError,
+  SIWX_CLOCK_SKEW_SECONDS,
+  SIWX_MAX_AGE_SECONDS,
+  SIWX_REFUSED,
+  buildSiwxPayload,
+  composeSiwxMessage,
+  encodeSiwxHeader,
+  validateSiwxChallenge,
+  type SiwxChainEntry,
+  type ValidatedSiwxChallenge,
+} from './siwx.js'

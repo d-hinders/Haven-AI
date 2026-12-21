@@ -323,6 +323,38 @@ describeDb('eip3009 proof ladder (#4319)', () => {
     expect(feedSettledPaymentBestEffort).toHaveBeenCalledTimes(1)
   })
 
+  // ── #5199 step 2: a recorded delivery closes an open failed-call event ──
+
+  const openEvents = async (paymentId: string): Promise<string[]> =>
+    (
+      await db.query<{ event_type: string }>(
+        `SELECT event_type FROM machine_payment_reconciliation_events WHERE payment_intent_id = $1 AND status = 'open' ORDER BY event_type`,
+        [paymentId],
+      )
+    ).rows.map((row) => row.event_type)
+  const seedOpenEvent = (paymentId: string, agentId: string, userId: string, eventType: string) =>
+    db.query(
+      `INSERT INTO machine_payment_reconciliation_events (payment_intent_id, agent_id, user_id, rail, event_type, status, reason)
+       VALUES ($1, $2, $3, 'x402', $4, 'open', 'seeded')`,
+      [paymentId, agentId, userId, eventType],
+    )
+
+  it('#5199: a merchant response recorded through the attach path closes an open failed-call event on that payment only', async () => {
+    const { agentId, userId } = await seedAgent()
+    const { id, funding } = await seedFunded({ agentId, userId })
+    const other = await seedFunded({ agentId, userId })
+    await seedOpenEvent(id, agentId, userId, 'merchant_call_failed_after_settlement')
+    await seedOpenEvent(other.id, agentId, userId, 'merchant_call_failed_after_settlement')
+    mockChain({})
+
+    // The delivered answer of a retry: the funding report, with the merchant's status.
+    const row = await reportFunding(agentId, id, funding, { merchantStatus: 200 })
+    expect(row?.proof_status).toBe('merchant_response_observed')
+    expect(await openEvents(id)).toEqual([])
+    // Another payment of the same agent keeps its own.
+    expect(await openEvents(other.id)).toEqual(['merchant_call_failed_after_settlement'])
+  })
+
   it('a final refused verdict is never re-checked on a later attach', async () => {
     const { agentId, userId } = await seedAgent()
     const { id, funding } = await seedFunded({ agentId, userId })

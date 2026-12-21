@@ -200,6 +200,15 @@ describe('owed (#5245), through the built bundle', () => {
     expect(stdout).toBe('')
     expect(stderr).toBe('owed takes no arguments, or --json.\n')
   })
+
+  it('owed --help writes exactly what --help writes, and exits 0', () => {
+    const help = runCli(['--help'])
+    const owedHelp = runCli(['owed', '--help'])
+    expect(owedHelp.status).toBe(0)
+    expect(owedHelp.stderr).toBe('')
+    expect(owedHelp.stdout).toBe(USAGE)
+    expect(owedHelp.stdout).toBe(help.stdout)
+  })
 })
 
 describe('an unknown command', () => {

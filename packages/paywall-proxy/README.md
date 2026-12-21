@@ -3077,6 +3077,21 @@ store has an unfinished write. Start the proxy and stop it once (its start
 rolls the half-written change back), then run the command again. If you were
 reading a copy, copy again with the proxy stopped.
 
+**Control characters are shown as escapes.** Text mode writes every character
+the kit refuses in a products file (`FORBIDDEN_TEXT` in `src/products.ts`: the
+C0 and C1 controls, DEL, the line and paragraph separators, the bidi controls
+and the zero-width format characters) as `\xNN` or `\uNNNN`, in every field it
+prints from the store and from the products file. A store edited by hand, or
+written by something other than the proxy, therefore cannot put a control
+character on the terminal or start a line of its own. `--json` is not escaped:
+it is the machine-readable form, and its bytes are the stored bytes.
+
+**A stored `valid_before` that is not a valid time** is listed in words rather
+than failing the command: the row's `valid until` (or `expires` in the unknown
+section) reads `not a valid time (stored: <value>)`, with the stored value
+escaped as above, and the command still exits 0. `--json` prints the stored
+value as it is (`null` for a value that is not a number).
+
 **`--json`** prints one JSON object per listed payment, one per line, and
 nothing else: no headings and no total. The first line of the list above:
 
@@ -3095,7 +3110,7 @@ nothing else: no headings and no total. The first line of the list above:
 | `first_path` | The path the payment was first presented on; `null` for a payment recorded before the proxy kept it. |
 | `tx_hash` | The settlement's transaction hash; `null` in the unknown section. |
 | `reserved_at`, `settled_at`, `forwarding_started_at`, `failed_at` | Times as stored (ISO 8601, UTC); `null` when the store has none. |
-| `valid_before` | The authorization's expiry as stored, in unix seconds. The text output prints it as a time (`valid until`, or `expires` in the unknown section). |
+| `valid_before` | The authorization's expiry as stored, in unix seconds. The text output prints it as a time (`valid until`, or `expires` in the unknown section), or as `not a valid time (stored: …)` when the stored value is not a valid time. |
 | `forwards_used`, `forwards_left` | Integers; they add up to three for a payment forwarded at most three times. |
 | `failure_reason` | The reason of the last failed forward, or `null`. |
 | `merchant_reference` | The sale record's reference. |
@@ -3105,11 +3120,14 @@ nothing else: no headings and no total. The first line of the list above:
 setting. In the text output it also reads `PRODUCTS_FILE`, when that is set, to
 print a product's `name` beside its id; a product with no name, or one no
 longer in the file, is shown by id, and a products file that cannot be loaded
-costs only the names. `--json` reads no products file. Exit code 0: the store
-was read, an empty list included. 1: the store was not read, because
-`PAYMENTS_DB` is unset, names no file, names a file that is not a payment store
-or cannot be opened, is in use by a running proxy, or has an unfinished write;
-nothing is listed and no file is created. 2: an argument other than `--json`.
+costs only the names. `--json` reads no products file. `owed --help` prints the
+commands, byte for byte what `haven-paywall-proxy --help` prints, and exits 0
+before `PAYMENTS_DB` is read. Exit code 0: the store was read, an empty list
+included. 1: the store was not read, because `PAYMENTS_DB` is unset, names no
+file, names a directory, names a file that is not a payment store or cannot be
+opened, is in use by a running proxy, or has an unfinished write; nothing is
+listed and no file is created. 2: any other argument list (`owed help`,
+`owed --json --help`).
 
 ## Haven's own demo on Base Sepolia
 

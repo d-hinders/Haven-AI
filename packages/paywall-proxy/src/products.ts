@@ -16,8 +16,9 @@ import { PathPatternError, compilePathPattern, type CompiledPathPattern } from '
 
 /** The receipt reader accepts at most this many characters in a line and refuses these characters. */
 export const RECEIPT_LINE_MAX = 300
+// #5248: exported so `owed.ts` escapes exactly the set the kit refuses here, instead of keeping a second copy.
 // eslint-disable-next-line no-control-regex
-const FORBIDDEN_TEXT = /[\u0000-\u001f\u007f-\u009f\u061c\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/
+export const FORBIDDEN_TEXT = /[\u0000-\u001f\u007f-\u009f\u061c\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/
 
 export const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const
 export type HttpMethod = (typeof HTTP_METHODS)[number]

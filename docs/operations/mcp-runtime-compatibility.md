@@ -111,7 +111,8 @@ last-verified: "2026-11-26"
 > merchant response. Haven's 409 `merchant_settlement_not_verified` becomes the
 > typed refusal `CALL_FAILED_SETTLEMENT_NOT_VERIFIED`, whose message says which
 > of four things happened (no evidence, not visible yet, no `payment_header`,
-> the hash did not verify) and which names `haven_get_payment_status`.
+> evidence Haven refused, with its reason) and which names
+> `haven_get_payment_status`.
 > `tools-list.snapshot.json` changes: the enum and the description
 > (description budget round 38). `next-arguments-corpus.json` gains one row,
 > for that refusal. No tool is added, no argument is added or renamed, and the

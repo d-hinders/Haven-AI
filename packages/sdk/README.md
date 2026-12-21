@@ -616,7 +616,9 @@ if (failed) {
   // Haven verifies the settlement on-chain; the header is its proof. Never
   // report the payment's OWN transaction this way: that post records a
   // merchant response, and Haven then refuses `call_failed` for good.
-  if (failed.settlementTxHash !== status.txHash?.toLowerCase()) {
+  // A payment with no transaction yet (a pending erc7710 payment) is not
+  // reported either: the post would confirm it and record a response.
+  if (status.txHash && failed.settlementTxHash !== status.txHash.toLowerCase()) {
     await haven.reportSettlementEvidence(status.paymentId, failed.settlementTxHash, {
       paymentHeader: receipt.paymentHeader!,
     })
@@ -639,12 +641,14 @@ to sweep, and paying again would pay twice. `HavenClient.fetch()` and
 to about 7 seconds to such a request while Haven is asked again for a
 settlement it cannot see yet. When Haven still does not record the event they
 write nothing in its place. The payment then reads as confirmed, with no
-`delivered`. Haven's own settlement check, which runs in the background,
-normally records the settlement within minutes, and the payment stays that
-way. If no settlement is recorded after fifteen minutes the status reads
-`funded_but_unsettled` with `retry_original_x402_request`. A resume then
-re-signs the same payment, which the merchant has already used, so it cannot
-pay twice; a merchant kit proxy answers its settled answer again.
+`delivered`. Haven's backend has a settlement check on a two-minute tick that
+records such a settlement, and once it has, the payment stays that way. If no
+settlement is recorded after fifteen minutes the status reads
+`funded_but_unsettled` with `retry_original_x402_request`. A resume then cannot
+pay twice. With the delegate's funds gone the SDK refuses before contacting the
+merchant (`X402AlreadySettledError`). Otherwise it re-signs the same nonce,
+which a merchant kit proxy refuses with 402 `payment_mismatch`, and the SDK
+records that as a rejected retry.
 
 A `rejected` report writes the same open `merchant_retry_rejected_after_payment`
 reconciliation event the built-in retry writes, so the next

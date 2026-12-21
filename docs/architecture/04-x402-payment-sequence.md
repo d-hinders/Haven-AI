@@ -1460,7 +1460,10 @@ because that post goes through the attach path and records a merchant
 response. And the agent, on the plain-HTTP path, with
 `haven_report_x402_outcome` and outcome `call_failed`, whose folded settlement
 evidence is verified before the event is reported, after the answer has been
-classified, so a call the report will refuse writes nothing. The hosted MCP merchant
+classified, so a call the report will refuse for its own shape (the wrong
+body, the wrong status, another transaction) posts nothing. When Haven then
+refuses the event, what the evidence post wrote stays: the base evidence row,
+and a verified settlement. The hosted MCP merchant
 path (`completeX402MerchantCall`) does not classify the answer: the kit is an
 HTTP merchant, and that path is unchanged.
 

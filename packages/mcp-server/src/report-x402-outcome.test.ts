@@ -1378,8 +1378,8 @@ describe('#5199 haven_report_x402_outcome: the merchant took the payment and its
     [
       'the hash did not verify',
       { settlement_tx_hash: MERCHANT_TX, payment_header: 'aGVhZGVy' },
-      { 'POST /machine-payments/evidence': { status: 409, body: { error: 'no such transfer', error_code: 'settlement_unverified' } } },
-      'Haven refused the settlement evidence',
+      { 'POST /machine-payments/evidence': { status: 409, body: { error: 'no such transfer', reason: 'no delegate-to-merchant transfer in that transaction', error_code: 'settlement_unverified' } } },
+      'Haven refused the settlement evidence, so it was not recorded (no delegate-to-merchant transfer in that transaction)',
     ],
   ])('when Haven refuses the event because %s, says so, names the status read, and records nothing as delivered', async (_name, args, over, sentence) => {
     stubFetch(routes({ 'POST /machine-payments/reconciliation-events': NOT_VERIFIED, ...over }))

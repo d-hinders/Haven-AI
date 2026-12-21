@@ -266,8 +266,9 @@ async function reportFoldedEvidenceFirst(
  * #5199: Haven refused a `call_failed` report because it does not know the
  * payment's settlement. The agent is told which of four things happened, from
  * what this call itself learned, instead of a bare 409: the settlement is not
- * visible yet (try again), the proof header was missing, the hash did not
- * verify, or no evidence was passed at all.
+ * visible yet (try again), the proof header was missing, Haven refused the
+ * evidence (its own reason is carried), or no evidence that could be checked
+ * came with the call (none at all, or only the payment's own hash).
  */
 function callFailedSettlementRefusal(
   err: unknown,

@@ -2592,10 +2592,13 @@ settlement gets recorded for it: the backend's settlement sweep, which runs on
 a two-minute tick, attributes the merchant's transfer by the payment's derived
 nonce. If none is recorded after the fifteen-minute grace window, the status
 reads `funded_but_unsettled` / `retry_original_x402_request`, which is false
-for such a payment. A resume then cannot pay the merchant twice: it re-signs
-the nonce derived from the payment id, which the merchant has already used,
-and the kit answers its settled answer again. Whether the sweep runs in a given
-deployment was read from the code, not observed. Such a request takes up to about 7 seconds longer,
+for such a payment. A resume then cannot pay the merchant twice: with the
+delegate's funds gone the SDK refuses before contacting the merchant
+(`X402AlreadySettledError`); otherwise it re-signs the same derived nonce, with
+new validity times, which a kit proxy refuses with 402 `payment_mismatch`, and
+the SDK records that as a rejected retry (existing behaviour, not introduced
+here). Whether the sweep runs in a given deployment was read from the code, not
+observed. Such a request takes up to about 7 seconds longer,
 while the settlement report is retried. On the hosted path the agent reports the same thing itself,
 with `haven_report_x402_outcome` and outcome `call_failed`.
 `payment_in_flight`, `payment_already_delivered` and

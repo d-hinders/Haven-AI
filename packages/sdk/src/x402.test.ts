@@ -3045,10 +3045,13 @@ describe('#5199 — a paid request the merchant took and then failed is not reco
   // the attach path and writes a merchant response. (The real backend then
   // refuses the event for an EIP-3009 payment, whose settlement is not
   // verified; what is pinned here is that no delivered record is written.)
-  it('on a payment whose settlement is the funding transaction, posts the event alone', async () => {
+  it.each([
+    ['as Haven has it', FUNDING_TX],
+    ['in another letter case', FUNDING_TX.slice(0, 2) + FUNDING_TX.slice(2).toUpperCase()],
+  ])('on a payment whose settlement is the funding transaction (%s), posts the event alone', async (_name, hash) => {
     const fetchMock = flow({
-      body: kitFailure({ payment: { tx_hash: FUNDING_TX } }),
-      headers: { 'Content-Type': 'application/json', 'PAYMENT-RESPONSE': receiptHeader(FUNDING_TX) },
+      body: kitFailure({ payment: { tx_hash: hash } }),
+      headers: { 'Content-Type': 'application/json', 'PAYMENT-RESPONSE': receiptHeader(hash) },
     })
     await pay()
     expect(backendPosts(fetchMock).map((post) => post.route)).toEqual(['reconciliation-events'])

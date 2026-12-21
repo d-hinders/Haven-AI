@@ -596,8 +596,10 @@ export class MerchantCompletion {
     // older), NOTHING is written in its place (owner decision 5 on #5199). The
     // accepted record would be the one false statement available here: it
     // says delivered, and once written it makes the event unrecordable. With
-    // no record the payment reads as confirmed and not delivered, and the
-    // event can still be recorded later. A later resume cannot pay twice: it
+    // no record the payment reads as confirmed, with no `delivered`, while a
+    // settlement gets recorded for it (the backend's settlement sweep), and
+    // the event can still be recorded later. If none is recorded within the
+    // grace window the status offers a retry; a resume cannot pay twice: it
     // re-signs the nonce derived from the payment id, which the merchant has
     // already used.
     //

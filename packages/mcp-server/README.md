@@ -187,7 +187,7 @@ with `payment.tx_hash`), the outcome is `call_failed`. Pass that body as
 reports the failed call second, because Haven records it only for a payment
 whose settlement it has verified; without verifiable evidence the answer is
 the refusal `CALL_FAILED_SETTLEMENT_NOT_VERIFIED`, which says why (no evidence,
-not visible on-chain yet, no `payment_header`, or a hash that did not verify)
+not visible on-chain yet, no `payment_header`, or evidence Haven refused, with its reason)
 and records nothing. A body that is not such an answer, or that names another
 transaction than the evidence, is refused before anything is posted.
 The recorded answer names no tool and next action `stop_and_tell_user`: the

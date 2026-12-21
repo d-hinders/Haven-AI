@@ -23,6 +23,9 @@ covers:
   - packages/frontend/src/components/ui/DialogActions.tsx
   - packages/frontend/src/components/BudgetGrantAction.tsx
   - packages/frontend/src/components/EditBudgetModal.tsx
+  - packages/frontend/src/components/DelegationBudgetCard.tsx
+  - packages/frontend/src/components/connect-agent/DelegationApprovalStep.tsx
+  - packages/frontend/src/components/haven/BudgetRemainingList.tsx
   - packages/frontend/src/components/EditAgentModal.tsx
   - packages/frontend/src/components/MoveAgentModal.tsx
   - packages/frontend/src/components/ConnectAgentModal.tsx
@@ -1218,7 +1221,8 @@ shape everywhere.
   row's actions AND the section's add in that row's ⋯ `DropdownMenu`: Edit
   budget, Add budget, a separator, then Stop budget… in the danger tone. No
   visible Edit, Stop or Add button competes with the rows; the row's identity
-  rides on the trigger's `aria-label` ("Budget options 250 USDC per week").
+  rides on the trigger's `aria-label` ("Budget options 250.00 USDC per week":
+  the row's own string, § Token amounts).
   Choosing Add opens the form in place. A section with **no rows** has no menu
   to carry the add, so it keeps a visible add (Set budget, a ghost button). The
   `/design-system` specimen shows both states. This bullet is **detail-page
@@ -1323,8 +1327,12 @@ full ARIA contract (`aria-valuemin`, `aria-valuemax`, `aria-valuenow`,
 or malformed read can never push the fill past its track or the ARIA value
 outside its own declared range — and a `label`; an optional `caption` slot
 carries the meter's line. That caption is the shared budget-caption helper's
-output (`lib/budget-caption.ts`, #3806): token amounts at two decimals
-("1.25 of 5.00 USDC used this period") — or fiat when the caller supplies a
+output (`lib/budget-caption.ts`, #3806): token amounts at two decimals, or
+four when the amount needs them ("1.25 of 5.00 USDC used this period",
+"0.0015 of 0.0025 USDC used this period"; #5195 step 1b, § Token amounts: the
+budget rounds down, the used figure rounds up and never reads higher than the
+budget beside it, and each of the two figures decides its decimals for
+itself) — or fiat when the caller supplies a
 rate, with at most ONE leading "≈", and only where the one rule
 (`shouldMarkApprox`, § Amount: currency mode) says the conversion changes the
 number: USDC shown in USD carries none — followed by the earlier of the refill and the
@@ -1509,9 +1517,10 @@ answered: *"App-wide"*.
     `formatFiatDisplay`, per value, since #5195 step 1a. The dashboard total
     decides once, on its end value: a total that needs four decimals is shown
     at once with no count-up, and any other total, on its entrance, counts up with every frame
-    at two. Outside `lib/format.ts`, `formatFiat` (plain two decimals) now
-    has one caller, the budget sentence in `lib/agent-spend-summary.ts`,
-    until #5195 step 1b. The dashboard summary goes further and reads a week
+    at two. Since #5195 step 1b the mixed-token budget total in
+    `lib/agent-spend-summary.ts` prints through `formatFiatDisplay` too, and
+    `formatFiat` (plain two decimals) has no caller left outside
+    `lib/format.ts`. The dashboard summary goes further and reads a week
     under a cent as a payment count rather than any figure.
   - Not reachable from the frontend: a transaction under 0.00005 arrives as
     `0` in the four-decimal wire fields and reads `$0.00`.
@@ -1576,8 +1585,46 @@ in `lib/account-holdings.ts`, rounded down, with the served string as the
 figure's tooltip), and Sales' USDC figures (`tokenText`, `usdcText` and the
 USDC mode of `salesAmountText`, `salesNumberText` and `salesColumnTexts` in
 `lib/sales.ts`, rounded down, grouped). The average sale in USDC mode keeps
-the 2026-10-22 rule. **Budget lines land in #5195 step 1b**: until then they
-print as before, and the used-up direction and the cap have no caller.
+the 2026-10-22 rule.
+
+**Budget lines, since step 1b.** Every displayed budget line prints through
+the budget-figure layer in `lib/budget-figure.ts`, where the call site says
+what its figure is and the direction follows:
+
+- **Down** (`budgetFigure`): a budget or cap, what is left, a reserved sum and
+  an "at least … spent" floor. That is the budget row's title on the agent
+  page ("250.00 USDC per week"), its ⋯ menu label and its Stop confirm (one
+  string for all three), the replaced-budget notice and its Stop label, a
+  task-budget row ("up to 15.00 USDC"), the sub-budget tree, grant and
+  received-grant rows, the "Editing the X budget" line and the
+  previous-budget phrase in the edit dialog, the picker option and
+  "{name}'s budget is X" in the sub-budget dialog, "X left of Y this period"
+  in the merchant page's budgets list and How-to-buy line, "X left" and
+  "At least X spent through sub-budgets" in `BudgetRemainingList`, the budget
+  figure of the budget caption, and the same-token total on the account
+  page's Agents tab (summed in atomic units, then rounded: 1.999999
+  reads `1.9999`).
+- **Up, capped** (`usedFigure`): the used figure of the budget caption and of
+  `BudgetRemainingList` ("U of B used this period"), and "incl. X by {agent}"
+  (nothing stands beside it, so nothing caps it). The cap is decided on the
+  two four-decimal integers, not on the printed strings: when the used amount
+  rounded up would exceed the budget rounded down, the used figure prints the
+  budget's own string. A budget that prints `<0.0001` caps a non-zero used
+  figure at `<0.0001` (`0.0001` would read higher); a used amount of zero
+  reads `0.00`. The cap corrects rounding only (Antonio, 2026-12-21): a used
+  amount truly above its budget, as after a budget is lowered mid-period,
+  prints as it is (`3.00 of 2.00`), so an overspend is never hidden.
+- **The reserved note rounds down.** "X reserved for task budgets" is a sum of
+  the caps the task-budget rows beside it print, and agrees with them
+  ("up to 1.2399 USDC" beside "1.2399 USDC reserved for task budgets").
+- **The residual on an old signing address** in the replace-key dialog is a
+  balance: down.
+- The budget caption's currency mode (a caller-supplied rate) is unchanged,
+  and the mixed-token total on the Agents tab is a converted figure on the
+  booked rule (`formatFiatDisplay`).
+- An amount the formatter cannot read (an unknown token, a malformed or
+  negative amount) keeps the fallback each site had: the raw atomic string
+  where a token is unknown, the exact `formatUnits` path otherwise.
 
 **Exempt — these stay exact and never pass through the formatter:**
 
@@ -1588,7 +1635,19 @@ print as before, and the used-up direction and the cap have no caller.
   approval step before it does. The Stop-budget confirm reads the same string
   as the budget row it belongs to (the signature carries no amount); the
   replaced budget inside the Fund review step is exact, like the old amount in
-  the Edit review step.
+  the Edit review step. The exact sites, each pinned by a test: the grant
+  form's prefill (`DelegationBudgetCard`), the edit dialog's opening amount
+  and its review step's old and new amounts (`EditBudgetModal`), the
+  start-again prefill (`lib/start-again.ts`), the send dialog's button, review
+  amount and sent title (`DelegationSendModal`), the Fund review amount and
+  the replaced-budget amount beside it (`FundMerchantModal`), the Budget row
+  on the connect approval step (`DelegationApprovalStep`), the done sentence
+  (`describeBudgetGrant` in `lib/budget-period.ts`), the credential prompt
+  handed to an agent (`useAgentConnectionSetup`), and the refused-attempt row
+  on the agent's Activity tab (an attempted amount in a ledger whose other
+  rows print the backend's exact string). These print through
+  `formatAllowanceAmount` / `formatAllowanceForToken` or viem's `formatUnits`,
+  which step 1b did not change.
 - **Prices.** Antonio, 2026-12-21: prices stay exact — the marketplace card's
   price (`MerchantCard`) and the Sales product price (`usdcExactText`) are not
   rounded, since a price rounded down would read lower than what is charged.

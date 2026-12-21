@@ -24,7 +24,7 @@
  *
  * Route and fixtures: `/agents/agent-research` via `serveAgentDetailResponses`
  * with `agentOverrides` revoking the agent; its seeded ACTIVE delegation
- * (250 USDC per week, recipient-pinned) is the row the card still lists.
+ * (250.00 USDC per week, recipient-pinned) is the row the card still lists.
  * Clock frozen so the page around the card cannot race a capture.
  */
 import { expect, test } from '@playwright/test'
@@ -82,7 +82,7 @@ test.describe('retired agent budget card visual regression (#3549)', () => {
       // The active budget is still listed, and Stop still ends it — from the
       // per-budget ⋯ menu now (#4226): the trigger is the menu button, and
       // the item inside it is what opens the confirm.
-      await expect(card.getByText(/250 USDC per week/)).toBeVisible()
+      await expect(card.getByText(/250\.00 USDC per week/)).toBeVisible()
       await expect(card.getByRole('button', { name: /^Budget options/ })).toHaveCount(1)
       // Nothing that grants authority.
       await expect(card.getByText(state.reason)).toBeVisible()

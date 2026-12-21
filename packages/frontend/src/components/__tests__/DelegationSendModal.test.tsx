@@ -293,6 +293,30 @@ describe('DelegationSendModal — Details screen (#4641)', () => {
 })
 
 describe('DelegationSendModal — Review screen (#4641)', () => {
+  // #5195 step 1b: the amount on the button, on the review screen and in the
+  // sent title is the SIGNED amount. It stays exact: never rounded to four
+  // decimals, never padded.
+  it('EXACT, unchanged: the button, the review amount and the sent title state the amount in full', async () => {
+    const send = vi.fn().mockResolvedValue({ ok: true, txHash: '0xfeed' })
+    mockUseSend.mockReturnValue(base({ send }))
+    render(<DelegationSendModal {...PROPS} />)
+    goToReview({ amount: '1.239999' })
+    expect(screen.getByText('1.239999 USDC')).toBeTruthy()
+    const sendButton = screen.getByRole('button', { name: 'Send 1.239999 USDC' })
+    fireEvent.click(sendButton)
+    await waitFor(() => expect(screen.getByText('1.239999 USDC sent')).toBeTruthy())
+  })
+
+  it('EXACT, unchanged: a whole amount is not padded on the button, the review or the sent title', async () => {
+    const send = vi.fn().mockResolvedValue({ ok: true, txHash: '0xfeed' })
+    mockUseSend.mockReturnValue(base({ send }))
+    render(<DelegationSendModal {...PROPS} />)
+    goToReview({ amount: '2' })
+    expect(screen.getByText('2 USDC')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Send 2 USDC' }))
+    await waitFor(() => expect(screen.getByText('2 USDC sent')).toBeTruthy())
+  })
+
   it('Review shows the review screen and does NOT call send()', () => {
     const send = vi.fn()
     mockUseSend.mockReturnValue(base({ send }))

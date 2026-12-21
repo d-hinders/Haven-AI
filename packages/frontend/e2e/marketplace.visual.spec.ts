@@ -205,7 +205,7 @@ const SCENARIOS: Scenario[] = [
       await expect(panel).toBeVisible()
       await expect(panel.getByTestId('how-to-buy-step-1')).toContainText('Research agent is connected on Base.')
       await expect(panel.getByTestId('how-to-buy-step-2')).toContainText(
-        'Research agent has 20 USDC left of 250 USDC this month, and can pay anyone — so it can pay Ampersend Demo API on Base.',
+        'Research agent has 20.00 USDC left of 250.00 USDC this month, and can pay anyone — so it can pay Ampersend Demo API on Base.',
       )
       await expect(panel.getByTestId('how-to-buy-step-2')).not.toContainText('for some offers')
       await expect(panel.getByTestId('how-to-buy-step-2')).not.toContainText("A budget limited to one recipient can't pay")
@@ -566,7 +566,7 @@ test.describe('marketplace visual regression', () => {
       'Research agent is connected on Base, along with 1 more agent.',
     )
     await expect(panel.getByTestId('how-to-buy-step-2')).toContainText(
-      'Fund Agent has 12.5 USDC left of 20 USDC this month, and can pay only Haven Demo Store.',
+      'Fund Agent has 12.50 USDC left of 20.00 USDC this month, and can pay only Haven Demo Store.',
     )
     await expect(panel.getByRole('button')).toHaveCount(0)
 

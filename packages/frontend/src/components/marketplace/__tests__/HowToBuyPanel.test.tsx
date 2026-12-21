@@ -185,7 +185,7 @@ describe('HowToBuyPanel', () => {
     expect(step(1).getByText('Atlas is connected on Base Sepolia.')).toBeDefined()
     expect(step(2).getByText('Give it a budget it can spend here')).toBeDefined()
     expect(stepText(2)).toBe(
-      'Give it a budget it can spend hereAtlas has 20 USDC left of 25 USDC this week, and can pay anyone — so it can pay Merchant Example.',
+      'Give it a budget it can spend hereAtlas has 20.00 USDC left of 25.00 USDC this week, and can pay anyone — so it can pay Merchant Example.',
     )
     expect(screen.getByTestId('how-to-buy-step-2').querySelector('svg.lucide-check')).toBeInTheDocument()
     expect(screen.getByTestId('how-to-buy-step-2').querySelector('.v2-step-halo')).not.toBeInTheDocument()
@@ -216,7 +216,7 @@ describe('HowToBuyPanel', () => {
         offers={[offer({ asset_transfer_methods: 'eip3009,erc7710' })]}
       />,
     )
-    expect(stepText(2)).toContain('Atlas has 20 USDC left of 25 USDC this week, and can pay only Merchant Example.')
+    expect(stepText(2)).toContain('Atlas has 20.00 USDC left of 25.00 USDC this week, and can pay only Merchant Example.')
     expect(stepText(2)).not.toContain('any-recipient')
   })
 
@@ -319,8 +319,33 @@ describe('HowToBuyPanel', () => {
 
   it('nothing left this period: step 2 names what is left and points at the agent page', () => {
     render(<HowToBuyPanel {...baseProps} agents={[atlas]} budgets={[budgetRow({ remaining_atomic: '1000' })]} />)
-    expect(stepText(2)).toContain('Atlas has 0.001 USDC left of 25 USDC this week — not enough for any offer here.')
+    expect(stepText(2)).toContain('Atlas has 0.0010 USDC left of 25.00 USDC this week — not enough for any offer here.')
     expect(step(2).getByRole('link', { name: /Atlas's page/ })).toBeDefined()
+  })
+
+  // #5195 step 1b: the remaining figure and the cap both round DOWN, at two
+  // decimals or four — the same figures `MerchantBudgetsList` prints.
+  it('the amount line pads to two decimals, prints four when needed, and never rounds up', () => {
+    const { unmount } = render(
+      <HowToBuyPanel
+        {...baseProps}
+        agents={[atlas]}
+        budgets={[budgetRow({ remaining_atomic: '187500000', budget_atomic: '250000000' })]}
+      />,
+    )
+    expect(stepText(2)).toContain('Atlas has 187.50 USDC left of 250.00 USDC this week')
+    unmount()
+    const second = render(
+      <HowToBuyPanel
+        {...baseProps}
+        agents={[atlas]}
+        budgets={[budgetRow({ remaining_atomic: '1999999', budget_atomic: '2239999' })]}
+      />,
+    )
+    expect(stepText(2)).toContain('Atlas has 1.9999 USDC left of 2.2399 USDC this week')
+    second.unmount()
+    render(<HowToBuyPanel {...baseProps} agents={[atlas]} budgets={[budgetRow({ remaining_atomic: '50' })]} />)
+    expect(stepText(2)).toContain('Atlas has <0.0001 USDC left of 25.00 USDC this week — not enough for any offer here.')
   })
 
   it('wrong network: the step says so plainly, with no fix button', () => {

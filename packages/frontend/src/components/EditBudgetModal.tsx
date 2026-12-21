@@ -41,6 +41,7 @@ import {
 } from '@/lib/merchantBudgetRefusal'
 import { truncateAddress, BudgetAmountRow, BudgetEndDateSelect, NoticeRow } from './haven'
 import { budgetPeriodWords } from '@/lib/budget-caption'
+import { budgetFigureAtomic } from '@/lib/budget-figure'
 import { budgetEndsAt, formatBudgetEndDate } from '@/lib/budget-end'
 import { countWord, findOccupyingBudget, sameSlot } from '@/lib/budget-slot'
 import { Button } from './ui/Button'
@@ -452,7 +453,7 @@ export default function EditBudgetModal({
   const previousBudgetPhrase = (() => {
     let amountText: string
     try {
-      amountText = formatUnits(BigInt(budget.budget_atomic), token?.decimals ?? 18)
+      amountText = budgetFigureAtomic('budget', budget.budget_atomic, token?.decimals ?? 18)
     } catch {
       amountText = budget.budget_atomic
     }
@@ -576,7 +577,7 @@ export default function EditBudgetModal({
                 </NoticeRow>
               ) : null}
               <p className="text-sm text-[var(--v2-ink-2)]">
-                Editing the {formatUnits(BigInt(budget.budget_atomic), token?.decimals ?? 18)}{' '}
+                Editing the {budgetFigureAtomic('budget', budget.budget_atomic, token?.decimals ?? 18)}{' '}
                 {token?.symbol} {budgetPeriodWords(budget.period_seconds)} budget
                 {/* Design review round 2, finding 1: a merchant-locked budget
                     already names its merchant in the read-only row just below

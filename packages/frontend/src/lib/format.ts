@@ -208,8 +208,9 @@ export function fiatDecimals(value: number | readonly number[]): FiatDecimals {
  * two-decimal formatter this one builds on. Since #5195 step 1a the fiat
  * balance totals (the dashboard total, the accounts overview total, the
  * account page total), the sparkline's spoken range and the rate line print
- * through this function; outside this file `formatFiat` has one caller left,
- * the budget sentence in `lib/agent-spend-summary.ts`, until #5195 step 1b.
+ * through this function, and since step 1b so does the mixed-token budget
+ * total in `lib/agent-spend-summary.ts`: `formatFiat` has no caller left
+ * outside this file.
  */
 export function formatFiatDisplay(
   value: number,

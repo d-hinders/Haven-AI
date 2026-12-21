@@ -355,9 +355,10 @@ either wire is loading no step wears the ring.
    #4004's per-offer verdicts (`howToBuy` in `lib/marketplace.ts`), so the
    panel and the offers answer from one set of computations:
    - **Done** when an active agent can pay at least one offer — the line
-     names the agent and the SELECTED budget's remaining and cap ("Atlas has
-     $0.65 left of $1.00 today, and can pay anyone — so it can pay
-     <merchant>"), or "can pay only <merchant>" when the paying budget is
+     names the agent and the SELECTED budget's remaining and cap, both in the
+     budget's token and rounded down at two decimals or four ("Atlas has
+     0.65 USDC left of 1.00 USDC today, and can pay anyone — so it can pay
+     <merchant>"; the same figures the budgets list below prints), or "can pay only <merchant>" when the paying budget is
      merchant-locked. The step reads the offers on the named agent's own
      chain — the offers table's split (#4015): when the agent cannot pay
      every offer THERE, the line says "for some offers"; offers on another

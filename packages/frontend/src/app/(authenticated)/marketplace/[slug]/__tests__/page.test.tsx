@@ -463,7 +463,7 @@ describe('MerchantPage', () => {
     render(<MerchantPage />)
     expect(screen.getByTestId('how-to-buy-step-1').textContent).toContain('Research Agent is connected on Base Sepolia.')
     expect(screen.getByTestId('how-to-buy-step-2').textContent).toContain(
-      'Research Agent has 20 USDC left of 250 USDC, and can pay anyone — so it can pay Ampersend Demo API.',
+      'Research Agent has 20.00 USDC left of 250.00 USDC, and can pay anyone — so it can pay Ampersend Demo API.',
     )
     expect(screen.getByTestId('how-to-buy-step-3').textContent).toContain("paste it into Research Agent's chat")
     expect(screen.getByRole('link', { name: 'Transactions' }).getAttribute('href')).toBe('/transactions')

@@ -1,5 +1,5 @@
 import { render, screen } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { BudgetRemainingList } from '@/components/haven/BudgetRemainingList'
 import type { DashboardBudgetRemainingEntry } from '@/components/haven/BudgetRemainingList'
 
@@ -39,7 +39,7 @@ const UNKNOWN: DashboardBudgetRemainingEntry = {
 describe('BudgetRemainingList', () => {
   it('renders a known read with the remaining amount and a meter', () => {
     render(<BudgetRemainingList budgets={[KNOWN]} />)
-    expect(screen.getByText('1.5 USDC left')).toBeInTheDocument()
+    expect(screen.getByText('1.50 USDC left')).toBeInTheDocument()
     expect(screen.getByRole('progressbar', { name: 'USDC budget used' })).toBeInTheDocument()
   })
 
@@ -47,9 +47,9 @@ describe('BudgetRemainingList', () => {
     render(<BudgetRemainingList budgets={[UNKNOWN]} />)
 
     // Not "0 … left" (the analytics fallback)…
-    expect(screen.queryByText('0 USDC left')).not.toBeInTheDocument()
+    expect(screen.queryByText('0.00 USDC left')).not.toBeInTheDocument()
     // …and not the full budget either (the ?include=remaining fallback).
-    expect(screen.queryByText('3 USDC left')).not.toBeInTheDocument()
+    expect(screen.queryByText('3.00 USDC left')).not.toBeInTheDocument()
     // No meter — unknown is not a measurement.
     expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
     // The unavailability is stated instead.
@@ -58,7 +58,7 @@ describe('BudgetRemainingList', () => {
 
   it('mixed rows keep the known amounts beside the unknown one', () => {
     render(<BudgetRemainingList budgets={[KNOWN, UNKNOWN]} />)
-    expect(screen.getByText('1.5 USDC left')).toBeInTheDocument()
+    expect(screen.getByText('1.50 USDC left')).toBeInTheDocument()
     expect(screen.getByText('Remaining unavailable')).toBeInTheDocument()
     expect(screen.getAllByRole('listitem')).toHaveLength(2)
   })
@@ -76,11 +76,105 @@ describe('BudgetRemainingList', () => {
     )
     expect(screen.getByText('At least 0.25 USDC spent through sub-budgets this period')).toBeInTheDocument()
     // The main figure is unchanged by the attribution.
-    expect(screen.getByText('1.5 USDC left')).toBeInTheDocument()
+    expect(screen.getByText('1.50 USDC left')).toBeInTheDocument()
   })
 
   it('an empty budget set renders the empty state', () => {
     render(<BudgetRemainingList budgets={[]} />)
     expect(screen.getByText('No budgets yet.')).toBeInTheDocument()
+  })
+
+  // #5195 step 1b: what is left and the budget round down, the used figure
+  // rounds up and is capped at the budget beside it, the sub-budget floor
+  // rounds down. Every figure is padded to two decimals, or printed at four.
+  describe('figures at two decimals or four (#5195 step 1b)', () => {
+    const caption = () => screen.getByRole('progressbar', { name: 'USDC budget used' }).parentElement?.textContent ?? ''
+
+    it('pads whole and one-decimal amounts', () => {
+      render(
+        <BudgetRemainingList
+          budgets={[{ ...KNOWN, budget_atomic: '250000000', remaining_atomic: '187500000', used_atomic: '62500000' }]}
+        />,
+      )
+      expect(screen.getByText('187.50 USDC left')).toBeInTheDocument()
+      expect(screen.getByText('62.50 of 250.00 USDC used this period')).toBeInTheDocument()
+    })
+
+    it('from the same amount: left rounds DOWN, used rounds UP', () => {
+      render(
+        <BudgetRemainingList
+          budgets={[{ ...KNOWN, budget_atomic: '5000000', remaining_atomic: '1234567', used_atomic: '1234567' }]}
+        />,
+      )
+      expect(screen.getByText('1.2345 USDC left')).toBeInTheDocument()
+      expect(screen.getByText('1.2346 of 5.00 USDC used this period')).toBeInTheDocument()
+    })
+
+    it('a four-decimal budget rounds down, and a used amount equal to it is capped at what the budget prints', () => {
+      render(
+        <BudgetRemainingList
+          budgets={[{ ...KNOWN, budget_atomic: '1239999', remaining_atomic: '0', used_atomic: '1239999' }]}
+        />,
+      )
+      expect(screen.getByText('1.2399 of 1.2399 USDC used this period')).toBeInTheDocument()
+      expect(caption()).not.toContain('1.24 of')
+      expect(screen.getByText('0.00 USDC left')).toBeInTheDocument()
+    })
+
+    it('a remaining amount under the fourth decimal reads the floor string, a used one 0.0001', () => {
+      render(
+        <BudgetRemainingList
+          budgets={[{ ...KNOWN, budget_atomic: '3000000', remaining_atomic: '50', used_atomic: '50' }]}
+        />,
+      )
+      expect(screen.getByText('<0.0001 USDC left')).toBeInTheDocument()
+      expect(screen.getByText('0.0001 of 3.00 USDC used this period')).toBeInTheDocument()
+    })
+
+    it('"At least X spent" rounds DOWN so it stays true, and reads the floor string when it rounds to nothing', () => {
+      const spend = (atomics: string[]) =>
+        atomics.map((spent_atomic, i) => ({ agent_id: `3333333${i}-3333-4333-8333-333333333333`, spent_atomic }))
+      const { unmount } = render(
+        <BudgetRemainingList budgets={[{ ...KNOWN, sub_budget_spend: spend(['1239999']) }]} />,
+      )
+      expect(screen.getByText('At least 1.2399 USDC spent through sub-budgets this period')).toBeInTheDocument()
+      unmount()
+      const second = render(
+        <BudgetRemainingList budgets={[{ ...KNOWN, sub_budget_spend: spend(['40', '50']) }]} />,
+      )
+      expect(screen.getByText('At least <0.0001 USDC spent through sub-budgets this period')).toBeInTheDocument()
+      second.unmount()
+      render(<BudgetRemainingList budgets={[{ ...KNOWN, sub_budget_spend: spend(['1000000', '500000']) }]} />)
+      expect(screen.getByText('At least 1.50 USDC spent through sub-budgets this period')).toBeInTheDocument()
+    })
+
+    it('an 18-decimal token follows the same rule', () => {
+      render(
+        <BudgetRemainingList
+          budgets={[
+            {
+              ...KNOWN,
+              token_symbol: 'ETH',
+              token_decimals: 18,
+              budget_atomic: '1000000000000000000',
+              remaining_atomic: '998765432100000000',
+              used_atomic: '1234567900000000',
+            },
+          ]}
+        />,
+      )
+      expect(screen.getByText('0.9987 ETH left')).toBeInTheDocument()
+      expect(screen.getByText('0.0013 of 1.00 ETH used this period')).toBeInTheDocument()
+    })
+
+    it('fallback unchanged: an amount the formatter cannot read still throws from the render, as `BigInt` did', () => {
+      // No try/catch stood around this line before, and none does now: a
+      // malformed wire amount is a render error, not a silent figure.
+      const quiet = vi.spyOn(console, 'error').mockImplementation(() => {})
+      expect(() =>
+        render(<BudgetRemainingList budgets={[{ ...KNOWN, remaining_atomic: 'not-a-number' }]} />),
+      ).toThrow(SyntaxError)
+      quiet.mockRestore()
+    })
   })
 })

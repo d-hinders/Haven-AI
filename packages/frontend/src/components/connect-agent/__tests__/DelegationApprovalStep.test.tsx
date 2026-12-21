@@ -162,3 +162,23 @@ describe('DelegationApprovalStep end date (#4350)', () => {
     expect(input.expiresAt!).toBeLessThan(nowSec + 182 * 86_400)
   })
 })
+
+// #5195 step 1b: the Budget row states an amount the owner is ABOUT TO SIGN.
+// It stays exact and never passes through the rounded display formatter.
+describe('DelegationApprovalStep Budget row is exact (#5195 step 1b)', () => {
+  const withAmount = (allowance_amount: string) =>
+    ({
+      ...STATUS_WITH_BUDGET,
+      agent_budget: [{ ...STATUS_WITH_BUDGET.agent_budget[0], allowance_amount }],
+    }) as unknown as AgentConnectionSetupStatusResponse
+
+  it.each([
+    ['1239999', '1.239999 USDC per day'],
+    ['1234000', '1.234 USDC per day'],
+    ['250000000', '250.00 USDC per day'],
+    ['187500000', '187.50 USDC per day'],
+  ])('EXACT, unchanged: %s atomic reads "%s"', (atomic, text) => {
+    renderStep(withAmount(atomic))
+    expect(screen.getByText(text)).toBeTruthy()
+  })
+})

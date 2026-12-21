@@ -108,6 +108,18 @@ export function tokenAmountDecimals(amount: TokenAmountInput, direction: TokenRo
 }
 
 /**
+ * The amount in units of 0.0001 after rounding in the asked direction, or
+ * `null` for an amount `formatTokenAmount` cannot read. This is the integer
+ * two printed figures are COMPARED on (the used-figure cap in
+ * `lib/budget-figure.ts`, #5195 step 1b): never compare the printed strings.
+ * A non-zero amount that rounds down to nothing answers `0n`, like zero.
+ */
+export function tokenAmountUnits(amount: TokenAmountInput, direction: TokenRounding): bigint | null {
+  const scaled = scale(amount)
+  return scaled ? rounded(scaled, direction) : null
+}
+
+/**
  * A token amount as displayed text, WITHOUT its symbol: `1.00`, `1.2340`,
  * `1234.50` (`1,234.50` with `grouping`), `<0.0001`.
  *

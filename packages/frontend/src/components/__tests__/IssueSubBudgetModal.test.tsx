@@ -54,7 +54,7 @@ beforeEach(() => mockIssue.mockReset())
 describe('IssueSubBudgetModal (#3506)', () => {
   it('shows the parent budget as the ceiling and lists only eligible agents', () => {
     renderModal()
-    expect(screen.getByTestId('sub-budget-ceiling').textContent).toMatch(/Atlas.s budget is 50 USDC per week/)
+    expect(screen.getByTestId('sub-budget-ceiling').textContent).toMatch(/Atlas.s budget is 50\.00 USDC per week/)
     const options = Array.from(screen.getByLabelText('Agent to share with').querySelectorAll('option')).map((o) => o.textContent)
     expect(options).toEqual(['Choose an agent', 'Scout', 'Resting'])
   })
@@ -109,6 +109,51 @@ describe('IssueSubBudgetModal (#3506)', () => {
     expect(screen.queryByTestId('sub-budget-pending')).toBeNull()
   })
 
+  // #5195 step 1b: the two lines that name the parent budget round down at
+  // two decimals or four. The typed sub-budget amount is not touched.
+  describe('budget figures (#5195 step 1b)', () => {
+    const ceiling = () => screen.getByTestId('sub-budget-ceiling').textContent ?? ''
+    const optionLabels = () =>
+      Array.from(screen.getByLabelText('From budget').querySelectorAll('option')).map((o) => o.textContent)
+
+    it('"{name}\u2019s budget is X" pads, prints four decimals when needed, and never rounds up', () => {
+      for (const [atomic, figure] of [
+        ['250000000', '250.00'],
+        ['187500000', '187.50'],
+        ['1239999', '1.2399'],
+        ['99', '<0.0001'],
+      ] as const) {
+        const { unmount } = render(
+          <IssueSubBudgetModal open onClose={vi.fn()} agentId="agent-a" budgets={[budget({ budget_atomic: atomic })]} tokens={TOKENS} />,
+        )
+        expect(ceiling()).toContain(`budget is ${figure} USDC per week, until`)
+        unmount()
+      }
+    })
+
+    it('the picker option text reads the same figures', () => {
+      renderModal(vi.fn(), [
+        budget({ budget_atomic: '1239999' }),
+        budget({ delegation_hash: '0x' + 'cd'.repeat(32), budget_atomic: '12500000', period_seconds: 86_400 }),
+      ])
+      expect(optionLabels()).toEqual(['1.2399 USDC per week · to any recipient', '12.50 USDC per day · to any recipient'])
+    })
+
+    it('fallback unchanged: an unknown token still divides by 6 in the picker, and a malformed amount prints as stored', () => {
+      const other = '0x' + 'ee'.repeat(20)
+      renderModal(vi.fn(), [
+        budget({ token_address: other, budget_atomic: '1239999' }),
+        budget({ delegation_hash: '0x' + 'cd'.repeat(32), budget_atomic: 'n/a' }),
+      ])
+      expect(optionLabels()).toEqual(['1.2399 per week · to any recipient', 'n/a USDC per week · to any recipient'])
+    })
+
+    it('fallback unchanged: a malformed amount on the ceiling line prints as stored', () => {
+      renderModal(vi.fn(), [budget({ budget_atomic: 'n/a' })])
+      expect(ceiling()).toContain('budget is n/a USDC per week, until')
+    })
+  })
+
   describe('several budgets (#3506 S4)', () => {
     const PIN = '0x' + 'cc'.repeat(20)
     const open = budget()
@@ -125,16 +170,16 @@ describe('IssueSubBudgetModal (#3506)', () => {
       renderModal(vi.fn(), [open, pinned])
       const labels = Array.from(screen.getByLabelText('From budget').querySelectorAll('option')).map((o) => o.textContent)
       expect(labels).toHaveLength(2)
-      expect(labels[0]).toMatch(/50 USDC per week/)
-      expect(labels[1]).toMatch(/10 USDC per day · to 0xcc/)
+      expect(labels[0]).toMatch(/^50\.00 USDC per week/)
+      expect(labels[1]).toMatch(/^10\.00 USDC per day · to 0xcc/)
     })
 
     it('the selected budget drives the ceiling and the request', async () => {
       mockIssue.mockResolvedValueOnce({ sub_budget: {}, parent_child_sub_budget: {}, next_action: 'x', sign_targets: [] })
       renderModal(vi.fn(), [open, pinned])
-      expect(screen.getByTestId('sub-budget-ceiling').textContent).toMatch(/50 USDC per week/)
+      expect(screen.getByTestId('sub-budget-ceiling').textContent).toMatch(/ 50\.00 USDC per week/)
       fireEvent.change(screen.getByLabelText('From budget'), { target: { value: pinned.delegation_hash } })
-      expect(screen.getByTestId('sub-budget-ceiling').textContent).toMatch(/10 USDC per day/)
+      expect(screen.getByTestId('sub-budget-ceiling').textContent).toMatch(/ 10\.00 USDC per day/)
       expect(screen.getByTestId('sub-budget-recipient-pinned')).toBeTruthy()
       fill()
       fireEvent.click(screen.getByText('Issue sub-budget', { selector: 'button' }))

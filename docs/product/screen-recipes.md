@@ -864,7 +864,10 @@ rule). `?grant=` keeps working alongside `?tab=`. Sections, in order:
    click and the signature) — each measured by a meter that spans its column
    and captioned
    by the shared budget-caption helper in the dashboard ROW style (#3806):
-   "0.40 of 3.00 USDC · per day · refills in 24h" at two decimals, then the
+   "0.40 of 3.00 USDC · per day · refills in 24h" at two decimals, or four
+   when an amount needs them (the budget rounded down, the used figure
+   rounded up and never above the budget; design-system.md § Token amounts),
+   then the
    earlier of the refill and the expiry ("refills in 45m" / "refills Thu
    14:02" / "refills 14 Nov"), AND the budget's end date always stated as an
    absolute day after it — "refills in 5h · ends 21 Jan 2027" (#4350); when
@@ -875,7 +878,11 @@ rule). `?grant=` keeps working alongside `?tab=`. Sections, in order:
    old amount is never paired with the next refill; a future `start_date` (a
    re-key's dormant steady grant) shows when it starts. Quiet note lines
    under the caption come from the helper too: "incl. … by {agent}" for
-   sub-agents that spent and "… reserved for task budgets". A paused agent
+   sub-agents that spent (rounded up) and "… reserved for task budgets"
+   (rounded down, so it agrees with the "up to …" caps of the task-budget
+   rows). The row's own title reads its budget at two decimals or four
+   ("250.00 USDC per week"), and the Stop confirm names the budget with that
+   same string. A paused agent
    greys the meters and adds the shared pause line under each caption
    ("Payments paused in Haven — its budget is still live on-chain."); the
    caption itself is unchanged. A budget at or past 90% used renders the

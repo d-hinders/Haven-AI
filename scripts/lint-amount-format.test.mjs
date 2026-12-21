@@ -57,6 +57,13 @@ test('an option key counts at line start, after `{`, `,` or `(`, and quoted', ()
     'maximumFractionDigits:': 1,
   })
   assert.deepEqual(counts("x({ 'maximumFractionDigits': 2 })"), { 'maximumFractionDigits:': 1 })
+  // Directly after `(`, with no brace between (a call written across lines).
+  assert.deepEqual(counts('fmt(minimumFractionDigits: 2)'), { 'minimumFractionDigits:': 1 })
+})
+
+test('a marker is a comment: the marker text inside a string escapes nothing', () => {
+  const reason = 'a reason that is long enough to count'
+  assert.deepEqual(counts(`const s = 'amount-format: ${reason}'\nb.toFixed(2)`), { '.toFixed(': 1 })
 })
 
 test('an option key is NOT counted as a type member, a property read or a variable', () => {
@@ -110,7 +117,7 @@ test('a marker on the same line suppresses it', () => {
   assert.deepEqual(counts(`const a = formatUnits(x, 6) // amount-format: ${REASON}`), {})
 })
 
-test('a marker covers ONE line: the next unmarked line still counts', () => {
+test('a marker on its own line covers ONE line: the next unmarked line still counts', () => {
   const src = `// amount-format: ${REASON}\nconst a = formatUnits(x, 6)\nconst b = formatUnits(y, 6)`
   assert.deepEqual(counts(src), { 'formatUnits(': 1 })
 })

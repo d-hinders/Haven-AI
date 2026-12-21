@@ -120,13 +120,24 @@ describe('merchantAnswerNotADeliveryFor (#5241)', () => {
     expect(merchantAnswerNotADeliveryFor(200, JSON.stringify(kitAnswer(code)))).toEqual({ answer: code, callFailed: false })
   })
 
-  it('an unknown settled wrapper is not a delivery, whatever its tx_hash says', () => {
-    for (const txHash of [TX, 'not-a-hash']) {
+  it('an unknown settled wrapper in the kit\'s shape is not a delivery, whatever transaction it names', () => {
+    for (const txHash of [TX, `0x${'ee'.repeat(32)}`]) {
       expect(merchantAnswerNotADeliveryFor(200, kitAnswer('payment_reversed_by_merchant', { payment: { tx_hash: txHash } }))).toEqual({
         answer: 'unknown_settled_answer',
         callFailed: false,
       })
     }
+  })
+
+  it.each([
+    ['an empty error', { error: '', payment: { tx_hash: TX } }],
+    ['a blank error', { error: '   ', payment: { tx_hash: TX } }],
+    ['an empty tx_hash', { error: 'payment_reversed_by_merchant', payment: { tx_hash: '' } }],
+    ['a placeholder tx_hash', { error: 'none', payment: { tx_hash: 'n/a' }, result: 'delivered' }],
+    ['a short hex tx_hash', { error: 'payment_reversed_by_merchant', payment: { tx_hash: '0xabc' } }],
+  ])('an unknown wrapper with %s is not refused: it may be another merchant\'s delivery (#5241 review)', (_name, body) => {
+    expect(merchantAnswerNotADeliveryFor(200, body)).toBeNull()
+    expect(merchantAnswerNotADeliveryFor(200, JSON.stringify(body))).toBeNull()
   })
 
   it('classifies without a receipt hash: an answer naming any transaction is still not a delivery', () => {

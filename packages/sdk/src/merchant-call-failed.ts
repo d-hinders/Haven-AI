@@ -214,6 +214,27 @@ export function merchantAnswerNotADeliveryFor(status: number, body: unknown): Me
       callFailed: (MERCHANT_CALL_FAILED_ERRORS as readonly string[]).includes(settled.code),
     }
   }
-  if (isUnknownSettledAnswer(status, body)) return { answer: 'unknown_settled_answer', callFailed: false }
+  // An unknown wrapper is refused only when it has the kit's shape: a
+  // non-empty `error` and a well-formed transaction hash (owner decision,
+  // Antonio, 2026-12-21, at review). A body with an empty `error` or a
+  // placeholder hash may be another merchant's real delivery, and refusing
+  // it would lose the delivery record. `isUnknownSettledAnswer` itself stays
+  // as it is: the settled-call retry reads it in the safe direction (stop).
+  if (isUnknownSettledAnswer(status, body) && unknownWrapperHasKitShape(body)) {
+    return { answer: 'unknown_settled_answer', callFailed: false }
+  }
   return null
+}
+
+function unknownWrapperHasKitShape(body: unknown): boolean {
+  let parsed: unknown = body
+  if (typeof body === 'string') {
+    try {
+      parsed = JSON.parse(body)
+    } catch {
+      return false
+    }
+  }
+  const { error, payment } = parsed as { error: string; payment: { tx_hash: string } }
+  return error.trim() !== '' && TX_HASH.test(payment.tx_hash)
 }

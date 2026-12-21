@@ -2689,7 +2689,8 @@ request (and its settled-call retry), and the agent's report on the plain-HTTP
 path, `haven_report_x402_outcome`. Since #5241 that report also refuses
 outcome `accepted` for any settled answer that is not a delivery (the eight
 failed-call answers, `payment_in_flight`, `payment_used_for_other_product` and
-a settled wrapper under an unknown `error`), and so does the backend evidence
+a settled wrapper under an unknown, non-empty `error` with a well-formed
+`payment.tx_hash`), and so does the backend evidence
 route for such a `merchantResponse`; a failed call is handed back as the same
 call with outcome `call_failed`. `payment_already_delivered` may still be
 reported `accepted`. The hosted MCP completion path

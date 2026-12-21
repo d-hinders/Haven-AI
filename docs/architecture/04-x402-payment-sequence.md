@@ -1483,7 +1483,8 @@ before anything is read or written. One predicate decides, in all three layers:
 (the JSON text or the parsed object) without any settlement hash: any of the
 eight failed-call codes with a well-formed `payment.tx_hash`,
 `payment_in_flight`, `payment_used_for_other_product`, or an unknown settled
-wrapper, whatever transaction it names. `payment_already_delivered`, a known
+wrapper in the kit's shape (a non-empty `error` and a well-formed
+`payment.tx_hash`), whatever transaction it names. `payment_already_delivered`, a known
 code with a missing or malformed `payment.tx_hash`, any other status and any
 other body are not refused.
 

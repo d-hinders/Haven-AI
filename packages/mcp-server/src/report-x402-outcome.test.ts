@@ -1578,10 +1578,36 @@ describe('#5241 haven_report_x402_outcome: an accepted report whose answer is no
     })
   })
 
+  it('the 4096-character limit is inclusive: a failed call of exactly 4096 characters is handed back, 4097 is not', async () => {
+    const answerOfLength = (length: number) => {
+      const base = JSON.stringify(kitAnswer('upstream_failed_after_settlement', { pad: '' }))
+      const text = JSON.stringify(kitAnswer('upstream_failed_after_settlement', { pad: 'x'.repeat(length - base.length) }))
+      expect(text.length).toBe(length)
+      return JSON.parse(text) as Record<string, unknown>
+    }
+    for (const [length, code] of [
+      [4096, 'ACCEPTED_OUTCOME_IS_CALL_FAILED'],
+      [4097, 'ACCEPTED_OUTCOME_NOT_A_DELIVERY'],
+    ] as const) {
+      stubFetch(routes())
+      const payload = fail(
+        await handlers().haven_report_x402_outcome({
+          payment_id: 'pay_x402',
+          outcome: 'accepted',
+          merchant_status: 200,
+          payment_header: 'aGVhZGVy',
+          merchant_response: answerOfLength(length),
+        }),
+      ) as unknown as Record<string, any>
+      expect(payload.code).toBe(code)
+    }
+  })
+
   it.each([
     ['a call still in flight', { merchant_body: JSON.stringify(kitAnswer('payment_in_flight')) }],
     ['a payment used for another product', { merchant_body: JSON.stringify(kitAnswer('payment_used_for_other_product')) }],
     ['an unknown settled answer', { merchant_response: kitAnswer('payment_reversed') }],
+    ['an unknown settled answer, as text', { merchant_body: JSON.stringify(kitAnswer('payment_reversed')) }],
     ['a failed call naming another transaction than the evidence', { merchant_body: JSON.stringify(kitAnswer('sell_check_refused', { payment: { tx_hash: OTHER_TX } })), settlement_tx_hash: MERCHANT_TX }],
     ['a failed call too long for merchant_body', { merchant_response: kitAnswer('upstream_failed_after_settlement', { pad: 'x'.repeat(4096) }) }],
   ])('%s: refused, nothing posted, and the status read named: never a report, a payment tool or the sweep', async (_name, args) => {

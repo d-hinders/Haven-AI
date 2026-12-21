@@ -197,7 +197,8 @@ would pay twice.
 Such an answer is never `accepted` (#5241). An `accepted` report whose
 `merchant_body` or `merchant_response` is a settled answer that is not a
 delivery (a failed call, `payment_in_flight`, `payment_used_for_other_product`,
-or a settled wrapper under an unknown `error`) is refused before anything is
+or a settled wrapper under an unknown, non-empty `error` with a well-formed
+`payment.tx_hash`) is refused before anything is
 written, its folded evidence included. A failed call it can hand back is
 `ACCEPTED_OUTCOME_IS_CALL_FAILED`: `next_arguments` are the same call with
 `outcome: "call_failed"`, the answer as `merchant_body`, the evidence as sent

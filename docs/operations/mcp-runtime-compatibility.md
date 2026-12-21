@@ -102,7 +102,7 @@ last-verified: "2026-11-26"
 > answer about a settled payment that is not a delivery: one of the eight
 > failed-call answers with a well-formed `payment.tx_hash`,
 > `payment_in_flight`, `payment_used_for_other_product`, or a settled wrapper
-> under an unknown `error`. Two new refusal codes, both 400, both saying
+> under an unknown, non-empty `error` with a well-formed `payment.tx_hash`. Two new refusal codes, both 400, both saying
 > nothing was recorded and not to sweep or pay again:
 > `ACCEPTED_OUTCOME_IS_CALL_FAILED` (a failed call that the `call_failed`
 > report would record as it stands: `next_tool` is `haven_report_x402_outcome`,

@@ -1299,7 +1299,7 @@ export class MerchantCompletion {
           `outcome "accepted" refused: the merchant's answer is not a delivery (${notADelivery.answer}). ` +
             (notADelivery.callFailed
               ? 'It says the payment settled and the call was not delivered: report it as outcome "call_failed" ' +
-                'with the same merchant_body. '
+                'with the same answer as merchant_body. '
               : 'It says the payment settled and was not delivered for this call: read the payment status, ' +
                 'and do not report this answer again. ') +
             'Nothing was recorded. Do not sweep and do not pay again.',

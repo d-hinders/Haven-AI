@@ -606,6 +606,8 @@ describeDb('#5241: the evidence route never records a merchant answer that is no
     ['a delivered answer', kitAnswer('payment_already_delivered'), 200],
     ['a failed-call code with a malformed tx_hash', kitAnswer('upstream_failed_after_settlement', { payment: { tx_hash: '0x12' } }), 200],
     ['the failure answer under another status than 200', kitAnswer('upstream_failed_after_settlement'), 201],
+    ['an unknown wrapper with an empty error (another merchant\'s delivery)', { error: '', payment: { tx_hash: '' } }, 200],
+    ['an unknown wrapper with a placeholder hash', { error: 'none', payment: { tx_hash: 'n/a' }, result: 'delivered' }, 200],
   ])('an attach with %s is unchanged: 202, the merchant response recorded, the open event closed', async (_name, merchantResponse, merchantStatus) => {
     const s = await seed({ verifiedSettlement: true, evidenceProofStatus: 'payment_confirmed', events: [CALL_FAILED] })
     const result = await attachEvidenceHandler(s.agent.id, {

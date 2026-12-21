@@ -1309,9 +1309,6 @@ export async function attachEvidenceHandler(
     if (marker === 'merchant_status_invalid') {
       return { statusCode: 400, body: { error: 'merchantStatus must be an HTTP status code' } }
     }
-    // #3778: a secret-shaped delivery reference never reaches the row. The
-    // wording says WHY it was refused (shape, not length) and what to send
-    // instead, mirroring `deliveryReferenceError`'s message intent.
     // #5241: the reported merchant response is an answer about a settled
     // payment that is not a delivery. Nothing was written.
     if (marker === 'merchant_answer_not_a_delivery') {
@@ -1326,6 +1323,9 @@ export async function attachEvidenceHandler(
         },
       }
     }
+    // #3778: a secret-shaped delivery reference never reaches the row. The
+    // wording says WHY it was refused (shape, not length) and what to send
+    // instead, mirroring `deliveryReferenceError`'s message intent.
     if (marker === 'delivery_reference_refused') {
       return {
         statusCode: 400,

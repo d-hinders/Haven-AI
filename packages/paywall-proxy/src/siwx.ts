@@ -14,7 +14,7 @@
  * Composition is a byte-exact template of the reference message builder
  * (`@x402/extensions/sign-in-with-x` `createSIWxMessage`, through
  * `@signinwithethereum/siwe`'s `prepareMessage()`), which is the same template
- * Haven's signer uses (`packages/signer/src/siwx.ts`, `composeSiwxMessage`),
+ * Haven's signer uses (`composeSiwxMessage`, in `packages/sdk/src/siwx.ts` since #5199),
  * pinned against the reference by `siwx.test.ts`. The challenge carries none of
  * the optional fields (statement, notBefore, requestId, resources), so the
  * template here has none either, and a proof that names one is refused.

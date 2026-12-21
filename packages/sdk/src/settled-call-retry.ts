@@ -172,7 +172,7 @@ export async function retrySettledCall(input: SettledCallRetryInput): Promise<Se
       // A 2xx that is not a settled answer for THIS payment. Either the call
       // was delivered, or the body wears the settled wrapper in a way this
       // SDK cannot read: another payment's settlement, or an unknown error.
-      if (merchantSettledAnswerFor(last.status, body) !== null || isUnknownSettledAnswer(last.status, body, settlementTxHash)) {
+      if (merchantSettledAnswerFor(last.status, body) !== null || isUnknownSettledAnswer(last.status, body)) {
         return { outcome: 'not_delivered', stop: 'unrecognised_answer', response: last, retries }
       }
       return { outcome: 'delivered', response: last, retries }

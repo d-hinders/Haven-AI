@@ -106,12 +106,13 @@ export function merchantSettledAnswerFor(
 }
 
 /**
- * #5199 step 2: a 200 that carries the settled wrapper (`error` and a
- * `payment.tx_hash` naming this payment's settlement) under an `error` this
- * SDK does not know. Not a delivery: a proxy newer than this SDK is saying
- * something about the settled payment that this SDK cannot act on.
+ * #5199 step 2: a 200 that carries the settled wrapper (a string `error` and a
+ * `payment.tx_hash`) under an `error` this SDK does not know. Not a delivery:
+ * a proxy newer than this SDK is saying something about a settled payment that
+ * this SDK cannot act on. Whatever transaction it names: an answer about
+ * another payment is no more a delivery than one about this payment.
  */
-export function isUnknownSettledAnswer(status: number, body: unknown, settlementTxHash: string): boolean {
+export function isUnknownSettledAnswer(status: number, body: unknown): boolean {
   if (status !== MERCHANT_CALL_FAILED_STATUS) return false
   let parsed: unknown = body
   if (typeof body === 'string') {
@@ -126,7 +127,7 @@ export function isUnknownSettledAnswer(status: number, body: unknown, settlement
   if (typeof error !== 'string' || MERCHANT_SETTLED_ANSWER_ERRORS.includes(error)) return false
   if (typeof payment !== 'object' || payment === null || Array.isArray(payment)) return false
   const txHash = (payment as { tx_hash?: unknown }).tx_hash
-  return typeof txHash === 'string' && txHash.toLowerCase() === settlementTxHash.toLowerCase()
+  return typeof txHash === 'string'
 }
 
 function settledAnswerFor(

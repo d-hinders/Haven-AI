@@ -1430,8 +1430,12 @@ the merchant's word alone:
 - It is absent from the stranded-funds reads: an agent's `has_stranded_funds`
   and the status projection's `funded_but_unsettled` stay false, and a
   `call_failed_after_settlement` column carries it in the status projection.
-- Neither a sweep nor a settlement proof closes it. Nothing closes it yet; the
-  retry in #5199's second step is what will.
+- Neither a sweep nor a settlement proof closes it. A recorded merchant
+  response does: the evidence attach path resolves an open event of this type
+  on the payment (`resolveCallFailedForPayment`), because a response recorded
+  after the event means the buyer presented the payment again and the call was
+  delivered. The settlement branch of the evidence endpoint returns before
+  that line.
 - The status answer is `stop_and_tell_user` with the phase the plain mapping
   gives a confirmed payment, and case 2 above does not fire for it: re-signing
   a fresh authorization would pay the merchant a second time. The answer omits

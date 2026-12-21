@@ -1265,9 +1265,9 @@ answers `200` `upstream_failed_after_settlement` with a `SIGN-IN-WITH-X`
 challenge. The buyer presents the same payment header again with a proof signed
 by the payer, and the proxy forwards it once more; the API answers the repeat
 with the answer it stored, so the buyer gets the grant's result and the balance
-does not move. The test does this with the harness's signer: Haven's signer can
-sign the proof, but Haven's SDK has no retry that presents the kept payment
-again (#5199).
+does not move. The test does this with the harness's signer. Haven's SDK does
+it too since #5199, for a call that fails after settlement
+([Who can pay](#who-can-pay)).
 
 **What you do then.** Nothing to re-grant: the API's stored answer is the
 answer. If the API cannot answer at all, the payment is used and the buyer has
@@ -2206,7 +2206,8 @@ call without a proof that the request comes from the payer: it answers 200
 the call once more, still without a charge, and after that it answers
 `payment_already_delivered`. So each such payment can be served once more than
 it was paid for, and only to its own payer. A Haven agent does not present a
-payment again yet ([Who can pay](#who-can-pay)).
+payment again in this case: it keeps the payment header only for the request
+that paid ([Who can pay](#who-can-pay)).
 
 A sale record still waiting in the outbox when the backup was taken is restored
 with it and sent. A sale record queued after the backup and not yet accepted by
@@ -2297,15 +2298,22 @@ transfer to that recipient.
 If the upstream call fails after settlement, the buyer gets HTTP 200 with
 `error: "upstream_failed_after_settlement"` and the transaction hash. The
 payment settled, so the answer stays 2xx. Serving the call again needs a
-`SIGN-IN-WITH-X` proof signed by the payer. A Haven agent does not present the
-payment again yet: Haven's signer can sign the proof, but Haven's SDK has no
-retry that presents the kept payment again (#5199). So a Haven buyer whose call
-failed after settlement has paid for nothing, and your log is where you see it.
-The buyer's owner sees it too: Haven no longer records this answer as a
-delivered purchase. Once it has verified the settlement on-chain it shows the
-payment as needing attention, and says the money is with you.
-For the pilot you refund that buyer
-by hand; a retry on Haven's side is later work.
+`SIGN-IN-WITH-X` proof signed by the payer. A Haven buyer whose SDK holds the
+payer's key does that itself, in the same request: it presents the same payment
+again with the proof, at most twice, and only to the URL it paid (#5199). So a
+call that failed once and works on a retry is delivered without you doing
+anything, and without a second charge. A Haven agent on the hosted path is told
+how to do the same.
+
+When the retries do not deliver either, the buyer has paid for nothing and your
+log is where you see it. The buyer's owner sees it too: Haven does not record
+the answer as a delivered purchase. Once it has verified the settlement
+on-chain it shows the payment as needing attention, and says the money is with
+you. For the pilot you refund that buyer by hand.
+
+Haven does not retry in the other cases where a settled payment needs a second
+forward: a settle whose outcome was unknown, or a proxy that restarted in the
+middle. Those too are a refund by hand.
 
 A Haven buyer whose agent pays through the EIP-3009 bridge makes two transfers
 for one sale: one from its account to the agent's own address, then the payment

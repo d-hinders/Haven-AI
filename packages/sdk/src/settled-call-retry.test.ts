@@ -117,9 +117,11 @@ describe('retrySettledCall (#5199 step 2)', () => {
 
   it('retries at most twice, whatever forwards_left the merchant claims, and signs the challenge each answer carries', async () => {
     const again = (nonce: string) =>
-      json(settled('upstream_failed_after_settlement', { retry: { forwards_left: 99 }, sign_in_with_x: challenge({}, nonce) }))
-    const { input, sent } = setup([again('nonce0002abcdef'), again('nonce0003abcdef'), again('nonce0004abcdef')])
+      json(settled('upstream_failed_after_settlement', { retry: { forwards_left: 99 }, retry_after_seconds: 9, sign_in_with_x: challenge({}, nonce) }))
+    const { input, sent, slept } = setup([again('nonce0002abcdef'), again('nonce0003abcdef'), again('nonce0004abcdef')])
     const result = await retrySettledCall(input)
+    // Only an at-capacity answer is waited on, whatever wait another answer names.
+    expect(slept).toEqual([])
     expect(MAX_SETTLED_CALL_RETRIES).toBe(2)
     expect(result).toMatchObject({ outcome: 'not_delivered', stop: 'retry_cap_reached', retries: 2, code: 'upstream_failed_after_settlement' })
     expect(sent).toHaveLength(2)
@@ -220,12 +222,20 @@ describe('retrySettledCall (#5199 step 2)', () => {
     expect(sent).toEqual([])
   })
 
-  it('signs nothing when the URL just paid is not https', async () => {
-    const { input, signed, sent } = setup([])
+  it('signs nothing when the URL just paid is not https, even for a challenge that names that very URL', async () => {
+    // The challenge agrees with the URL in every field, so the https rule is the only thing that can refuse it.
+    const plain = settled('upstream_failed_after_settlement', {
+      sign_in_with_x: challenge({ domain: 'merchant.example', uri: 'http://merchant.example/v1/items/1' }),
+    })
+    const { input, signed, sent } = setup([], plain)
     const result = await retrySettledCall({ ...input, url: 'http://merchant.example/v1/items/1' })
     expect(result).toMatchObject({ outcome: 'not_delivered', stop: 'challenge_refused' })
+    expect(result.outcome === 'not_delivered' && result.detail).toContain('https')
     expect(signed).toEqual([])
     expect(sent).toEqual([])
+    // The control: the same challenge shape over https is signed.
+    const secure = setup([new Response('content', { status: 200 })])
+    expect((await retrySettledCall(secure.input)).outcome).toBe('delivered')
   })
 
   it.each([
@@ -233,6 +243,7 @@ describe('retrySettledCall (#5199 step 2)', () => {
     ['a 500', () => new Response('boom', { status: 500 })],
     ['a settled answer naming another payment', () => json(settled('upstream_failed_after_settlement', { payment: { tx_hash: `0x${'ee'.repeat(32)}` } }))],
     ['a settled wrapper under an error this SDK does not know', () => json(settled('some_future_settled_answer'))],
+    ['such a wrapper naming another payment', () => json(settled('some_future_settled_answer', { payment: { tx_hash: `0x${'ee'.repeat(32)}` } }))],
   ])('stops on %s as an answer it does not recognise, and never pays again', async (_name, make) => {
     const { input, sent } = setup([make()])
     const result = await retrySettledCall(input)

@@ -3123,6 +3123,56 @@ describe('#5199 — a paid request the merchant took and then failed is not reco
     expect(posts[2]).toMatchObject({ route: 'evidence', body: { txHash: FUNDING_TX, merchantStatus: 200 } })
   })
 
+  it('the retry keeps no copy of the payment header: after the call it is held exactly where it is after a call with no retry', async () => {
+    /** Every path under the client at which a string contains the header the paid request carried. */
+    async function heldAt(paid: { body: string; headers: Record<string, string> }, merchantRetries: Response[]): Promise<string[]> {
+      const fetchMock = flow(paid, { merchantRetries })
+      const haven = new HavenClient({
+        apiKey: 'test' as never, delegateKey: `0x${'01'.repeat(32)}`, baseUrl: 'https://haven.example',
+      })
+      const quote = await haven.quoteX402(paymentRequired.resource.url, { method: 'POST', body: '{}' })
+      await haven.payX402Quote(quote)
+      const sent = headersOf(merchantCalls(fetchMock)[1]!)
+      const paymentHeader = (sent.get('PAYMENT-SIGNATURE') ?? sent.get('X-PAYMENT'))!
+      expect(paymentHeader.length).toBeGreaterThan(40)
+      const where: string[] = []
+      const seen = new WeakSet<object>()
+      const walk = (value: unknown, path: string, depth: number): void => {
+        if (typeof value === 'string') {
+          if (value.includes(paymentHeader)) where.push(path)
+          return
+        }
+        if (typeof value !== 'object' || value === null || depth > 8 || seen.has(value)) return
+        seen.add(value)
+        if (value instanceof Map) {
+          for (const v of value.values()) walk(v, `${path}<entry>`, depth + 1)
+          return
+        }
+        for (const key of Reflect.ownKeys(value)) {
+          try {
+            walk((value as Record<PropertyKey, unknown>)[key], `${path}.${String(key)}`, depth + 1)
+          } catch {
+            // a getter that throws holds nothing
+          }
+        }
+      }
+      walk(haven, 'client', 0)
+      vi.restoreAllMocks()
+      return where.sort()
+    }
+
+    const delivered = { body: 'paid content', headers: { 'PAYMENT-RESPONSE': receiptHeader(SETTLEMENT_TX) } }
+    const withoutRetry = await heldAt(delivered, [])
+    const withRetry = await heldAt(
+      { body: kitFailure({ sign_in_with_x: liveChallenge() }), headers: FAILED },
+      [new Response('the paid content', { status: 200 })],
+    )
+    // The one holder is the receipt cache that predates this change (it keeps
+    // the receipt until the authorization expires). The retry adds none.
+    expect(withoutRetry).toEqual(['client.fundingLeg.receiptCache<entry>.receipt.paymentHeader'])
+    expect(withRetry).toEqual(withoutRetry)
+  })
+
   it('when the retries do not deliver, returns the merchant\'s last answer and records no delivery', async () => {
     const again = (nonce: string) =>
       new Response(kitFailure({ sign_in_with_x: liveChallenge(nonce) }), { status: 200, headers: FAILED })

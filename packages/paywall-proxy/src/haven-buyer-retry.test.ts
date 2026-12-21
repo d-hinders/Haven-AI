@@ -124,12 +124,19 @@ describe('#5199: Haven\'s buyer retries a settled payment whose call failed, aga
     expect(h.upstream.seen).toHaveLength(seen)
   })
 
-  it('signs nothing for a URL that is not https: the loopback address the bytes travel to is refused as a proof target', async () => {
-    h = await startHarness({ products: [ITEM], upstream: { status: 503 }, env: { PUBLIC_BASE_URL: PUBLIC } })
+  it('signs nothing for a URL that is not https: a proxy that names its own loopback address gets no proof', async () => {
+    // No PUBLIC_BASE_URL: the proxy's challenge names http://127.0.0.1, and the
+    // retry is asked to sign for that same URL. Domain and URI agree with it, so
+    // the https rule is the only thing that can refuse.
+    h = await startHarness({ products: [ITEM], upstream: { status: 503 } })
     const buyer = newBuyer()
     const paid = await payAndFail(buyer)
+    expect(String(paid.first.body.sign_in_with_x.info.uri)).toBe(`${h.base}${PATH}`)
+    h.upstream.behaviour.status = 200
     const { result, sent } = retry(buyer, paid, { url: `${h.base}${PATH}` })
-    expect(await result).toMatchObject({ outcome: 'not_delivered', stop: 'challenge_refused', retries: 0 })
+    const outcome = await result
+    expect(outcome).toMatchObject({ outcome: 'not_delivered', stop: 'challenge_refused', retries: 0 })
+    expect(outcome.outcome === 'not_delivered' && outcome.detail).toContain('https')
     expect(sent).toEqual([])
     expect(h.upstream.seen).toHaveLength(1)
   })

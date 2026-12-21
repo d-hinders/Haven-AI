@@ -650,6 +650,22 @@ merchant (`X402AlreadySettledError`). Otherwise it re-signs the same nonce,
 which a merchant kit proxy refuses with 402 `payment_mismatch`, and the SDK
 records that as a rejected retry.
 
+**The SDK retries such a call itself (#5199).** When `HavenClient.fetch()` or
+`payX402Quote()` gets that answer and it carries a `sign_in_with_x` challenge,
+the SDK presents the same payment again, in the same call: the same request,
+the same payment header, plus a `SIGN-IN-WITH-X` proof it signs with the
+delegate key. A merchant kit proxy then serves the call once more without a
+second charge. The limits are the SDK's own: at most two retries, whatever the
+answer says; a proof only for the https URL it just paid; only for the payment
+that answer names. It never creates a second payment. You get the delivered
+answer when a retry delivers, and otherwise the merchant's last answer, which
+`merchantCallFailedAfterSettlementFor` still classifies. `retrySettledCall` is
+exported for a caller that sends its own paid request and holds the key.
+
+It does not retry a payment whose settle outcome was unknown (a `503`), and it
+does not retry later: the proof needs the payment header, which is kept for the
+one call. The signature it makes is a sign-in message and moves no money.
+
 A `rejected` report writes the same open `merchant_retry_rejected_after_payment`
 reconciliation event the built-in retry writes, so the next
 `getPaymentStatus()` answers `phase: funded_but_unsettled` /

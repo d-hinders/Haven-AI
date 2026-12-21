@@ -6,6 +6,7 @@ covers:
   - packages/mcp/**
   - packages/connect/**
   - packages/signer/**
+  - packages/sdk/src/siwx.ts
   - packages/mcp-server/src/tools.ts
   - packages/mcp-server/src/connector-channel.ts
   - packages/backend/src/__tests__/connector-upgrade-command-parity.test.ts
@@ -90,6 +91,44 @@ covers:
   - packages/mcp-server/src/tool-contract-snapshot.test.ts
 last-verified: "2026-11-26"
 ---
+
+> **Contract change (#5199 step 2, 2026-12-21): the SDK presents a settled
+> payment again, and the sign-in composer moves to the SDK.**
+> `packages/signer/**`, `packages/mcp-server/src/tools/**` and `packages/mcp/**`
+> (through the SDK it runs) are on this contract's cover list.
+>
+> **The signer.** `packages/signer/src/siwx.ts` no longer holds the challenge
+> validator and the message composer: they moved, unchanged, to
+> `packages/sdk/src/siwx.ts`, and the signer re-exports them and rethrows a
+> refusal as its own `HavenSiwxRefusedError` with the same message.
+> `haven_sign_siwx` behaves as before: same input, same refusals and code,
+> same composed bytes, same audit entry. Its description, the strict-input
+> list, the expected-context versions and the consent hash are unchanged. The
+> signer's suite passes without an edit.
+>
+> **The local runtime and any SDK caller that holds the payer's key.** A paid
+> request that is answered "the payment settled and the call was not
+> delivered" is now followed, in the same call, by at most two retries: the
+> same request with the same payment header and a `SIGN-IN-WITH-X` proof over
+> the answer's challenge. The SDK signs that proof itself, with the delegate
+> key, for the https URL it just paid and for no other origin. This is a
+> signature the SDK did not make before. It moves no money, and no new consent
+> is asked (owner decision 2 on #5199). The tools return what they returned:
+> the merchant's answer, which is now the delivered one when a retry delivers.
+> Such a call can take longer: up to two more requests to the merchant, and a
+> wait of at most 15 seconds when the merchant is at capacity.
+>
+> **The hosted tools.** No tool, argument or schema changes. The answer of a
+> recorded `call_failed` outcome gains guidance in its `reason`: sign the
+> challenge with `haven_sign_siwx`, send the same request again with the same
+> payment header, at most twice and only to that URL, and report `accepted` if
+> it delivers. `tools-list.snapshot.json` and `next-arguments-corpus.json` are
+> unchanged. The skill text carries the same guidance.
+>
+> **The backend.** A merchant response recorded for a payment now closes an
+> open `merchant_call_failed_after_settlement` event on it, so the status
+> answer of such a payment goes back to the plain confirmed one, with
+> `delivered`. `last-verified` is not re-stamped: this block is the scope.
 
 > **Contract change (#5199, 2026-12-21): `haven_report_x402_outcome` gains the
 > outcome `call_failed`.** `packages/mcp-server/src/tools/**` and

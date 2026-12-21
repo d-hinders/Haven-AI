@@ -150,7 +150,7 @@ covers:
   - packages/frontend/src/components/connect-agent/SetupStates.tsx
   - packages/frontend/src/components/haven/DirectionMark.tsx
   - packages/frontend/src/components/settings/ProfileNameEditor.tsx
-last-verified: 2026-11-26
+last-verified: 2026-12-21
 ---
 
 # Haven Design System
@@ -1173,7 +1173,7 @@ shape everywhere.
   inside it. That is a **class**, not a list of exceptions (owner decision
   2026-11-02, on #4608): Accounting's "Available as an add-on" and "Sent
   transactions", the dashboard money card's two "Agent spending" labels,
-  `NeedsYou.tsx:199`, `ComingSoon.tsx:53` and `HowToBuyPanel.tsx:351`'s "How
+  `NeedsYou.tsx:229`, `ComingSoon.tsx:53` and `HowToBuyPanel.tsx:353`'s "How
   to buy" are instances of it, and none of them moves onto `SectionHeading`.
 - **An optional trailing link on the heading's line** (#4475; owner-approved
   2026-10-27 as a new design-system pattern). A section whose content has a
@@ -2105,7 +2105,7 @@ its *text* colour on hover (`ink-2` → `ink`), pinned by
 That difference has a shipped consequence, and it is the rule to take from it: **tertiary
 needs surrounding structure to be legible as pressable.** It works inside a dialog's action
 row or at the end of a card, where position tells you it is a control. It fails in running
-content — `connect-agent/SetupStates.tsx:214` records the case where a tertiary button
+content — `connect-agent/SetupStates.tsx:236-242` records the case where a tertiary button
 "rendered as stray bold text in the middle of a checklist rather than a control", and was
 changed to ghost for the border alone while keeping secondary weight. Reach for ghost when
 the control has to announce itself; tertiary when its context already has.
@@ -4681,7 +4681,7 @@ The two 18/22 sites are the clearest case in the set: they are the **same slot i
 - **NOT enforced, and not enforceable cheaply:** *which rung*. No gate can know that a chevron belongs at 12 rather than 14. That part is the table above — precedents keyed to the container, so a reviewer and an author can at least argue about the same thing. Saying this plainly is the point: the previous two attempts at this section died by pretending a judgement was a rule.
 - **The scale itself is closed.** "Half the container" tells you *which* of the six to use; it cannot mint a seventh. A 64 px medallion does not get a 32 px icon — it gets an edit to this table. That is deliberate, and it is the same posture as the one-file arrow allowlist below.
 
-**Why the gate scans elements, not lines.** A `<Icon>`'s `className` routinely sits two or three lines below the tag, and inside a template literal. A line-based `grep` for `<Icon.*h-\[13px\]` returns **zero** on `AgentPanel.tsx:212`, a real instance — which is exactly how an earlier line-regex census reported 110 sized sites against the true 120. `scanElements` walks brace depth to each element's real `>`. The test asserts both halves: that the gate sees the multiline case, *and* that the line-based form does not.
+**Why the gate scans elements, not lines.** A `<Icon>`'s `className` routinely sits two or three lines below the tag, and inside a template literal. A line-based `grep` for `<Icon.*h-4` returns **zero** on `agent-panel/AgentOrganizationTree.tsx:177`, a real instance: its `className` (`h-4 w-4` in a template literal) is on line 179. That is exactly how an earlier line-regex census reported 110 sized sites against the true 120. `scanElements` walks brace depth to each element's real `>`. The test asserts both halves: that the gate sees the multiline case, *and* that the line-based form does not.
 
 **Re-derive the distribution; do not cite a number from here.**
 

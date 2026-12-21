@@ -24,7 +24,7 @@ covers:
   - packages/backend/src/routes/transactions.ts
   - packages/backend/src/routes/machine-payments.ts
   - packages/backend/src/modules/transactions/x402.ts
-last-verified: "2026-11-23"
+last-verified: "2026-12-21"
 ---
 
 # Haven — Local MCP vs Hosted MCP + Edge Signer
@@ -115,12 +115,12 @@ says which list it serves:
   prod agree. It is computed once at import
   (`packages/mcp-server/src/contract-fingerprint.ts:101-127`).
 - **Where it appears.** The hosted instructions state the fingerprint and the
-  reconnect rule (`packages/mcp-server/src/server.ts:169-183`), and every
+  reconnect rule (`packages/mcp-server/src/server.ts:181-187`), and every
   hosted handler result carries `contract_fingerprint` and `server_version` at
-  the top level of its JSON (`toMcpResult`, `server.ts:387-405`). An
+  the top level of its JSON (`toMcpResult`, `server.ts:404-422`). An
   SDK-generated refusal that is not already a hosted payload (an unknown tool,
   a strict-input refusal) gets the same fingerprint and the stale-list hint
-  appended to its text (`annotateStaleToolList`, `server.ts:373-385`).
+  appended to its text (`annotateStaleToolList`, `server.ts:390-402`).
 - **The rule.** A result whose fingerprint differs from the one in the
   instructions means the agent's list is stale: reconnect or restart before
   continuing. During a rolling deploy it may alternate once. A payment already
@@ -488,11 +488,11 @@ the outcome report resolves is scoped to `settlement_scheme: 'eip3009'` (and
 `haven_report_x402_outcome` refuses an unconfirmed erc7710 payment: an
 `accepted` report is pointed at the evidence tool, a `rejected` one at a
 status read after the payment window, #2987;
-`mcp-server/src/tools/plain-http-x402.ts:139-185`), but the
+`mcp-server/src/tools/plain-http-x402.ts:153-206`), but the
 payment stays
 `submitted` until its settlement is recorded — by
 `haven_report_settlement_evidence`, the next tool after the erc7710
-`haven_submit` (#3774, `mcp-server/src/tools/state-direct-recovery.ts:985-992`),
+`haven_submit` (#3774, `mcp-server/src/tools/state-direct-recovery.ts:1085-1093`),
 or by the backend's passive settlement sweeper finding the redemption on chain
 (#2117). `confirmed` IS merchant settlement.
 

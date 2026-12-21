@@ -31,7 +31,7 @@ covers:
   - packages/mcp/src/server.ts
   - packages/sdk/src/merchant-completion.ts
   - packages/frontend/src/components/ui/Checkbox.tsx
-last-verified: "2026-11-18"
+last-verified: "2026-12-21"
 ---
 
 # Owner company details

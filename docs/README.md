@@ -3,7 +3,7 @@ owner: "@d-hinders"
 status: current
 covers:
   - docs/contributing/docs-quality-system.md
-last-verified: "2026-10-25"
+last-verified: "2026-12-21"
 ---
 
 # Haven Documentation

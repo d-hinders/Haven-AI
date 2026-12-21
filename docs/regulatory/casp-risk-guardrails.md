@@ -122,7 +122,7 @@ covers:
   - packages/sdk/src/merchant-discovery.test.ts
 satisfied-by:
   - docs/regulatory/casp-changelog/**
-last-verified: "2026-12-07"
+last-verified: "2026-12-21"
 ---
 
 # Haven CASP / MiCA Risk Minimisation Guardrails

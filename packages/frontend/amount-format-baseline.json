@@ -1,0 +1,38 @@
+{
+  "packages/frontend/src/app/(authenticated)/dashboard/MoneyPanel.tsx": {
+    "Intl.NumberFormat": 1,
+    "maximumFractionDigits:": 1,
+    "minimumFractionDigits:": 1
+  },
+  "packages/frontend/src/components/ui/AreaChart.tsx": {
+    ".toFixed(": 10
+  },
+  "packages/frontend/src/lib/agent-spend-summary.ts": {
+    ".toFixed(": 1
+  },
+  "packages/frontend/src/lib/analytics-format.ts": {
+    "Intl.NumberFormat": 2,
+    "maximumFractionDigits:": 2,
+    "minimumFractionDigits:": 2
+  },
+  "packages/frontend/src/lib/budget-caption.ts": {
+    "maximumFractionDigits:": 2,
+    "minimumFractionDigits:": 1
+  },
+  "packages/frontend/src/lib/budget-figure.ts": {
+    "formatUnits(": 2
+  },
+  "packages/frontend/src/lib/format.ts": {
+    "Intl.NumberFormat": 3,
+    "maximumFractionDigits:": 2,
+    "minimumFractionDigits:": 2
+  },
+  "packages/frontend/src/lib/sales.ts": {
+    "Intl.NumberFormat": 2,
+    "maximumFractionDigits:": 1,
+    "minimumFractionDigits:": 1
+  },
+  "packages/frontend/src/lib/usdc-arrival.ts": {
+    "toLocaleString(": 1
+  }
+}

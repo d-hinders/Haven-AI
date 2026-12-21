@@ -258,7 +258,7 @@
         "lint:db-mocks",
         "lint:wire-types"
       ],
-      "reason": "The shared ratchet ENGINE, backing ELEVEN gates as of #4762 (ten as of #3924, nine as of #3131, eight as of #3104, seven as of #3029, six as of #2747): the backend db-mock, retired-rail-prose, request-schema and route-line-ceiling ratchets, the frontend wire-type ratchet (#1447), the frontend copy lint, packages/frontend/scripts/design-lint, scripts/docs/ui-gate-wording, the typed next-step ratchet (#3104), the MCP\u2194CLI vocabulary guard (#3131) and the budget-liveness census (#3924). An earlier version of this sentence said two, which is what it backed at #1447. Routing it to one job would leave the other surface's gates unguarded, which is the whole reason multiple jobs are named here. ops joined in #3515: ops_checks runs lint:wire-types, whose SCAN_DIRS gained packages/ops/src/lib, so a ratchet weakening reachable from the console must run its job."
+      "reason": "The shared ratchet ENGINE, backing TWELVE gates as of #5195 (eleven as of #4762, ten as of #3924, nine as of #3131, eight as of #3104, seven as of #3029, six as of #2747): the backend db-mock, retired-rail-prose, request-schema and route-line-ceiling ratchets, the frontend wire-type ratchet (#1447), the frontend copy lint, packages/frontend/scripts/design-lint, scripts/docs/ui-gate-wording, the typed next-step ratchet (#3104), the MCP\u2194CLI vocabulary guard (#3131), the budget-liveness census (#3924) and the frontend amount-format ratchet (#5195). An earlier version of this sentence said two, which is what it backed at #1447. Routing it to one job would leave the other surface's gates unguarded, which is the whole reason multiple jobs are named here. ops joined in #3515: ops_checks runs lint:wire-types, whose SCAN_DIRS gained packages/ops/src/lib, so a ratchet weakening reachable from the console must run its job."
     },
     {
       "path": "scripts/lib/ratchet.test.mjs",
@@ -292,6 +292,26 @@
         "lint:wire-types:test"
       ],
       "reason": "Its self-test. Widening the exemption regex or deleting the --update refusal without running the gate is the specific failure this covers; both gated jobs that run the gate run its test."
+    },
+    {
+      "path": "scripts/lint-amount-format.mjs",
+      "jobs": [
+        "frontend"
+      ],
+      "runsVia": [
+        "lint:amount-format"
+      ],
+      "reason": "The amount-format ratchet (#5195). It polices hand-rolled amount formatting in packages/frontend/src and lives outside that tree, so a change that only weakens it (a key dropped, the comment skip widened, the marker reason check removed) must still route frontend_checks. packages/ops is out of its scope, so ops_checks is not named."
+    },
+    {
+      "path": "scripts/lint-amount-format.test.mjs",
+      "jobs": [
+        "frontend"
+      ],
+      "runsVia": [
+        "lint:amount-format:test"
+      ],
+      "reason": "Its self-test, which drives the three ratchet verdicts through the real script. Weakening it must run the job that runs the gate."
     },
     {
       "path": "scripts/network-map-pins.test.mjs",

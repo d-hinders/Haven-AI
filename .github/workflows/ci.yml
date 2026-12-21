@@ -993,6 +993,14 @@ jobs:
           npm run lint:wire-types:test
           npm run lint:ratchet:test
 
+      - name: Amount-format ratchet (#5195)
+        # Hand-rolled amount formatting (formatUnits, toFixed, toLocaleString,
+        # Intl.NumberFormat, fraction-digit options) in packages/frontend/src,
+        # shrink-only. packages/ops is out of its scope, so ops_checks does not run it.
+        run: |
+          npm run lint:amount-format
+          npm run lint:amount-format:test
+
       # #2318. The OWNING invocation, and the reason it is here rather than
       # only beside the pixel gate: a pull request that touches nothing but
       # this guard must still run it. `design_visual` is gated on the frontend

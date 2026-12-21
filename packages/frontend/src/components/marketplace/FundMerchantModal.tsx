@@ -611,6 +611,7 @@ export default function FundMerchantModal({ open, onClose, merchant, funding, of
                       string — the same `formatUnits(atomic)` read
                       `EditBudgetModal.tsx` shows in its own review step. */}
                   <p className="v2-tabular text-sm font-medium text-[var(--v2-ink)]">
+                    {/* amount-format: review step: the exact amount the owner is about to sign */}
                     {formatUnits(amountAtomic ?? 0n, token.decimals)} {token.symbol} {periodLabel(period)}
                   </p>
                 </div>
@@ -651,6 +652,7 @@ export default function FundMerchantModal({ open, onClose, merchant, funding, of
                         : `This replaces this agent's current budget to the same address.`}
                   </p>
                   <p className="v2-tabular">
+                    {/* amount-format: the replaced budget is shown exact (owner decision on #5195) */}
                     {formatUnits(BigInt(replacedBudget.budget_atomic), token.decimals)} {token.symbol}{' '}
                     {periodLabel(replacedBudget.period_seconds)}.
                   </p>

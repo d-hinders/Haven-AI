@@ -211,6 +211,7 @@ export default function DelegationSendModal({
 
   // The SIGNED amount, not the typed string — the same `formatUnits(atomic)`
   // read `FundMerchantModal` shows on its own review step.
+  // amount-format: review step: the exact signed amount, not a rounded display figure
   const amountDisplay = amountAtomic && token ? formatUnits(BigInt(amountAtomic), token.decimals) : ''
   const recipientValid = recipient !== null && isAddress(recipient.address)
   const canReview = recipientValid && amountAtomic !== null

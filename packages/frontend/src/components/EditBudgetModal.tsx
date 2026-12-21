@@ -141,6 +141,7 @@ function openingAmount(
   token: TokenOption | undefined,
 ): string {
   try {
+    // amount-format: opening amount prefills the input, so it must be the exact budget
     return formatUnits(BigInt(prefill?.budgetAtomic ?? budget.budget_atomic), token?.decimals ?? 18)
   } catch {
     return ''
@@ -272,12 +273,14 @@ export default function EditBudgetModal({
     if (!input || !token) return null
     let newAmount: string
     try {
+      // amount-format: review step: the exact new amount the owner is about to sign
       newAmount = formatUnits(BigInt(input.budgetAtomic), token.decimals)
     } catch {
       return null
     }
     let oldAmount: string
     try {
+      // amount-format: review step: the exact budget being replaced, shown beside the new one
       oldAmount = formatUnits(BigInt(budget.budget_atomic), token.decimals)
     } catch {
       oldAmount = budget.budget_atomic

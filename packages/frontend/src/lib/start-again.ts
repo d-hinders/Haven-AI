@@ -70,6 +70,7 @@ function prefillAmount(status: SetupStatusResponse): string {
   const decimals = defaultTokenUnitDecimals(budget.token_symbol) ?? 6
   return formatAllowanceAmount(budget.allowance_amount, decimals, {
     symbol: budget.token_symbol,
+    // amount-format: prefill of the budget input: the exact amount, every decimal kept
     minimumFractionDigits: 0,
   })
 }

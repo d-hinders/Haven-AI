@@ -603,8 +603,10 @@ await haven.reportX402MerchantOutcome({
 There is a third outcome, `call_failed`, for one answer the status alone cannot
 decide: a `200` whose body says the payment settled and the call it paid for
 was not delivered (a merchant kit proxy's `upstream_failed_after_settlement`
-and its siblings). Report it with the merchant's body, after reporting the
-settlement hash:
+and its siblings). Classify the answer FIRST, before the `accepted` report in
+the snippet above: once a merchant response is recorded for a payment, Haven
+refuses `call_failed` for it. Then report the settlement hash, and then the
+outcome with the merchant's body:
 
 ```ts
 import { merchantCallFailedAfterSettlementFor } from '@haven_ai/sdk'
@@ -629,7 +631,11 @@ answers 409 `merchant_settlement_not_verified` otherwise. The payment then
 shows as needing attention, the money being with the merchant, and
 `getPaymentStatus()` answers `nextAction: stop_and_tell_user`: there is nothing
 to sweep, and paying again would pay twice. `HavenClient.fetch()` and
-`payX402Quote()` do this themselves for a request they pay.
+`payX402Quote()` do this themselves for a request they pay, and it can add up
+to about 7 seconds to such a request while Haven is asked again for a
+settlement it cannot see yet. When Haven still does not record the event they
+write nothing in its place: the payment then reads as confirmed and not
+delivered.
 
 A `rejected` report writes the same open `merchant_retry_rejected_after_payment`
 reconciliation event the built-in retry writes, so the next

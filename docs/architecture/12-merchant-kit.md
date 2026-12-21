@@ -2583,10 +2583,14 @@ owner sees the payment as needing attention, with a sentence saying the money
 is with the merchant. Haven records the event only for a payment whose
 settlement it has verified, so that sentence never rests on the merchant's
 answer alone. When Haven does not record it (the settlement could not be
-verified in the SDK's retry window), the SDK writes the accepted record it
-wrote before, so the payment is never left with no record at all: a payment
-with none reads, after the grace window, as not paid, and a resume would pay
-the merchant again. On the hosted path the agent reports the same thing itself,
+verified in the SDK's retry window, or the event's own post failed), the SDK
+writes nothing in its place (owner decision 5 on #5199, 2026-12-21). The
+accepted record would say delivered, and once written it makes the event
+unrecordable. With no record the payment reads as confirmed and not delivered,
+and the event can still be recorded later. A later resume cannot pay the
+merchant twice: it re-signs the nonce derived from the payment id, which the
+merchant has already used. Such a request takes up to about 7 seconds longer,
+while the settlement report is retried. On the hosted path the agent reports the same thing itself,
 with `haven_report_x402_outcome` and outcome `call_failed`.
 `payment_in_flight`, `payment_already_delivered` and
 `payment_used_for_other_product` are not in the set: none of them is a failed

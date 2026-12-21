@@ -1453,10 +1453,14 @@ the classifier in `packages/sdk/src/merchant-call-failed.ts` reads as "settled,
 call not delivered": it reports the merchant's settlement hash through the
 evidence endpoint's settlement branch (which verifies it and leaves the proof
 status alone), then this event, and posts no accepted evidence. If the event is
-not recorded it posts the accepted evidence it posted before, so that the
-payment never has no record. And the agent, on the plain-HTTP path, with
+not recorded it posts nothing in its place (owner decision 5 on #5199): the
+accepted evidence would say delivered and would make the event unrecordable.
+The settlement hash is not reported when it is the payment's own funding hash,
+because that post goes through the attach path and records a merchant
+response. And the agent, on the plain-HTTP path, with
 `haven_report_x402_outcome` and outcome `call_failed`, whose folded settlement
-evidence is verified before the event is reported. The hosted MCP merchant
+evidence is verified before the event is reported, after the answer has been
+classified, so a call the report will refuse writes nothing. The hosted MCP merchant
 path (`completeX402MerchantCall`) does not classify the answer: the kit is an
 HTTP merchant, and that path is unchanged.
 

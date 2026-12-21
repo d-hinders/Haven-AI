@@ -590,26 +590,29 @@ export class MerchantCompletion {
     // and the response is returned to the caller unchanged, as before: what
     // the caller sees does not change here, what Haven writes down does.
     //
-    // The record is made only when Haven accepts it, which it does only for a
-    // payment whose settlement it has verified. When it does not (the node has
-    // not seen the merchant's transaction yet, or the backend is older), this
-    // falls through to the accepted record below, exactly what was written
-    // before this change. That is the safe side: a payment with NO record
-    // reads, after the grace window, as "the merchant was never paid, resume
-    // to retry", and a resume re-signs a fresh authorization for a merchant
-    // that already took one.
+    // Haven records the event only for a payment whose settlement it has
+    // verified. When it does not record it (the node has not seen the
+    // merchant's transaction yet, the event post failed, or the backend is
+    // older), NOTHING is written in its place (owner decision 5 on #5199). The
+    // accepted record would be the one false statement available here: it
+    // says delivered, and once written it makes the event unrecordable. With
+    // no record the payment reads as confirmed and not delivered, and the
+    // event can still be recorded later. A later resume cannot pay twice: it
+    // re-signs the nonce derived from the payment id, which the merchant has
+    // already used.
+    //
+    // This adds up to about 7 seconds to such a request: the settlement report
+    // is retried while Haven answers that it cannot see the transaction yet.
     const callFailed = await this.merchantCallFailedIn(retryResponse, reportedSettlementTxHash)
-    if (
-      callFailed &&
-      (await this.recordMerchantCallFailed({
+    if (callFailed) {
+      await this.recordMerchantCallFailed({
         paymentId: receipt.paymentId,
         fundingTxHash: receipt.txHash,
         resourceUrl: receipt.resourceUrl,
         paymentHeader: receipt.paymentHeader,
         merchantStatus: retryResponse.status,
         callFailed,
-      }))
-    ) {
+      })
       return retryResponse
     }
 
@@ -955,8 +958,9 @@ export class MerchantCompletion {
    * 1. the merchant's settlement hash, through the evidence endpoint's
    *    settlement branch, which verifies the delegate-to-merchant transfer
    *    on-chain and leaves the row's proof status alone (it is not a merchant
-   *    response). Skipped when the hash is the funding hash, which on erc7710
-   *    it is: there, confirmed already is the merchant's settlement;
+   *    response). Skipped when the hash is the payment's own funding hash, or
+   *    the zero marker: posting THAT hash goes through the attach path and
+   *    writes a merchant response, the record this exists to avoid;
    * 2. the reconciliation event, which the backend records only for a payment
    *    whose settlement it knows of.
    *
@@ -1095,6 +1099,12 @@ export class MerchantCompletion {
      * per-merchant map and stores only the derived id — never the body.
      */
     merchantResponse?: Record<string, unknown>
+    /**
+     * #5199: the settlement hash the caller holds beside a `call_failed`
+     * report (from the merchant's `PAYMENT-RESPONSE`). When given, the body
+     * must name the same transaction or the report is refused.
+     */
+    receiptSettlementTxHash?: string
   }): Promise<X402MerchantOutcomeReport> {
     if (!Number.isInteger(input.merchantStatus) || input.merchantStatus < 100 || input.merchantStatus > 599) {
       throw new HavenApiError(
@@ -1114,13 +1124,18 @@ export class MerchantCompletion {
     // the same closed-set classifier the SDK's own paid request uses.
     const callFailed =
       input.outcome === 'call_failed'
-        ? merchantCallFailedAfterSettlementFor(input.merchantStatus, input.merchantBody ?? null)
+        ? merchantCallFailedAfterSettlementFor(
+            input.merchantStatus,
+            input.merchantBody ?? null,
+            input.receiptSettlementTxHash,
+          )
         : null
     if (input.outcome === 'call_failed' && !callFailed) {
       throw new HavenApiError(
         `outcome "call_failed" needs the merchant's answer: merchant_status ${MERCHANT_CALL_FAILED_STATUS} and, in merchant_body, ` +
           'the JSON body whose `error` says the payment settled and the call was not delivered ' +
-          '(for example upstream_failed_after_settlement) and whose `payment.tx_hash` names the settlement. ' +
+          '(for example upstream_failed_after_settlement) and whose `payment.tx_hash` names the settlement, ' +
+          'the same transaction as any settlement hash reported with it. ' +
           'For any other 2xx report "accepted"; for a non-2xx report "rejected".',
         400,
         undefined,

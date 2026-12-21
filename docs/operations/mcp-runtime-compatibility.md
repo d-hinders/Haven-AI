@@ -104,13 +104,28 @@ last-verified: "2026-11-26"
 > this outcome, then the event is reported; on `accepted` the order is
 > unchanged. The answer carries `merchant_call_failed` (the merchant's code,
 > from a closed set), names no tool, and answers next action
-> `stop_and_tell_user`. Haven's 409 `merchant_settlement_not_verified` is passed
-> on as the tool's refusal. `tools-list.snapshot.json` changes: the enum and
-> the description (description budget round 38). No tool is added, no argument
-> is added or renamed, the strict-input list, the expected-context version and
-> the consent hash are unchanged, and `next-arguments-corpus.json` has no new
-> row. A client holding the older tool list never sends the new value, and
-> nothing it sends is answered differently.
+> `stop_and_tell_user`, whatever the status re-read says. The answer is
+> classified before anything is posted, with the evidence's hash: a body that
+> names another transaction is refused too. The evidence is not posted when
+> its hash is the payment's own funding transaction, since that post records a
+> merchant response. Haven's 409 `merchant_settlement_not_verified` becomes the
+> typed refusal `CALL_FAILED_SETTLEMENT_NOT_VERIFIED`, whose message says which
+> of four things happened (no evidence, not visible yet, no `payment_header`,
+> the hash did not verify) and which names `haven_get_payment_status`.
+> `tools-list.snapshot.json` changes: the enum and the description
+> (description budget round 38). `next-arguments-corpus.json` gains one row,
+> for that refusal. No tool is added, no argument is added or renamed, and the
+> strict-input list, the expected-context version and the consent hash are
+> unchanged. A client holding the older tool list never sends the new value,
+> and nothing it sends is answered differently.
+>
+> **Two limits on erc7710.** A `call_failed` report for an erc7710 payment
+> that is not confirmed yet is refused with the SDK's own "no confirmed
+> funding transaction" error and names no tool: the evidence tool the other
+> outcomes are sent to would confirm the payment and record a merchant
+> response, after which a failed call cannot be recorded. And the merchant kit
+> does not speak erc7710, so this path is reachable only with another merchant
+> that answers in the kit's shape.
 >
 > **The local runtime.** `haven_pay_x402`, `haven_pay_x402_quote` and
 > `haven_resume_x402_payment` return the merchant's answer as before. What

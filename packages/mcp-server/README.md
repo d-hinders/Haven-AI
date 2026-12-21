@@ -186,7 +186,10 @@ with `payment.tx_hash`), the outcome is `call_failed`. Pass that body as
 `payment_header` on the same call. The tool verifies the settlement first and
 reports the failed call second, because Haven records it only for a payment
 whose settlement it has verified; without verifiable evidence the answer is
-Haven's refusal `merchant_settlement_not_verified` and nothing is recorded.
+the refusal `CALL_FAILED_SETTLEMENT_NOT_VERIFIED`, which says why (no evidence,
+not visible on-chain yet, no `payment_header`, or a hash that did not verify)
+and records nothing. A body that is not such an answer, or that names another
+transaction than the evidence, is refused before anything is posted.
 The recorded answer names no tool and next action `stop_and_tell_user`: the
 money is with the merchant, so there is nothing to sweep, and paying again
 would pay twice.

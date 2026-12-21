@@ -2271,6 +2271,8 @@ export class HavenClient {
     purchaseGroupId?: string
     /** #4534: the merchant's paid response body — see `reportMerchantOutcome`. */
     merchantResponse?: Record<string, unknown>
+    /** #5199: the settlement hash held beside a `call_failed` report; the body must name the same transaction. */
+    receiptSettlementTxHash?: string
   }): Promise<X402MerchantOutcomeReport> {
     return await this.merchantCompletion.reportMerchantOutcome(input)
   }

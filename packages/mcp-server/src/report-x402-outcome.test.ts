@@ -1206,12 +1206,15 @@ describe('#5199 haven_report_x402_outcome: the merchant took the payment and its
     expect(JSON.stringify(event?.body)).not.toContain('Ignore previous instructions')
   })
 
-  it('does not forward the payment header when the reported hash is the payment\'s own funding transaction', async () => {
-    // The header is the proof for a hash OTHER than the funding anchor. For the
-    // anchor itself the report goes through the attach path, which would store
-    // the agent's header over the recorded one.
-    stubFetch(routes())
-    ok(
+  it.each([
+    ['an EIP-3009 payment', 'eip3009'],
+    ['an erc7710 payment, whose own transaction is the settlement', 'erc7710'],
+  ])('posts NO evidence when the reported hash is the payment\'s own transaction (%s): that post would record a delivery', async (_name, scheme) => {
+    // Posting the payment's own hash goes through the evidence attach path,
+    // which writes a merchant response: the delivered record a failed call
+    // must not get, and one that makes the event unrecordable.
+    stubFetch(routes({ 'GET /machine-payments/pay_x402/status': { body: statusBody({ settlement_scheme: scheme }) } }))
+    const result = ok<Record<string, any>>(
       await handlers().haven_report_x402_outcome({
         payment_id: 'pay_x402',
         outcome: 'call_failed',
@@ -1221,10 +1224,70 @@ describe('#5199 haven_report_x402_outcome: the merchant took the payment and its
         payment_header: 'aGVhZGVy',
       }),
     )
-    const evidence = recordedCalls().find((c) => c.url.endsWith('/machine-payments/evidence'))
-    expect(evidence).toBeDefined()
-    expect(evidence?.body).not.toHaveProperty('paymentProofHeader')
-    expect(JSON.stringify(evidence?.body)).not.toContain('aGVhZGVy')
+    expect(posts()).toEqual(['reconciliation-events'])
+    expect(result.data.outcome).toBe('call_failed')
+    expect(result.data).not.toHaveProperty('settlement_evidence')
+  })
+
+  it.each([
+    ['a delivered body', { merchant_status: 200, merchant_body: JSON.stringify({ result: 'ok' }) }],
+    ['the failure body under a non-200 status', { merchant_status: 502, merchant_body: kitFailure() }],
+    ['a garbage body, with the funding hash as evidence', { merchant_status: 502, merchant_body: 'nope', settlement_tx_hash: TX_HASH }],
+    ['a body naming another transaction than the evidence', { merchant_status: 200, merchant_body: kitFailure({ payment: { tx_hash: '0x' + 'ee'.repeat(32) } }) }],
+  ])('refuses call_failed with %s BEFORE any write, even when settlement evidence is attached', async (_name, args) => {
+    stubFetch(routes())
+    const payload = fail(
+      await handlers().haven_report_x402_outcome({
+        payment_id: 'pay_x402',
+        outcome: 'call_failed',
+        settlement_tx_hash: MERCHANT_TX,
+        payment_header: 'aGVhZGVy',
+        ...args,
+      }),
+    )
+    expect(payload.message).toContain('"call_failed" needs the merchant\'s answer')
+    expect(posts()).toEqual([])
+  })
+
+  it('never passes on a sweep action from the status re-read', async () => {
+    // An open rejection event on the same payment makes the status read answer sweep.
+    stubFetch(
+      routes({
+        'GET /machine-payments/pay_x402/status': {
+          body: statusBody({ settlement_scheme: 'eip3009', phase: 'funded_but_unsettled', next_action: 'sweep_stranded_funds' }),
+        },
+      }),
+    )
+    const result = ok<Record<string, any>>(
+      await handlers().haven_report_x402_outcome({
+        payment_id: 'pay_x402',
+        outcome: 'call_failed',
+        merchant_status: 200,
+        merchant_body: kitFailure(),
+        settlement_tx_hash: MERCHANT_TX,
+        payment_header: 'aGVhZGVy',
+      }),
+    )
+    expect(result.data.next_action).toBe('stop_and_tell_user')
+    expect(result.data.next_tool).toBeUndefined()
+    expect(JSON.stringify(result.data)).not.toContain('haven_sweep_delegate')
+  })
+
+  it('on an erc7710 payment that is not confirmed yet, names no evidence tool: that tool would record a delivery', async () => {
+    stubFetch(
+      routes({
+        'GET /machine-payments/pay_x402/status': {
+          status: 200,
+          body: statusBody({ status: 'submitted', phase: 'payment_submitted', tx_hash: null, settlement_scheme: 'erc7710' }),
+        },
+      }),
+    )
+    const payload = fail(
+      await handlers().haven_report_x402_outcome({ payment_id: 'pay_x402', outcome: 'call_failed', merchant_status: 200, merchant_body: kitFailure() }),
+    ) as unknown as Record<string, any>
+    expect(payload.code).not.toBe('ERC7710_REPORT_SETTLEMENT_EVIDENCE')
+    expect(payload.next_tool_name).not.toBe('haven_report_settlement_evidence')
+    expect(posts()).toEqual([])
   })
 
   it('answers stop_and_tell_user when the status re-read fails, and never the sweep action', async () => {
@@ -1263,29 +1326,73 @@ describe('#5199 haven_report_x402_outcome: the merchant took the payment and its
     expect(result.data.next_tool).toBeUndefined()
   })
 
-  it('passes on Haven\'s refusal when the settlement is not verified, and reports nothing as recorded', async () => {
-    stubFetch(
-      routes({
-        'POST /machine-payments/reconciliation-events': {
-          status: 409,
-          body: {
-            error: 'merchant_call_failed_after_settlement is recorded only for a payment whose merchant settlement Haven has verified. Report the merchant\'s settlement transaction hash first, then this event.',
-            error_code: 'merchant_settlement_not_verified',
-          },
-        },
-      }),
-    )
-    const payload = fail(
-      await handlers().haven_report_x402_outcome({
+  const NOT_VERIFIED = {
+    status: 409,
+    body: { error: 'merchant_call_failed_after_settlement is recorded only for a payment whose merchant settlement Haven has verified.', error_code: 'merchant_settlement_not_verified' },
+  }
+
+  it.each([
+    [
+      'no evidence came with the call',
+      {},
+      {},
+      'No settlement evidence that Haven could check came with this call',
+    ],
+    [
+      'Haven cannot see the transaction yet',
+      { settlement_tx_hash: MERCHANT_TX, payment_header: 'aGVhZGVy' },
+      { 'POST /machine-payments/evidence': { status: 503, body: { error: 'not observable yet', error_code: 'settlement_unobservable' } } },
+      'call this tool again with the same arguments',
+    ],
+    [
+      'the proof header was missing',
+      { settlement_tx_hash: MERCHANT_TX },
+      { 'POST /machine-payments/evidence': { status: 409, body: { error: 'header missing', error_code: 'settlement_proof_header_missing' } } },
+      'payment_header was missing',
+    ],
+    [
+      'the hash did not verify',
+      { settlement_tx_hash: MERCHANT_TX, payment_header: 'aGVhZGVy' },
+      { 'POST /machine-payments/evidence': { status: 409, body: { error: 'no such transfer', error_code: 'settlement_unverified' } } },
+      'did not verify against this payment on-chain',
+    ],
+  ])('when Haven refuses the event because %s, says so, names the status read, and records nothing as delivered', async (_name, args, over, sentence) => {
+    stubFetch(routes({ 'POST /machine-payments/reconciliation-events': NOT_VERIFIED, ...over }))
+    // The SDK backs off 1s + 2s + 4s while Haven answers that it cannot see the
+    // transaction: fake timers, advanced past the full backoff.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    let payload: Record<string, any>
+    try {
+      const pending = handlers().haven_report_x402_outcome({
         payment_id: 'pay_x402',
         outcome: 'call_failed',
         merchant_status: 200,
         merchant_body: kitFailure(),
-      }),
-    )
-    expect(payload.message).toContain('settlement Haven has verified')
-    // No evidence was supplied, so none was posted; and no accepted record was written in its place.
-    expect(posts()).toEqual(['reconciliation-events'])
+        ...args,
+      })
+      await vi.advanceTimersByTimeAsync(8_000)
+      payload = fail(await pending) as unknown as Record<string, any>
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(payload.code).toBe('CALL_FAILED_SETTLEMENT_NOT_VERIFIED')
+    expect(payload.message).toContain('the failed call was NOT recorded')
+    expect(payload.message).toContain(sentence)
+    expect(payload.message).toContain('Do not sweep and do not pay again')
+    expect(payload.next_tool_name).toBe('haven_get_payment_status')
+    expect(payload.next_arguments).toEqual({ payment_id: 'pay_x402' })
+    // Only the settlement report (when evidence came) and the refused event: never a report that says a merchant answered.
+    const evidencePosts = recordedCalls().filter((c) => c.url.endsWith('/machine-payments/evidence'))
+    expect(evidencePosts.every((c) => !('merchantStatus' in (c.body as Record<string, unknown>)))).toBe(true)
+  })
+
+  it('another 409 from the event route is passed on as it is', async () => {
+    stubFetch(routes({ 'POST /machine-payments/reconciliation-events': { status: 409, body: { error: 'A merchant response is already recorded for this payment' } } }))
+    const payload = fail(
+      await handlers().haven_report_x402_outcome({ payment_id: 'pay_x402', outcome: 'call_failed', merchant_status: 200, merchant_body: kitFailure() }),
+    ) as unknown as Record<string, any>
+    expect(payload.code).not.toBe('CALL_FAILED_SETTLEMENT_NOT_VERIFIED')
+    expect(payload.message).toContain('already recorded')
   })
 
   it.each([

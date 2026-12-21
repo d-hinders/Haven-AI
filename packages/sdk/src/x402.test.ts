@@ -2997,18 +2997,23 @@ describe('#5199 — a paid request the merchant took and then failed is not reco
     expect(JSON.stringify(posts[1]!.body)).not.toContain('The payment settled and the upstream call failed')
   })
 
-  it('when Haven does not record the event, writes what it wrote before: the accepted record, so the payment is never left with none', async () => {
+  it.each([
+    ['refuses it (the settlement is not verified yet)', 409],
+    ['is unreachable', 503],
+  ])('when Haven %s, writes NOTHING in its place: never the accepted record', async (_name, eventStatus) => {
+    const body = kitFailure()
     const fetchMock = flow(
-      { body: kitFailure(), headers: { 'Content-Type': 'application/json', 'PAYMENT-RESPONSE': receiptHeader(SETTLEMENT_TX) } },
-      { eventStatus: 409 },
+      { body, headers: { 'Content-Type': 'application/json', 'PAYMENT-RESPONSE': receiptHeader(SETTLEMENT_TX) } },
+      { eventStatus },
     )
     const res = await pay()
     expect(res.status).toBe(200)
+    expect(await res.text()).toBe(body)
     const posts = backendPosts(fetchMock)
-    expect(posts.map((post) => post.route)).toEqual(['evidence', 'reconciliation-events', 'evidence', 'evidence'])
-    // After the refused event: the funding report with the merchant's status, as before this change.
-    expect(posts[2]!.body).toMatchObject({ paymentId: 'pay_5199', txHash: FUNDING_TX, merchantStatus: 200 })
-    expect(posts[3]!.body).toMatchObject({ txHash: SETTLEMENT_TX })
+    // The settlement report and the event attempts, and no report that says a merchant answered.
+    expect(posts.map((post) => post.route).filter((route) => route === 'evidence')).toHaveLength(1)
+    expect(posts.some((post) => post.route === 'reconciliation-events')).toBe(true)
+    expect(posts.some((post) => post.route === 'evidence' && 'merchantStatus' in post.body)).toBe(false)
   })
 
   it.each([
@@ -3026,6 +3031,20 @@ describe('#5199 — a paid request the merchant took and then failed is not reco
     expect(routes[0]).toBe('evidence')
   })
 
+  it('never reports the zero marker as a settlement', async () => {
+    const ZERO = `0x${'00'.repeat(32)}`
+    const fetchMock = flow({
+      body: kitFailure({ payment: { tx_hash: ZERO } }),
+      headers: { 'Content-Type': 'application/json', 'PAYMENT-RESPONSE': receiptHeader(ZERO) },
+    })
+    await pay()
+    expect(backendPosts(fetchMock).some((post) => post.route === 'evidence')).toBe(false)
+  })
+
+  // The funding hash is never posted as a settlement: that post goes through
+  // the attach path and writes a merchant response. (The real backend then
+  // refuses the event for an EIP-3009 payment, whose settlement is not
+  // verified; what is pinned here is that no delivered record is written.)
   it('on a payment whose settlement is the funding transaction, posts the event alone', async () => {
     const fetchMock = flow({
       body: kitFailure({ payment: { tx_hash: FUNDING_TX } }),

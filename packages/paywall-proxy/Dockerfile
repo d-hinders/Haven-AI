@@ -24,7 +24,8 @@
 #   - one container per `/data` volume;
 #   - stop the old container before starting the new one;
 #   - never scale above one replica on a volume;
-#   - `report-sale` and `check` run with the proxy container stopped.
+#   - `report-sale`, `check` and `owed` run with the proxy container stopped
+#     (`owed` can also read a copy of the store, #5245).
 #
 # BACKUP. Back `/data` up like a ledger — a disk snapshot, or a copy of the
 # directory taken with the proxy stopped (README, "Back up and restore /data").
@@ -135,6 +136,7 @@ LABEL org.opencontainers.image.title="Haven paywall proxy" \
 # The existing CLI is the entrypoint, so the subcommands run through it:
 #   docker run … <image> report-sale 0x…
 #   docker run … <image> check
+#   docker run … <image> owed [--json]                      (#5245; proxy stopped, or a copy)
 #   docker run … <image> example-products > products.json   (#5151)
 #   docker run … <image> example-settings > .env            (#5151)
 #   docker run … <image> --version                          (#5151)

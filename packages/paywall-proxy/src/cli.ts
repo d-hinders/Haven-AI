@@ -16,6 +16,7 @@ Commands:
   check  check the deployment before real traffic
   check --products  check the settings and the products file only, beside a running proxy
   report-sale <tx-hash> [--vat-treatment SE_25|REVERSE_CHARGE] [--new-reference]  send a past settled call to Haven again
+  owed [--json]  list the payments that settled and were never delivered, with the proxy stopped or from a copy of the store
   example-products  print the products example file, as it was at this build's commit
   example-settings  print the settings example file, as it was at this build's commit
   help, --help  print this help
@@ -29,6 +30,7 @@ export type Command =
   | { kind: 'example'; name: 'products' | 'settings' }
   | { kind: 'check'; args: string[] }
   | { kind: 'report-sale'; args: string[] }
+  | { kind: 'owed'; args: string[] }
   | { kind: 'unknown'; command: string }
 
 export function parseCommand(argv: readonly string[]): Command {
@@ -50,6 +52,8 @@ export function parseCommand(argv: readonly string[]): Command {
       return { kind: 'check', args }
     case 'report-sale':
       return { kind: 'report-sale', args }
+    case 'owed':
+      return { kind: 'owed', args }
     default:
       return { kind: 'unknown', command }
   }

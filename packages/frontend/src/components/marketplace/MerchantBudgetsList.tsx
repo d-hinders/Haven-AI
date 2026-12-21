@@ -9,7 +9,7 @@
  */
 
 import Link from 'next/link'
-import { formatUnits } from 'viem'
+import { budgetFigureAtomic } from '@/lib/budget-figure'
 import { StatusBadge, type StatusTone } from '@/components/ui/StatusBadge'
 import { SectionHeading } from '@/components/ui/SectionHeading'
 import { truncateAddress } from '@/components/haven'
@@ -101,7 +101,7 @@ export function MerchantBudgetsList({ budgets }: { budgets: MerchantBudget[] }) 
               </div>
               <p className="v2-tabular mt-1 text-sm text-[var(--v2-ink-2)]">
                 {resolved
-                  ? `${formatUnits(BigInt(b.remaining_atomic), resolved.decimals)} ${resolved.symbol} left of ${formatUnits(BigInt(b.budget_atomic), resolved.decimals)} ${resolved.symbol} this period`
+                  ? `${budgetFigureAtomic('left', b.remaining_atomic, resolved.decimals)} ${resolved.symbol} left of ${budgetFigureAtomic('budget', b.budget_atomic, resolved.decimals)} ${resolved.symbol} this period`
                   : `${b.remaining_atomic} left of ${b.budget_atomic} this period (unknown token)`}
               </p>
               <p className="mt-0.5 text-xs text-[var(--v2-ink-3)]">

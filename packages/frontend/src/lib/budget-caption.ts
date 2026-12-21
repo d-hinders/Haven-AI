@@ -1,5 +1,6 @@
 import { currentPeriodBounds, shouldMarkApprox } from '@haven_ai/core'
 import { defaultTokenUnitDecimals, formatAllowanceAmount, getTokenDecimals } from './allowance-format'
+import { budgetFigure, usedFigure, type DownFigure } from './budget-figure'
 import { formatFiatDisplay } from './format'
 import { formatSubBudgetDate } from './sub-budget'
 
@@ -120,8 +121,12 @@ export function nextRefillAt(startSec: number, periodSeconds: number, nowMs: num
 
 // ── Amounts ─────────────────────────────────────────────────────────────────
 //
-// Token mode is the budget card's voice: the delegation's own units, always
-// two decimals ("1.25 of 5.00 USDC"). Currency mode is everywhere else: a
+// Token mode is the budget card's voice: the delegation's own units, at two
+// decimals or four ("1.25 of 5.00 USDC", "0.0015 of 0.0025 USDC"; #5195 step
+// 1b). The budget and a remaining or reserved figure round DOWN; a used
+// figure rounds UP and is capped at the budget printed beside it
+// (`lib/budget-figure.ts`). Each figure decides its decimals for itself.
+// Currency mode is everywhere else: a
 // rate supplied by the caller converts the token amounts to the display
 // currency, and the caption carries at most ONE leading "≈" — only where the
 // one rule (`shouldMarkApprox`, #4165) says the conversion changes the number,
@@ -135,33 +140,61 @@ export interface BudgetAmountOptions {
   rate?: BudgetRate | null
 }
 
-function tokenAmount(atomic: string, symbol: string, chainId: number | null | undefined): string {
+/**
+ * What a token-mode figure is: a rounded-down figure by its name, or a used
+ * amount with the budget printed beside it (`null` when none is).
+ */
+type TokenFigure = DownFigure | { used: true; printedBudgetAtomic: string | null }
+
+function tokenDecimals(symbol: string, chainId: number | null | undefined): number {
   // #4333: a `chainId: null` row (the analytics read, which carries the token's
   // SYMBOL only) falls back to the symbol's own decimals — the same table
   // `formatAllowanceForToken` consults — instead of a blind 18. A 1.00 USDC
   // budget divided by 10^18 read "0.00 of 0.00"; divided by 10^6 it reads
   // "0.00 of 1.00". Unknown symbols still fall to 18.
-  const decimals = chainId != null ? getTokenDecimals(chainId, symbol) : defaultTokenUnitDecimals(symbol)
-  // Always two decimals. The SYMBOL is appended by the phrase that uses the
-  // amount — a caption names it once ("1.25 of 5.00 USDC"), a note names it
-  // on its own figure ("incl. 1.25 USDC by Helper").
-  return formatAllowanceAmount(atomic, decimals ?? 18, {
+  return (chainId != null ? getTokenDecimals(chainId, symbol) : defaultTokenUnitDecimals(symbol)) ?? 18
+}
+
+/**
+ * The token-mode fallback, and the figure this module printed before #5195
+ * step 1b: always two decimals, cut (not rounded) at the second. It prints an
+ * amount the token formatter cannot read (a negative one, an already-decimal
+ * string, anything malformed) exactly as before.
+ */
+function tokenAmountAsBefore(atomic: string, symbol: string, chainId: number | null | undefined): string {
+  return formatAllowanceAmount(atomic, tokenDecimals(symbol, chainId), {
     symbol,
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })
 }
 
+function tokenAmount(atomic: string, symbol: string, chainId: number | null | undefined, figure: TokenFigure): string {
+  const decimals = tokenDecimals(symbol, chainId)
+  // Two decimals, or four. The SYMBOL is appended by the phrase that uses the
+  // amount — a caption names it once ("1.25 of 5.00 USDC"), a note names it
+  // on its own figure ("incl. 1.25 USDC by Helper").
+  const text =
+    typeof figure === 'string'
+      ? budgetFigure(figure, { atomic, decimals })
+      : usedFigure(
+          { atomic, decimals },
+          figure.printedBudgetAtomic === null ? null : { atomic: figure.printedBudgetAtomic, decimals },
+        )
+  return text ?? tokenAmountAsBefore(atomic, symbol, chainId)
+}
+
 /** Bare fiat — "$1.25", or 4 decimals under a cent ("<0,0001 kr" below 0.00005; 2026-10-22, superseding #3897). An unparseable amount falls back to token mode. */
 function fiatValue(atomic: string, symbol: string, rate: BudgetRate, chainId: number | null | undefined): string {
   // Same #4333 fallback as `tokenAmount`: symbol decimals when no chain is given.
+  // (Left as it was by #5195 step 1b: currency mode is unchanged.)
   const decimals = chainId != null ? getTokenDecimals(chainId, symbol) : defaultTokenUnitDecimals(symbol)
   // Every token decimal, not the 4-digit display default (#3897): truncating
   // first turned a sub-cent amount into "0" before it was converted, so the
   // caption printed "≈$0.00" where "≈0,0001 kr" is the true figure.
   const decimal = formatAllowanceAmount(atomic, decimals ?? 18, { maximumFractionDigits: decimals ?? 18 })
   const human = Number.parseFloat(decimal)
-  if (!Number.isFinite(human)) return tokenAmount(atomic, symbol, chainId)
+  if (!Number.isFinite(human)) return tokenAmountAsBefore(atomic, symbol, chainId)
   return formatFiatDisplay(human * rate.perToken, rate.currency)
 }
 
@@ -172,15 +205,20 @@ function approxPrefix(symbol: string, chainId: number | null | undefined, rate: 
     : ''
 }
 
-/**
- * One budget amount in the mode `options` selects: token units, or fiat —
- * marked "≈" where the conversion changes the number.
- */
-export function budgetAmount(atomic: string, symbol: string, options: BudgetAmountOptions = {}): string {
+function amountIn(atomic: string, symbol: string, figure: TokenFigure, options: BudgetAmountOptions): string {
   const { chainId = null, rate } = options
   return rate
     ? `${approxPrefix(symbol, chainId, rate)}${fiatValue(atomic, symbol, rate, chainId)}`
-    : `${tokenAmount(atomic, symbol, chainId)} ${symbol}`.trim()
+    : `${tokenAmount(atomic, symbol, chainId, figure)} ${symbol}`.trim()
+}
+
+/**
+ * One BUDGET amount (a cap, or what is left of one) in the mode `options`
+ * selects: token units rounded down, or fiat — marked "≈" where the
+ * conversion changes the number.
+ */
+export function budgetAmount(atomic: string, symbol: string, options: BudgetAmountOptions = {}): string {
+  return amountIn(atomic, symbol, 'budget', options)
 }
 
 // ── The caption ─────────────────────────────────────────────────────────────
@@ -278,7 +316,9 @@ function meterCaption(row: BudgetCaptionRow, options: BudgetCaptionOptions): str
     : // The dashboard row (#3910) joins the cap and its symbol with a no-break
       // space: its amounts segment may wrap at its own spaces, and "3.00" /
       // "USDC" must not land on separate lines. Other surfaces keep a plain one.
-      `${tokenAmount(row.usedAtomic ?? '0', row.symbol, row.chainId)} of ${tokenAmount(row.budgetAtomic, row.symbol, row.chainId)}${style === 'row' ? '\u00a0' : ' '}${row.symbol}`
+      // Used rounds up and never reads higher than the budget beside it; the
+      // budget rounds down (#5195 step 1b).
+      `${tokenAmount(row.usedAtomic ?? '0', row.symbol, row.chainId, { used: true, printedBudgetAtomic: row.budgetAtomic })} of ${tokenAmount(row.budgetAtomic, row.symbol, row.chainId, 'budget')}${style === 'row' ? '\u00a0' : ' '}${row.symbol}`
   const usedLine =
     style === 'row' ? `${figures} · ${budgetPeriodWords(row.periodSeconds)}` : `${figures} used this period`
   const refillMs = nextRefillAt(row.startSec, row.periodSeconds, nowMs)
@@ -350,14 +390,22 @@ export interface BudgetNote {
   usedAtomic: string
 }
 
-/** "incl. 1.25 USDC by Helper" — one line per sub-agent that spent. */
+/**
+ * "incl. 1.25 USDC by Helper" — one line per sub-agent that spent. A spent
+ * figure: in token mode it rounds UP (no budget figure stands on this line,
+ * so nothing caps it).
+ */
 export function budgetNoteLine(note: BudgetNote, symbol: string, options: BudgetAmountOptions = {}): string {
-  return `incl. ${budgetAmount(note.usedAtomic, symbol, options)} by ${note.agentName}`
+  return `incl. ${amountIn(note.usedAtomic, symbol, { used: true, printedBudgetAtomic: null }, options)} by ${note.agentName}`
 }
 
-/** "1.00 USDC reserved for task budgets" — the carve-out the card names. */
+/**
+ * "1.00 USDC reserved for task budgets" — the carve-out the card names. In
+ * token mode it rounds DOWN: it is a sum of the caps the task-budget rows
+ * beside it print ("up to 1.2399 USDC"), and it agrees with them.
+ */
 export function budgetReservedNote(reservedAtomic: string, symbol: string, options: BudgetAmountOptions = {}): string {
-  return `${budgetAmount(reservedAtomic, symbol, options)} reserved for task budgets`
+  return `${amountIn(reservedAtomic, symbol, 'reserved', options)} reserved for task budgets`
 }
 
 // ── Several budgets (the dashboard row, adopted in #3809) ───────────────────

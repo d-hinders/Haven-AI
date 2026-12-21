@@ -7,7 +7,6 @@
  */
 import { describe, expect, it } from 'vitest'
 import { agentSpendSummaryLine } from '../agent-spend-summary'
-import { formatFiat } from '@/lib/format'
 import type { DashboardAgent } from '@/components/haven'
 
 function budgetAgent(
@@ -128,7 +127,7 @@ describe('agentSpendSummaryLine (#4097)', () => {
     // is a converted total — the line carries the "≈" mark.
     const line = agentSpendSummaryLine(agents, 'SEK', { USDC: 9.5, ETH: 18_000 })
     expect(line).toBe(
-      `2 agents can spend up to ≈${formatFiat(227.5, 'SEK')} per day from this account.`,
+      '2 agents can spend up to ≈227,50\u00a0kr per day from this account.',
     )
   })
 
@@ -226,6 +225,89 @@ describe('agentSpendSummaryLine (#4097)', () => {
   it('one agent reads naturally', () => {
     expect(agentSpendSummaryLine([budgetAgent({})], 'USD', undefined)).toBe(
       '1 agent can spend up to 5.00 USDC per day from this account.',
+    )
+  })
+})
+
+// #5195 step 1b: the same-token total is summed in ATOMIC units and printed by
+// the token formatter, rounded down; the mixed-token total is a converted
+// figure on the booked rule (`formatFiatDisplay`).
+describe('agentSpendSummaryLine figures (#5195 step 1b)', () => {
+  type Budget = NonNullable<DashboardAgent['budgets']>[number]
+  const usdcBudget = (budgetAtomic: string, id = 'budget-1'): Budget =>
+    ({
+      id,
+      delegationHash: `0x${id}`,
+      chainId: 8453,
+      tokenAddress: '0x' + 'aa'.repeat(20),
+      tokenSymbol: 'USDC',
+      decimals: 6,
+      budgetAtomic,
+      periodSeconds: 86_400,
+      startDate: '2026-10-01T00:00:00Z',
+      expiresAt: '2026-11-01T00:00:00Z',
+      periodEnd: '2026-10-20T00:00:00Z',
+    }) as Budget
+  const ethBudget = (budgetAtomic: string): Budget =>
+    ({ ...usdcBudget(budgetAtomic, 'budget-eth'), tokenAddress: '0x' + 'bb'.repeat(20), tokenSymbol: 'ETH', decimals: 18 }) as Budget
+  const line = (...atomics: string[]) =>
+    agentSpendSummaryLine(
+      atomics.map((atomic, i) => budgetAgent({ id: `agent-${i}`, budgets: [usdcBudget(atomic, `budget-${i}`)] })),
+      'USD',
+      undefined,
+    )
+  const figure = (...atomics: string[]) => / up to (\S+) USDC per day /.exec(line(...atomics))?.[1]
+
+  it('1.999999 reads 1.9999, never 2.00: the total rounds DOWN', () => {
+    expect(line('1999999')).toBe('1 agent can spend up to 1.9999 USDC per day from this account.')
+    expect(figure('1239999')).toBe('1.2399')
+  })
+
+  it('pads to two decimals, and prints four when the total needs them', () => {
+    expect(figure('250000000')).toBe('250.00')
+    expect(figure('187500000')).toBe('187.50')
+    expect(figure('12500000')).toBe('12.50')
+    expect(figure('5000000', '22015000')).toBe('27.0150')
+    expect(figure('4000')).toBe('0.0040')
+  })
+
+  it('sums in atomic units before rounding: two caps under the fourth decimal add up to one above it', () => {
+    // Each alone rounds down to nothing; together they are 0.0001.
+    expect(figure('50')).toBe('<0.0001')
+    expect(figure('50', '50')).toBe('0.0001')
+    // Rounded separately and then added, 0.99995 + 0.99995 would read 1.9998.
+    expect(figure('999950', '999950')).toBe('1.9999')
+  })
+
+  it('sums exactly past what a float holds', () => {
+    // 2^53 + 1 atomic and 1 atomic: a float sum loses the last unit.
+    expect(figure('9007199254740993', '7')).toBe('9007199254.7410')
+  })
+
+  it('fallback unchanged: a cap that is not a whole atomic number keeps the line this printed before', () => {
+    expect(line('n/a')).toBe('1 agent can spend up to NaN USDC per day from this account.')
+    expect(line('1.5')).toBe('1 agent can spend up to 0.00 USDC per day from this account.')
+  })
+
+  it('the mixed-token total prints on the booked rule: four decimals under half a cent, never $0.00', () => {
+    // 0.001 USDC (pegged, $0.001) + 0.0000007 ETH at $3 000 ($0.0021) = $0.0031.
+    const agents = [
+      budgetAgent({ budgets: [usdcBudget('1000')] }),
+      budgetAgent({ id: 'agent-2', budgets: [ethBudget('700000000000')] }),
+    ]
+    expect(agentSpendSummaryLine(agents, 'USD', { ETH: 3_000 })).toBe(
+      '2 agents can spend up to ≈$0.0031 per day from this account.',
+    )
+  })
+
+  it('the mixed-token total at or above half a cent is nearest at two decimals, as before', () => {
+    // 5 USDC + 0.0000033 ETH at $3 000 ($0.0099) = $5.0099 → $5.01.
+    const agents = [
+      budgetAgent({ budgets: [usdcBudget('5000000')] }),
+      budgetAgent({ id: 'agent-2', budgets: [ethBudget('3300000000000')] }),
+    ]
+    expect(agentSpendSummaryLine(agents, 'USD', { ETH: 3_000 })).toBe(
+      '2 agents can spend up to ≈$5.01 per day from this account.',
     )
   })
 })

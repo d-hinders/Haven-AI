@@ -17,9 +17,14 @@
  * one measurement, one bar. Sub-budget spend renders as its own caption: it
  * is a FLOOR (spend that wasn't recorded against a `sub_budget_id` cannot be
  * attributed), never a claim of completeness.
+ *
+ * Figures (#5195 step 1b, `lib/budget-figure.ts`): what is left and the
+ * budget round DOWN; the used amount rounds UP and never reads higher than
+ * the budget beside it; the sub-budget floor rounds DOWN, because "at least"
+ * must stay true (an amount that rounds down to nothing reads `<0.0001`).
  */
 
-import { formatUnits } from 'viem'
+import { budgetFigureAtomic, usedFigureAtomic } from '@/lib/budget-figure'
 import { BudgetMeter } from './BudgetMeter'
 import { EmptyState } from '@/components/ui/EmptyState'
 import type { ApiSchema } from '@haven_ai/core'
@@ -46,7 +51,7 @@ function BudgetRemainingRow({ budget }: { budget: DashboardBudgetRemainingEntry 
         <span className="text-sm text-[var(--v2-ink-2)]">{heading}</span>
         {isKnown(budget) ? (
           <span className="text-sm font-medium tabular-nums">
-            {`${formatUnits(BigInt(budget.remaining_atomic), budget.token_decimals)} ${budget.token_symbol} left`}
+            {`${budgetFigureAtomic('left', budget.remaining_atomic, budget.token_decimals)} ${budget.token_symbol} left`}
           </span>
         ) : (
           <span className="text-sm text-[var(--v2-ink-3)]">Remaining unavailable</span>
@@ -60,7 +65,7 @@ function BudgetRemainingRow({ budget }: { budget: DashboardBudgetRemainingEntry 
               : (Number(BigInt(budget.used_atomic)) / Number(BigInt(budget.budget_atomic))) * 100
           }
           label={`${budget.token_symbol} budget used`}
-          caption={`${formatUnits(BigInt(budget.used_atomic), budget.token_decimals)} of ${formatUnits(BigInt(budget.budget_atomic), budget.token_decimals)} ${budget.token_symbol} used this period`}
+          caption={`${usedFigureAtomic(budget.used_atomic, budget.budget_atomic, budget.token_decimals)} of ${budgetFigureAtomic('budget', budget.budget_atomic, budget.token_decimals)} ${budget.token_symbol} used this period`}
         />
       )}
       {!isKnown(budget) && (
@@ -72,7 +77,8 @@ function BudgetRemainingRow({ budget }: { budget: DashboardBudgetRemainingEntry 
       )}
       {budget.sub_budget_spend.length > 0 && (
         <p className="mt-1 text-xs text-[var(--v2-ink-3)]">
-          {`At least ${formatUnits(
+          {`At least ${budgetFigureAtomic(
+            'at-least-spent',
             budget.sub_budget_spend.reduce((sum, s) => sum + BigInt(s.spent_atomic), 0n),
             budget.token_decimals,
           )} ${budget.token_symbol} spent through sub-budgets this period`}

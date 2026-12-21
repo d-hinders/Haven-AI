@@ -402,3 +402,116 @@ describe('several budgets (the dashboard row)', () => {
     expect(selectPrimaryBudgets([row({ startSec: nowSec + 86_400 })], now)).toBeNull()
   })
 })
+
+// #5195 step 1b: token mode prints through the budget-figure layer. The budget
+// and a reserved sum round down, a used figure rounds up and is capped at the
+// budget beside it, and each figure decides its decimals for itself. Currency
+// mode is untouched.
+describe('token mode at two decimals or four (#5195 step 1b)', () => {
+  const opts = { nowMs: ANCHOR_NOW, timeZone: 'UTC' }
+  const tokenCaption = (overrides: Partial<BudgetCaptionRow>, style?: 'row'): string => {
+    const caption = budgetCaption(row(overrides), { ...opts, ...(style ? { style } : {}) })
+    if (caption.kind !== 'meter') throw new Error(`expected a meter, got ${caption.kind}`)
+    return caption.caption
+  }
+
+  it('used 0.0015 of 0.0025 reads its figures, not "0.00 of 0.00"', () => {
+    expect(tokenCaption({ usedAtomic: '1500', budgetAtomic: '2500' })).toBe(
+      '0.0015 of 0.0025 USDC used this period · refills in 3h',
+    )
+    expect(tokenCaption({ usedAtomic: '1500', budgetAtomic: '2500' }, 'row')).toBe(
+      '0.0015 of 0.0025\u00a0USDC · per day · refills in 3h',
+    )
+  })
+
+  it('pads whole and one-decimal amounts to two', () => {
+    expect(tokenCaption({ usedAtomic: '187500000', budgetAtomic: '250000000' })).toMatch(/^187\.50 of 250\.00 USDC used/)
+    expect(tokenCaption({ usedAtomic: '12500000', budgetAtomic: '250000000' })).toMatch(/^12\.50 of 250\.00 USDC used/)
+  })
+
+  it('used 0 reads 0.00, beside a four-decimal budget too', () => {
+    expect(tokenCaption({ usedAtomic: '0', budgetAtomic: '5000000' })).toMatch(/^0\.00 of 5\.00 USDC used/)
+    expect(tokenCaption({ usedAtomic: '0', budgetAtomic: '1239999' })).toMatch(/^0\.00 of 1\.2399 USDC used/)
+  })
+
+  it('the two figures of one caption decide their decimals each for itself', () => {
+    expect(tokenCaption({ usedAtomic: '1234500', budgetAtomic: '5000000' })).toMatch(/^1\.2345 of 5\.00 USDC used/)
+    expect(tokenCaption({ usedAtomic: '1000000', budgetAtomic: '1239999' })).toMatch(/^1\.00 of 1\.2399 USDC used/)
+  })
+
+  it('the used figure rounds UP and the budget rounds DOWN, from the same amount', () => {
+    // 1.234567 as a used figure is 1.2346; as the budget it is 1.2345.
+    expect(tokenCaption({ usedAtomic: '1234567', budgetAtomic: '5000000' })).toMatch(/^1\.2346 of 5\.00 USDC used/)
+    expect(tokenCaption({ usedAtomic: '0', budgetAtomic: '1234567' })).toMatch(/^0\.00 of 1\.2345 USDC used/)
+    // A used amount under the fourth decimal reads 0.0001, never zero or the floor string.
+    expect(tokenCaption({ usedAtomic: '1', budgetAtomic: '5000000' })).toMatch(/^0\.0001 of 5\.00 USDC used/)
+  })
+
+  it('the cap: used = budget = 1.239999 reads "1.2399 of 1.2399", never "1.24 of 1.2399"', () => {
+    const caption = tokenCaption({ usedAtomic: '1239999', budgetAtomic: '1239999' })
+    expect(caption).toBe('1.2399 of 1.2399 USDC used this period · refills in 3h')
+    expect(caption).not.toContain('1.24 of')
+    expect(tokenCaption({ usedAtomic: '1239999', budgetAtomic: '1239999' }, 'row')).toBe(
+      '1.2399 of 1.2399\u00a0USDC · per day · refills in 3h',
+    )
+  })
+
+  it('a budget that prints the floor string caps a non-zero used figure at the floor string', () => {
+    expect(tokenCaption({ usedAtomic: '1', budgetAtomic: '2' })).toMatch(/^<0\.0001 of <0\.0001 USDC used/)
+    expect(tokenCaption({ usedAtomic: '0', budgetAtomic: '2' })).toMatch(/^0\.00 of <0\.0001 USDC used/)
+  })
+
+  it('an 18-decimal token follows the same rule', () => {
+    expect(
+      tokenCaption({ symbol: 'ETH', token: 'ETH', usedAtomic: '1234567890000000', budgetAtomic: '1000000000000000000' }),
+    ).toMatch(/^0\.0013 of 1\.00 ETH used/)
+  })
+
+  it('an unknown symbol still divides by 18 (the fallback decimals are unchanged)', () => {
+    expect(
+      tokenCaption({ symbol: 'ZZZ', token: 'ZZZ', chainId: null, usedAtomic: '0', budgetAtomic: '1500000000000000000' }),
+    ).toMatch(/^0\.00 of 1\.50 ZZZ used/)
+    // A USDC-sized amount under an unknown symbol is far below the fourth
+    // decimal at 18: the floor string, where two cut decimals read "0.00".
+    expect(
+      tokenCaption({ symbol: 'ZZZ', token: 'ZZZ', chainId: null, usedAtomic: '0', budgetAtomic: '1000000' }),
+    ).toMatch(/^0\.00 of <0\.0001 ZZZ used/)
+  })
+
+  it('an amount the formatter cannot read keeps the string printed before this step', () => {
+    // An already-decimal string and a negative amount took `formatAllowanceAmount`'s
+    // own paths before, at two cut decimals; they still do.
+    expect(budgetReservedNote('5.129', 'USDC', { chainId: 8453 })).toBe('5.12 USDC reserved for task budgets')
+    expect(budgetReservedNote('-1500000', 'USDC', { chainId: 8453 })).toBe('-1.50 USDC reserved for task budgets')
+    expect(budgetNoteLine({ agentName: 'Helper', usedAtomic: 'n/a' }, 'USDC', { chainId: 8453 })).toBe(
+      'incl. n/a USDC by Helper',
+    )
+  })
+
+  it('"incl. X by …" is a spent figure: it rounds UP, with nothing to cap it', () => {
+    const note = (usedAtomic: string) => budgetNoteLine({ agentName: 'Helper', usedAtomic }, 'USDC', { chainId: 8453 })
+    expect(note('1239999')).toBe('incl. 1.24 USDC by Helper')
+    expect(note('1234001')).toBe('incl. 1.2341 USDC by Helper')
+    expect(note('1')).toBe('incl. 0.0001 USDC by Helper')
+    expect(note('12500000')).toBe('incl. 12.50 USDC by Helper')
+  })
+
+  it('the reserved note rounds DOWN and agrees with the cap a task-budget row prints', () => {
+    expect(budgetReservedNote('1239999', 'USDC', { chainId: 8453 })).toBe('1.2399 USDC reserved for task budgets')
+    expect(budgetReservedNote('250000000', 'USDC', { chainId: 8453 })).toBe('250.00 USDC reserved for task budgets')
+    expect(budgetReservedNote('50', 'USDC', { chainId: 8453 })).toBe('<0.0001 USDC reserved for task budgets')
+  })
+
+  it('currency mode is unchanged: the same amounts in fiat print as they did', () => {
+    const usd = { currency: 'USD' as const, perToken: 1 }
+    const caption = budgetCaption(row({ usedAtomic: '1239999', budgetAtomic: '1239999' }), { ...opts, rate: usd })
+    if (caption.kind !== 'meter') throw new Error('expected a meter')
+    expect(caption.caption).toBe('$1.24 of $1.24 used this period · refills in 3h')
+    expect(budgetNoteLine({ agentName: 'Helper', usedAtomic: '1239999' }, 'USDC', { chainId: 8453, rate: usd })).toBe(
+      'incl. $1.24 by Helper',
+    )
+    expect(budgetReservedNote('1239999', 'USDC', { chainId: 8453, rate: usd })).toBe('$1.24 reserved for task budgets')
+    // An amount fiat mode cannot parse falls to the two-decimal token figure, as before.
+    expect(budgetReservedNote('n/a', 'USDC', { chainId: 8453, rate: usd })).toBe('n/a reserved for task budgets')
+  })
+})

@@ -102,7 +102,7 @@ test.describe('edit budget modal visual regression (#3398)', () => {
     // The amount row: the input is prefilled with the budget's amount and the
     // token symbol rides INSIDE it as the suffix (`aria-hidden` — exactly one
     // exact-text "USDC" node in the dialog, the suffix; the intro sentence's
-    // "250 USDC per week" is a different node and not an exact match).
+    // "250.00 USDC per week" is a different node and not an exact match).
     const amountInput = dialog.getByLabel('Budget amount')
     await expect(amountInput).toBeVisible()
     await expect(amountInput).toHaveValue('250')

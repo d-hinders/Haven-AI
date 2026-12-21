@@ -33,7 +33,7 @@ describe('MerchantBudgetsList (#3331)', () => {
     render(<MerchantBudgetsList budgets={[row()]} />)
     const agentLink = screen.getByRole('link', { name: 'Research Agent' })
     expect(agentLink.getAttribute('href')).toBe('/agents/agent-1')
-    expect(screen.getByText('9 USDC left of 10 USDC this period')).toBeDefined()
+    expect(screen.getByText('9.00 USDC left of 10.00 USDC this period')).toBeDefined()
     expect(screen.getByText('Current')).toBeDefined()
   })
 
@@ -43,6 +43,20 @@ describe('MerchantBudgetsList (#3331)', () => {
     render(<MerchantBudgetsList budgets={[row({ token_address: '0x' + 'ee'.repeat(20) })]} />)
     expect(screen.getByText('9000000 left of 10000000 this period (unknown token)')).toBeDefined()
     expect(screen.queryByText(/tokens this period/)).toBeNull()
+  })
+
+  // #5195 step 1b: both figures round DOWN, at two decimals or four.
+  it('pads to two decimals, prints four when the amount needs them, and never rounds up', () => {
+    const { rerender } = render(
+      <MerchantBudgetsList budgets={[row({ remaining_atomic: '187500000', budget_atomic: '250000000' })]} />,
+    )
+    expect(screen.getByText('187.50 USDC left of 250.00 USDC this period')).toBeDefined()
+    rerender(<MerchantBudgetsList budgets={[row({ remaining_atomic: '1999999', budget_atomic: '1239999' })]} />)
+    expect(screen.getByText('1.9999 USDC left of 1.2399 USDC this period')).toBeDefined()
+    rerender(<MerchantBudgetsList budgets={[row({ remaining_atomic: '0', budget_atomic: '12500000' })]} />)
+    expect(screen.getByText('0.00 USDC left of 12.50 USDC this period')).toBeDefined()
+    rerender(<MerchantBudgetsList budgets={[row({ remaining_atomic: '99', budget_atomic: '10000000' })]} />)
+    expect(screen.getByText('<0.0001 USDC left of 10.00 USDC this period')).toBeDefined()
   })
 
   it('shows the #1319 provenance note only when remaining_is_from_chain is false', () => {

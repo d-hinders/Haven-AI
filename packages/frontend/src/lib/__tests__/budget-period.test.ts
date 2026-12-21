@@ -52,4 +52,15 @@ describe('describeBudgetGrant (#1394)', () => {
     // than rendering the atomic integer at the user.
     expect(describeBudgetGrant(usdc('25000000', 1440), null)).toBe('25.00 USDC per day')
   })
+
+  // #5195 step 1b: this is the connect flow's done sentence, an amount JUST
+  // SIGNED. It stays exact (owner decision 2026-12-21) and never passes
+  // through the rounded display formatter, which would read 1.2399 here.
+  it('EXACT, unchanged: an amount with six decimals is stated in full, in both forms', () => {
+    expect(describeBudgetGrant(usdc('1239999', 1440), BASE)).toBe('1.239999 USDC per day')
+    expect(describeBudgetGrant(usdc('1239999', 1440), BASE, { form: 'sentence' })).toBe('1.239999 USDC per day')
+    expect(describeBudgetGrant(usdc('1239999', 0), BASE, { form: 'sentence' })).toBe('1.239999 USDC in total')
+    expect(describeBudgetGrant(usdc('187500000', 1440), BASE)).toBe('187.50 USDC per day')
+    expect(describeBudgetGrant(usdc('1234000', 1440), BASE)).toBe('1.234 USDC per day')
+  })
 })

@@ -191,16 +191,16 @@ test.describe('agent detail at 390px (#2733)', () => {
 
     // ── 1. The active budget reads above the fold ──────────────────────────
     // The delegation fixture grants 250.00 USDC per week. The budget card's
-    // active row renders "250 USDC per week" as ONE element (BudgetRow formats
-    // via formatUnits — no trailing zeros), so a substring probe on the full row text is both the amount
+    // active row renders "250.00 USDC per week" as ONE element (BudgetRow prints
+    // the budget figure at two decimals or four, #5195 step 1b), so a substring probe on the full row text is both the amount
     // and the period claim: if that row starts above 844px, both read without
     // scrolling.
     const fold = await foldY(page)
     const budgetRowBox = await page
-      .getByText('250 USDC per week')
+      .getByText('250.00 USDC per week')
       .first()
       .boundingBox()
-    expect(budgetRowBox, 'the active budget row "250 USDC per week" rendered').not.toBeNull()
+    expect(budgetRowBox, 'the active budget row "250.00 USDC per week" rendered').not.toBeNull()
     expect(
       budgetRowBox!.y,
       `active budget row starts at y=${budgetRowBox!.y} — the budget amount and ` +

@@ -587,6 +587,81 @@ describe('useAgentConnectionSetup — rail awareness without rendering the modal
     expect(result.current.manualCredentialAcknowledged).toBe(true)
     expect(result.current.connectView).toEqual({ kind: 'delegation_approval', agentId: 'agent-1' })
   })
+
+  it('EXACT, unchanged: the credential prompt handed to the agent states each budget in full (#5195 step 1b)', async () => {
+    // The #2472/#2475 wiring: registering with connector_version
+    // 'browser-manual-fallback' is what the backend turns into
+    // install_status.manual_credential_fallback — the marker that lets this
+    // path reach the same owner-signed budget approval as every other.
+    mockUseAgentConnectionSetupStatus.mockReturnValue({
+      data: connectedSetupStatus({
+        install_status: {
+          ...CONFIGURED_INSTALL,
+          hosted_mcp_configured: false,
+          local_signer_configured: false,
+          local_mcp_configured: false,
+          local_mcp_acknowledged: false,
+          manual_credential_fallback: true,
+        },
+      }),
+      loading: false,
+      error: null,
+      refetch: vi.fn(),
+    })
+    mockApiPost.mockImplementation(async (path: string) => {
+      if (path === '/agent-connection-setups/resolve') {
+        return {
+          agent: { name: 'Research Agent', description: null },
+          haven_wallet: {
+            id: SAFE.id,
+            name: SAFE.name,
+            address: SAFE.account_address,
+            chain_id: 100,
+            network: 'Gnosis',
+          },
+          agent_budget: [
+            { token_address: '0x' + 'aa'.repeat(20), token_symbol: 'USDC', allowance_amount: '1239999', reset_period_min: 1440 },
+            { token_address: '0x' + 'aa'.repeat(20), token_symbol: 'USDC', allowance_amount: '250000000', reset_period_min: 10080 },
+          ],
+          challenge: { id: 'challenge-1', message: 'Sign to prove control of this delegate address' },
+          hosted_mcp_url: 'https://mcp.haven.example',
+        }
+      }
+      if (path === '/agent-connection-setups/register') {
+        return {
+          setup_id: 'setup-1',
+          agent_id: 'agent-1',
+          status: 'connected_local',
+          delegate_address: '0x3333333333333333333333333333333333333333',
+          hosted_mcp_url: 'https://mcp.haven.example',
+        }
+      }
+      return {
+        setup_id: 'setup-1',
+        status: 'awaiting_connection',
+        setup_token: 'hv_setup_abc',
+        expires_at: '2099-01-01T00:00:00.000Z',
+        connector_command: 'npx -y @haven_ai/connect@latest --setup hv_setup_abc',
+        setup_prompt: 'prompt',
+      }
+    })
+    const { result } = renderFlow()
+
+    await act(async () => {
+      await result.current.handleCreateSetup()
+    })
+    await act(async () => {
+      await result.current.handleCreateManualCredential()
+    })
+
+    // The prompt is read by an agent, not shown as a budget line: the amounts
+    // are the allowance helper's exact strings, never the rounded display
+    // figures (which would read 1.2399 and pad nothing differently here).
+    const prompt = result.current.manualCredential?.prompt ?? ''
+    expect(prompt).toContain('1.239999 USDC per day')
+    expect(prompt).toContain('250.00 USDC per week')
+    expect(prompt).not.toContain('1.2399 USDC')
+  })
 })
 
 describe('manual credential prompt leak guidance (#3722)', () => {

@@ -384,7 +384,7 @@ describe('EditBudgetModal (#3166) — outcomes', () => {
     await waitFor(() => expect(screen.getByText(/New budget is live — one step left/)).toBeInTheDocument())
     // #3933: the replaced budget no longer has a row with a Stop beside it —
     // the screen names it, says what it can still do, and offers the Stop.
-    expect(screen.getByText(/The previous 5 USDC per day budget can still be spent outside Haven until it is stopped/)).toBeInTheDocument()
+    expect(screen.getByText(/The previous 5\.00 USDC per day budget can still be spent outside Haven until it is stopped/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Stop old budget' })).toBeInTheDocument()
     // The new budget IS live — the card must refresh (#1090).
     expect(onBudgetChange).toHaveBeenCalled()
@@ -871,5 +871,78 @@ describe('EditBudgetModal (#4350) — the end date', () => {
     expect(options).toContain('180 days')
     expect(options).toContain('365 days')
     expect(select.value).toBe('keep')
+  })
+})
+
+// #5195 step 1b: the two lines that NAME the existing budget round down at
+// two decimals or four. The opening amount (a prefill) and the review step's
+// old and new amounts (about to be signed) stay exact.
+describe('EditBudgetModal budget figures (#5195 step 1b)', () => {
+  const editingLine = () => screen.getByText(/^Editing the /).textContent ?? ''
+
+  it.each([
+    ['250000000', '250.00'],
+    ['187500000', '187.50'],
+    ['1239999', '1.2399'],
+    ['99', '<0.0001'],
+  ])('"Editing the X budget" rounds down: %s → %s', (atomic, figure) => {
+    renderModal({ budget: budget({ budget_atomic: atomic }) })
+    expect(editingLine()).toContain(`Editing the ${figure} USDC per day budget`)
+  })
+
+  it('EXACT, unchanged: the opening amount is the stored amount digit for digit', () => {
+    for (const [atomic, exact] of [
+      ['1239999', '1.239999'],
+      ['250000000', '250'],
+      ['187500000', '187.5'],
+    ] as const) {
+      const { unmount } = render(
+        <EditBudgetModal open onClose={vi.fn()} agentId="agent-1" chainId={84532} tokens={PROPS.tokens} budget={budget({ budget_atomic: atomic })} />,
+      )
+      expect(screen.getByLabelText('Budget amount')).toHaveValue(exact)
+      unmount()
+    }
+  })
+
+  it('EXACT, unchanged: a prefill handed in opens with its own amount, digit for digit', () => {
+    renderModal({ prefill: { budgetAtomic: '2239999', periodSeconds: 86_400 } })
+    expect(screen.getByLabelText('Budget amount')).toHaveValue('2.239999')
+  })
+
+  it('EXACT, unchanged: the review step shows the old and the new amount in full', () => {
+    renderModal({ budget: budget({ budget_atomic: '1239999' }) })
+    fireEvent.change(screen.getByLabelText('Budget amount'), { target: { value: '2.239999' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Review changes' }))
+    const now = screen.getByText('Now').nextElementSibling?.textContent ?? ''
+    const after = screen.getByText('After you approve').nextElementSibling?.textContent ?? ''
+    expect(now.startsWith('1.239999 USDC per day · ')).toBe(true)
+    expect(after.startsWith('2.239999 USDC per day · ')).toBe(true)
+  })
+
+  it('EXACT, unchanged: the review step does not pad a whole amount', () => {
+    renderModal({ budget: budget({ budget_atomic: '250000000' }) })
+    fireEvent.change(screen.getByLabelText('Budget amount'), { target: { value: '187.5' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Review changes' }))
+    expect((screen.getByText('Now').nextElementSibling?.textContent ?? '').startsWith('250 USDC per day · ')).toBe(true)
+    expect((screen.getByText('After you approve').nextElementSibling?.textContent ?? '').startsWith('187.5 USDC per day · ')).toBe(true)
+  })
+
+  it('the previous-budget phrase on the unfinished-stop screen rounds down', async () => {
+    renderModal({ budget: budget({ budget_atomic: '1239999' }) })
+    mockEditBudget.mockResolvedValue({ ok: false, reason: 'revoke_unfinished', newDelegationHash: '0x' + 'be'.repeat(32) })
+    fireEvent.change(screen.getByLabelText('Budget amount'), { target: { value: '10' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Review changes' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Approve new budget' }))
+    expect(
+      await screen.findByText(/The previous 1\.2399 USDC per day budget can still be spent outside Haven until it is stopped/),
+    ).toBeInTheDocument()
+  })
+
+  it('fallback unchanged: an unknown token still divides by 18 on the "Editing the" line', () => {
+    // No token: the line divided by the default 18 before and still does. A
+    // USDC-sized amount is far under the fourth decimal there, so it reads
+    // the floor string where it used to read its exact 18-decimal digits.
+    renderModal({ tokens: [], budget: budget({ budget_atomic: '1500000000000000000' }) })
+    expect(editingLine()).toMatch(/^Editing the 1\.50\s+per day budget/)
   })
 })

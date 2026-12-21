@@ -11,7 +11,9 @@
  *
  * Sums are in TOKEN units when every budget shares one token (the mockup's
  * "27.01 USDC"), because that is what the user set and no conversion can
- * round it; mixed-token accounts are summed in the display currency through
+ * round it. The sum is taken in ATOMIC units and printed by the one token
+ * formatter, rounded down like every budget figure (#5195 step 1b: two
+ * decimals, or four; 1.999999 reads `1.9999`, never `2.00`). Mixed-token accounts are summed in the display currency through
  * the #3803 spot rates (the agent rows beside it read in their own token
  * since #4165, so this line is the only converted figure). A missing rate
  * never produces a guessed figure — the line falls back to the count.
@@ -19,13 +21,32 @@
 import type { DashboardAgent } from '@/components/haven'
 import { hasPositiveCap } from '@/lib/dashboard-attention'
 import { budgetPeriodLabel } from '@/lib/budget-period'
-import { formatFiat } from '@/lib/format'
+import { formatFiatDisplay } from '@/lib/format'
+import { budgetFigure } from '@/lib/budget-figure'
 import type { DisplayCurrency } from '@/lib/account-holdings'
 import { shouldMarkApprox, tokenPeg } from '@haven_ai/core'
 
-/** `27.01` — a token-unit figure, up to two fraction digits, no separators. */
-function formatTokenUnits(value: number): string {
-  return value.toFixed(2)
+/**
+ * `27.01` · `1.9999` — the same-token total: the caps summed in atomic units
+ * and rounded DOWN by the token formatter, no separators. A cap that is not a
+ * whole number of atomic units, or decimals the formatter cannot read, keeps
+ * the figure this line printed before #5195 step 1b (a float sum at two
+ * decimals).
+ */
+function tokenTotalText(budgets: readonly { budgetAtomic: string; decimals: number }[]): string {
+  const decimals = budgets[0].decimals
+  let atomicTotal: bigint | null = 0n
+  for (const budget of budgets) {
+    if (!/^\d+$/.test(budget.budgetAtomic)) {
+      atomicTotal = null
+      break
+    }
+    atomicTotal += BigInt(budget.budgetAtomic)
+  }
+  const text = atomicTotal === null ? null : budgetFigure('budget', { atomic: atomicTotal, decimals })
+  if (text !== null) return text
+  const floatTotal = budgets.reduce((sum, budget) => sum + Number(budget.budgetAtomic), 0)
+  return (floatTotal / 10 ** decimals).toFixed(2)
 }
 
 function agentCountWord(count: number): string {
@@ -69,9 +90,7 @@ export function agentSpendSummaryLine(
     budgets.every((budget) => budget.tokenSymbol === budgets[0].tokenSymbol) &&
     budgets.every((budget) => budget.decimals === budgets[0].decimals)
   if (sameToken) {
-    const atomicTotal = budgets.reduce((sum, budget) => sum + Number(budget.budgetAtomic), 0)
-    const total = atomicTotal / 10 ** budgets[0].decimals
-    return `${base} can spend up to ${formatTokenUnits(total)} ${budgets[0].tokenSymbol} ${periodWord} from this account.`
+    return `${base} can spend up to ${tokenTotalText(budgets)} ${budgets[0].tokenSymbol} ${periodWord} from this account.`
   }
 
   // Mixed tokens: sum in the display currency through the #3803 spot rates.
@@ -95,7 +114,9 @@ export function agentSpendSummaryLine(
   // a floating token (each Haven chain has exactly one USD-pegged token in
   // the registry, so the other budget is the float), and this is a converted
   // TOTAL — so the line carries the mark wherever the conversion changes the
-  // number. `shouldMarkApprox` decides, never a hand-rolled rule here.
+  // number. `shouldMarkApprox` decides, never a hand-rolled rule here. The
+  // figure is a converted one, so it prints on the booked rule
+  // (`formatFiatDisplay`: nearest; four decimals only under half a cent).
   const approx = budgets.some((budget) =>
     shouldMarkApprox({
       repriced: true,
@@ -105,5 +126,5 @@ export function agentSpendSummaryLine(
       kind: 'total',
     }),
   )
-  return `${base} can spend up to ${approx ? '≈' : ''}${formatFiat(fiatTotal, currency)} ${periodWord} from this account.`
+  return `${base} can spend up to ${approx ? '≈' : ''}${formatFiatDisplay(fiatTotal, currency)} ${periodWord} from this account.`
 }

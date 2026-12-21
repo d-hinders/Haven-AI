@@ -13,9 +13,10 @@
  */
 
 import { useEffect, useMemo, useState } from 'react'
-import { formatUnits, isAddress } from 'viem'
+import { isAddress } from 'viem'
 import { useAgents } from '@/hooks/useAgents'
 import { budgetPeriodWords } from '@/lib/budget-caption'
+import { budgetFigureAtomic } from '@/lib/budget-figure'
 import { issueSubBudget, type IssueSubBudgetResponse } from '@/hooks/useSubBudgets'
 import type { DelegationBudget } from '@/hooks/useDelegationBudget'
 import {
@@ -60,7 +61,7 @@ function describeBudget(b: DelegationBudget, tokens: TokenOption[]): string {
   const t = tokens.find((x) => x.address.toLowerCase() === b.token_address.toLowerCase())
   let amount = b.budget_atomic
   try {
-    amount = formatUnits(BigInt(b.budget_atomic), t?.decimals ?? 6)
+    amount = budgetFigureAtomic('budget', b.budget_atomic, t?.decimals ?? 6)
   } catch {
     // keep the raw amount
   }
@@ -153,7 +154,7 @@ export default function IssueSubBudgetModal({ open, onClose, agentId, budgets, t
 
   const parentAmount = (() => {
     try {
-      return formatUnits(BigInt(budget.budget_atomic), decimals)
+      return budgetFigureAtomic('budget', budget.budget_atomic, decimals)
     } catch {
       return budget.budget_atomic
     }

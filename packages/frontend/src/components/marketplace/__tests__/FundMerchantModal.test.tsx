@@ -283,6 +283,35 @@ describe('FundMerchantModal (#3331)', () => {
     expect(screen.getByText(/replaces this agent's current budget to the same address/)).toBeDefined()
   })
 
+  // #5195 step 1b: both amounts on the review step stay exact. The new one is
+  // about to be signed; the replaced one beside it is named exactly, like the
+  // old amount on the Edit review step (owner decision 2026-12-21).
+  it('EXACT, unchanged: the review amount and the replaced-budget amount beside it are stated in full', async () => {
+    mockBudgets.mockReturnValue([
+      budget({ merchant_id: null, recipient_address: PAY_TO, token_address: USDC_SEPOLIA, budget_atomic: '1239999' }),
+    ])
+    render(<FundMerchantModal {...PROPS} />)
+    fireEvent.change(screen.getByLabelText('Budget amount'), { target: { value: '2.239999' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Review' }))
+    await waitFor(() => expect(screen.getByText(/replaces this agent's current budget to the same address/)).toBeDefined())
+    expect(screen.getByText(/^2\.239999 USDC per month/)).toBeDefined()
+    const replaced = screen.getByText(/replaces this agent's current budget to the same address/).nextElementSibling
+    expect(replaced?.textContent).toMatch(/^1\.239999 USDC /)
+  })
+
+  it('EXACT, unchanged: a whole replaced-budget amount is not padded', async () => {
+    mockBudgets.mockReturnValue([
+      budget({ merchant_id: null, recipient_address: PAY_TO, token_address: USDC_SEPOLIA, budget_atomic: '250000000' }),
+    ])
+    render(<FundMerchantModal {...PROPS} />)
+    fireEvent.change(screen.getByLabelText('Budget amount'), { target: { value: '5' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Review' }))
+    await waitFor(() => expect(screen.getByText(/replaces this agent's current budget to the same address/)).toBeDefined())
+    expect(screen.getByText(/^5 USDC per month/)).toBeDefined()
+    const replaced = screen.getByText(/replaces this agent's current budget to the same address/).nextElementSibling
+    expect(replaced?.textContent).toMatch(/^250 USDC /)
+  })
+
   it('review step: warns with merchant-specific copy when the agent already has a budget locked to THIS merchant', async () => {
     mockBudgets.mockReturnValue([budget({ merchant_id: merchant.id, recipient_address: PAY_TO, token_address: USDC_SEPOLIA })])
     render(<FundMerchantModal {...PROPS} />)
@@ -820,7 +849,7 @@ describe('FundMerchantModal — occupied slot routes to the edit flow (#3933)', 
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Edit current budget' }))
     const dialog = await screen.findByRole('dialog', { name: 'Edit budget' })
-    expect(within(dialog).getByText(/Editing the 7 USDC per day budget/)).toBeDefined()
+    expect(within(dialog).getByText(/Editing the 7\.00 USDC per day budget/)).toBeDefined()
   })
 
   it('server fallback with the list not caught up offers a reload, not a dead end', async () => {

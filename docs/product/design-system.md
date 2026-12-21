@@ -1611,12 +1611,18 @@ what its figure is and the direction follows:
   rounded up would exceed the budget rounded down, the used figure prints the
   budget's own string. A budget that prints `<0.0001` caps a non-zero used
   figure at `<0.0001` (`0.0001` would read higher); a used amount of zero
-  reads `0.00`. The cap corrects rounding only (Antonio, 2026-12-21): a used
-  amount truly above its budget, as after a budget is lowered mid-period,
-  prints as it is (`3.00 of 2.00`), so an overspend is never hidden.
-- **The reserved note rounds down.** "X reserved for task budgets" is a sum of
-  the caps the task-budget rows beside it print, and agrees with them
-  ("up to 1.2399 USDC" beside "1.2399 USDC reserved for task budgets").
+  reads `0.00`. The cap corrects rounding only (Antonio, 2026-12-21): it
+  applies only when the exact used amount is not above the exact budget, so a
+  used amount truly above its budget, as after a budget is lowered
+  mid-period, prints as it is (`3.00 of 2.00`, and `1.24 of 1.2399` for an
+  excess under 0.0001): an overspend is never hidden.
+- **The reserved note rounds down.** "X reserved for task budgets" is the
+  exact sum of the task-budget caps, rounded down, so it never reads above
+  them. With one task budget it reads that row's own figure ("up to 1.2399
+  USDC" beside "1.2399 USDC reserved for task budgets"); with several it can
+  differ from the rows' printed figures added up by a few ten-thousandths,
+  because each row rounds on its own (two caps of 1.23995 print 1.2399 each,
+  and the note 2.4799).
 - **The residual on an old signing address** in the replace-key dialog is a
   balance: down.
 - The budget caption's currency mode (a caller-supplied rate) is unchanged,

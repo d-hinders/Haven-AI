@@ -7,8 +7,8 @@
  *
  * - a BUDGET, a cap, what is LEFT, a RESERVED sum, an "AT LEAST … spent"
  *   floor: rounded DOWN (`budgetFigure`). None of them may read higher than
- *   it is: a reserved sum agrees with the caps the rows beside it print, and
- *   "at least" stays true. A non-zero amount that rounds down to nothing
+ *   it is: a reserved sum never reads above the caps it adds up, and "at
+ *   least" stays true. A non-zero amount that rounds down to nothing
  *   reads `<0.0001`;
  * - what is USED or SPENT of a budget: rounded UP (`usedFigure`), so no line
  *   shows more room than there is, and CAPPED at the budget printed beside
@@ -55,11 +55,10 @@ export function budgetFigure(_kind: DownFigure, amount: TokenAmountInput): strin
  *   amount at that same floor string, since `0.0001` would read higher than
  *   `<0.0001`; a used amount of zero still reads `0.00`;
  * - the cap corrects rounding only (owner decision, Antonio, 2026-12-21): it
- *   applies when the used amount rounded up is not above the budget rounded
- *   up, which every used amount not above its budget satisfies. A used
- *   amount truly above its budget (a budget lowered mid-period)
- *   prints as it is, `3.00 of 2.00`, so an overspend is never hidden. An
- *   excess smaller than 0.0001 cannot show at four decimals either way.
+ *   applies only when the EXACT used amount is not above the exact budget. A
+ *   used amount truly above its budget (a budget lowered mid-period) prints
+ *   as it is, `3.00 of 2.00`, however small the excess, so an overspend is
+ *   never hidden: used 1.23999 of 1.23991 reads `1.24 of 1.2399`.
  *
  * A budget the formatter cannot read caps nothing.
  */
@@ -68,15 +67,36 @@ export function usedFigure(used: TokenAmountInput, printedBudget: TokenAmountInp
   if (usedUnits === null) return null
   if (printedBudget !== null) {
     const budgetUnits = tokenAmountUnits(printedBudget, 'down')
-    // Rounding only: a used amount not above its budget never rounds up past
-    // the budget rounded up, so the two ceilings agree. Truly above it, the
-    // used ceiling is higher and the figure prints as it is.
-    const budgetUpUnits = tokenAmountUnits(printedBudget, 'up')
-    if (budgetUnits !== null && budgetUpUnits !== null && usedUnits > budgetUnits && usedUnits <= budgetUpUnits) {
+    // Rounding only: the cap applies when the exact amounts say used is not
+    // above the budget, never on the rounded figures alone.
+    if (budgetUnits !== null && usedUnits > budgetUnits && exactAtMost(used, printedBudget)) {
       return formatTokenAmount(printedBudget, 'down')
     }
   }
   return formatTokenAmount(used, 'up')
+}
+
+/** An amount as an exact fraction: `numerator / 10^decimals`. */
+function exactOf(amount: TokenAmountInput): { numerator: bigint; decimals: number } | null {
+  if (typeof amount === 'string') {
+    const match = /^(\d+)(?:\.(\d*))?$/.exec(amount)
+    if (!match) return null
+    const frac = match[2] ?? ''
+    return { numerator: BigInt(match[1] + frac), decimals: frac.length }
+  }
+  const { atomic, decimals } = amount
+  if (!Number.isInteger(decimals) || decimals < 0) return null
+  if (typeof atomic === 'bigint') return atomic < 0n ? null : { numerator: atomic, decimals }
+  return /^\d+$/.test(atomic) ? { numerator: BigInt(atomic), decimals } : null
+}
+
+/** True when `a <= b` exactly; false when either cannot be read. */
+function exactAtMost(a: TokenAmountInput, b: TokenAmountInput): boolean {
+  const x = exactOf(a)
+  const y = exactOf(b)
+  if (!x || !y) return false
+  const d = Math.max(x.decimals, y.decimals)
+  return x.numerator * 10n ** BigInt(d - x.decimals) <= y.numerator * 10n ** BigInt(d - y.decimals)
 }
 
 /**

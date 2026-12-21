@@ -879,8 +879,8 @@ rule). `?grant=` keeps working alongside `?tab=`. Sections, in order:
    re-key's dormant steady grant) shows when it starts. Quiet note lines
    under the caption come from the helper too: "incl. … by {agent}" for
    sub-agents that spent (rounded up) and "… reserved for task budgets"
-   (rounded down, so it agrees with the "up to …" caps of the task-budget
-   rows). The row's own title reads its budget at two decimals or four
+   (the exact sum of the task-budget caps rounded down, so it never reads
+   above them). The row's own title reads its budget at two decimals or four
    ("250.00 USDC per week"), and the Stop confirm names the budget with that
    same string. A paused agent
    greys the meters and adds the shared pause line under each caption

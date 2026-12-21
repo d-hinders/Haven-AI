@@ -85,9 +85,14 @@ describe('usedFigure: rounds UP, capped at the budget printed beside it', () => 
     expect(usedFigure(usdc('3000000'), usdc('2000000'))).toBe('3.00')
     expect(usedFigure(usdc('1240100'), usdc('1239999'))).toBe('1.2401')
     expect(usedFigure(usdc('1'), usdc('0'))).toBe('0.0001')
-    // Above by less than 0.0001 inside one four-decimal step: the excess
-    // cannot show, and the rounding is what is corrected.
-    expect(usedFigure(usdc('1239999'), usdc('1239950'))).toBe('1.2399')
+    // Above by less than 0.0001, inside one four-decimal step: still above,
+    // so it still shows. Only a used amount not above its budget is capped.
+    expect(usedFigure(usdc('1239999'), usdc('1239910'))).toBe('1.24')
+    expect(usedFigure(usdc('1239910'), usdc('1239900'))).toBe('1.24')
+    expect(usedFigure(usdc('1239910'), usdc('1239999'))).toBe('1.2399')
+    // Exact across precisions: a decimal-string budget beside an atomic used.
+    expect(usedFigure({ atomic: '1239999', decimals: 6 }, '1.239999')).toBe('1.2399')
+    expect(usedFigure({ atomic: '1240000', decimals: 6 }, '1.239999')).toBe('1.24')
   })
 
   it('a budget the formatter cannot read caps nothing', () => {
@@ -116,8 +121,8 @@ describe('usedFigure: rounds UP, capped at the budget printed beside it', () => 
       if (used <= budget) {
         // Within the budget at four decimals: never printed above it.
         expect(usedUnits <= budgetUnits).toBe(true)
-      } else if (tokenAmountUnits(usdc(used), 'up')! > tokenAmountUnits(usdc(budget), 'up')!) {
-        // Truly above it by enough to show: printed above it, never capped.
+      } else {
+        // Truly above it, by however little: printed above it, never capped.
         expect(usedUnits > budgetUnits).toBe(true)
       }
       // And when the amount fits under the printed budget it is never understated.

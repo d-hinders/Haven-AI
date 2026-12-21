@@ -95,9 +95,11 @@ left open:
    so no line shows more room than there is.
 5. **Capped at the budget.** A used figure never prints higher than the budget
    printed beside it: used = budget = 1.239999 reads `1.2399 of 1.2399 USDC
-   used`, not `1.24 of 1.2399`. The cap corrects rounding only (Antonio, 2026-12-21, at step 1b): a used
-   amount truly above its budget, as after a budget is lowered mid-period,
-   prints as it is (`3.00 of 2.00`), so an overspend is never hidden.
+   used`, not `1.24 of 1.2399`. The cap corrects rounding only (Antonio,
+   2026-12-21, at step 1b): it applies only when the exact used amount is not
+   above the exact budget, so a used amount truly above its budget, as after a
+   budget is lowered mid-period, prints as it is (`3.00 of 2.00`): an
+   overspend is never hidden.
 6. **Just signed is exact.** The connect flow's done sentence ("… can now spend
    up to X …") shows the exact amount, as the approval step before it does.
 7. **Naming an existing budget at a signature.** The Stop-budget confirm reads

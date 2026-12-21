@@ -15,6 +15,7 @@
 import { shouldMarkApprox, tokenPeg, type ApiSchema } from '@haven_ai/core'
 import { formatAnalyticsDay, formatAnalyticsTick, unknownRecipientShortAddress } from '@/lib/analytics-format'
 import { currencyLocale, formatClockTime, formatFiatAt, formatFiatDisplay, isSubCent } from '@/lib/format'
+import { formatTokenAmount } from '@/lib/token-amount'
 import { samePeriod, type ListState, type PeriodValue } from '@/components/ui/list-url-codec'
 import type { StackedBarDay } from '@/components/ui/StackedBarChart'
 import type { BreakdownLine } from '@/components/sales/SalesBreakdownCard'
@@ -165,18 +166,24 @@ export function salesApprox(money: SalesMoney, kind: 'total' | 'detail' | 'row')
   )
 }
 
-/** USDC in words: two decimals, four when the amount needs them (the one rule, #5193). */
+/**
+ * USDC in words: two decimals, four when the amount needs them (the one rule,
+ * #5193), ROUNDED DOWN to four from the atomic amount (#5195): `1999999` reads
+ * `1.9999 USDC`, never `2.0000 USDC`.
+ */
 export function usdcText(raw: string): string {
-  return tokenText(usdcOf(raw))
+  return tokenAtomicText(atomicOf(raw))
 }
 
 /**
- * A figure in USDC as text: two decimals, or four when the amount needs them
- * (the one rule, #5193), and "<0.0001 USDC" under the smallest figure four
- * decimals can show (the same floor `formatFiatDisplay` states in dollars).
+ * A figure in USDC as text, by the token rule (`formatTokenAmount`, #5195):
+ * two decimals, or four when the amount rounded DOWN to four is not a whole
+ * cent, and "<0.0001 USDC" for any non-zero amount under 0.0001. The float is
+ * converted to its atomic amount first, so the rounding is integer
+ * arithmetic.
  */
 export function tokenText(human: number): string {
-  return tokenTextAt(human, atomicNeedsFourDecimals(atomicOfHuman(human), null) ? 4 : 2)
+  return tokenAtomicText(atomicOf(atomicOfHuman(human)))
 }
 
 /** A figure in USDC, converted to the display currency when there is a rate. */
@@ -245,9 +252,6 @@ const USDC_CENT_ATOMIC = 10n ** BigInt(USDC_DECIMALS - 2)
 /** Four decimals of USDC in atomic units — the finest figure the rule prints. */
 const USDC_FOURTH_ATOMIC = 10n ** BigInt(USDC_DECIMALS - 4)
 
-/** Half of `USDC_FOURTH_ATOMIC` — 0.00005 USDC, the floor below which a figure reads "<0.0001". */
-const USDC_FLOOR_ATOMIC = USDC_FOURTH_ATOMIC / 2n
-
 /** An atomic amount as a bigint; a malformed string reads as zero. */
 function atomicOf(raw: string): bigint {
   try {
@@ -276,8 +280,9 @@ function atomicOfHuman(human: number): string {
  * - converted ("≈"): four only when the sub-cent remainder, converted, is
  *   under half a cent (`isSubCent`), so a figure struck at today's rate never
  *   claims precision it lacks (#5088's rule, kept);
- * - a non-zero amount under 0.00005 needs four: it reads the floor string,
- *   never `$0.00`.
+ * - a non-zero amount under 0.0001 needs four (#5195): rounded down it would
+ *   be nothing, so it reads the floor string (or, converted, its own
+ *   magnitude), never `$0.00`.
  *
  * `rate` is the display rate (`salesRate`): null or 1 means the figure is
  * struck in USDC itself.
@@ -286,7 +291,7 @@ function atomicNeedsFourDecimals(raw: string, rate: number | null): boolean {
   const value = atomicOf(raw)
   const magnitude = value < 0n ? -value : value
   if (magnitude === 0n) return false
-  if (magnitude < USDC_FLOOR_ATOMIC) return true
+  if (magnitude < USDC_FOURTH_ATOMIC) return true
   // Round DOWN to four decimals, on the magnitude.
   const rounded = (magnitude / USDC_FOURTH_ATOMIC) * USDC_FOURTH_ATOMIC
   const remainder = rounded % USDC_CENT_ATOMIC
@@ -298,9 +303,11 @@ function atomicNeedsFourDecimals(raw: string, rate: number | null): boolean {
 /**
  * The one precision decision, for ONE atomic amount or for a SET of them (a
  * table's column): four when any of them needs four, so the column's decimal
- * points line up; two otherwise. Every surface that knows the exact amount
- * asks this — `salesAmountText`, `salesSumAmountText`, `tokenText` and the
- * breakdown card's Revenue column.
+ * points line up; two otherwise. `salesAmountText`, `salesNumberText`,
+ * `salesSumAmountText` (through `salesAmountText`) and the breakdown card's
+ * Revenue column (`salesColumnTexts`) ask this. `tokenText` and `usdcText`
+ * do not: a per-value USDC figure is decided by the token formatter
+ * (`formatTokenAmount`, #5195), which gives the same answer in token mode.
  */
 export function amountDecimals(raw: string | readonly string[], money: SalesMoney): AmountDecimals {
   const raws = typeof raw === 'string' ? [raw] : raw
@@ -308,25 +315,57 @@ export function amountDecimals(raw: string | readonly string[], money: SalesMone
   return raws.some((value) => atomicNeedsFourDecimals(value, rate)) ? 4 : 2
 }
 
-/** A figure in USDC at an explicit decimal count, with the "<0.0001" floor. */
+/**
+ * An atomic USDC amount as token text (#5195): the magnitude through the one
+ * token formatter, rounded DOWN, grouped as Sales groups (`1,234.50 USDC`),
+ * with the sign placed here. `columnDecimals` is a column's answer from
+ * `amountDecimals`; it can only raise precision.
+ */
+function tokenAtomicText(value: bigint, columnDecimals?: AmountDecimals): string {
+  const magnitude = value < 0n ? -value : value
+  const text = formatTokenAmount({ atomic: magnitude, decimals: USDC_DECIMALS }, 'down', {
+    grouping: true,
+    columnDecimals,
+  })
+  return `${value < 0n ? '-' : ''}${text} USDC`
+}
+
+/**
+ * The average sale's USDC-mode figure only (`displayAmountText`): a quotient,
+ * not a held amount, at an explicit decimal count and rounded to nearest as
+ * before #5195. Every other token figure reads `tokenAtomicText`.
+ */
 function tokenTextAt(human: number, digits: AmountDecimals): string {
   if (human !== 0 && Math.abs(human) < 0.00005) return `${human < 0 ? '-' : ''}<0.0001 USDC`
   return `${new Intl.NumberFormat('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(human)} USDC`
 }
 
+/**
+ * Any magnitude under `formatFiatAt`'s floor (0.00005): handed to it, the
+ * answer is the floor string in the currency's own format (`<$0.0001`).
+ */
+const FIAT_FLOOR_PROBE = 0.00001
+
 /** A figure at an explicit decimal count, in the display currency's mode. */
 function amountTextAt(raw: string, money: SalesMoney, digits: AmountDecimals): string {
   const value = atomicOf(raw)
+  const rate = salesRate(money)
+  if (rate === null) return tokenAtomicText(value, digits)
+  const sign = value < 0n ? -1 : 1
   const magnitude = value < 0n ? -value : value
+  if (magnitude !== 0n && magnitude < USDC_FOURTH_ATOMIC) {
+    // Under 0.0001 USDC (#5195): rounded down it would be nothing. At the
+    // peg the figure IS the token amount, so it reads the floor string for
+    // the whole range (0.00006 is not `$0.0001`, which would read higher
+    // than it is). Converted, it keeps its own magnitude at today's rate
+    // (60 atomic at 10.5 reads `0,0006 kr`), never `0,00 kr`.
+    const own = rate === 1 ? FIAT_FLOOR_PROBE : (Number(magnitude) / 10 ** USDC_DECIMALS) * rate
+    return formatFiatAt(sign * own, money.currency, 4)
+  }
   // Round DOWN to four decimals (owner decision 2026-12-10): a figure never
   // reads higher than it is, and the decision above judged this same amount.
-  // A figure under the floor keeps its own magnitude, so it still reads the
-  // floor string rather than 0.00.
-  const shown = magnitude < USDC_FLOOR_ATOMIC ? magnitude : (magnitude / USDC_FOURTH_ATOMIC) * USDC_FOURTH_ATOMIC
-  const human = Number(shown) / 10 ** USDC_DECIMALS
-  const signed = value < 0n ? -human : human
-  const fiat = salesFiatAmount(signed, money)
-  return fiat === null ? tokenTextAt(signed, digits) : formatFiatAt(fiat, money.currency, digits)
+  const shown = (magnitude / USDC_FOURTH_ATOMIC) * USDC_FOURTH_ATOMIC
+  return formatFiatAt(sign * (Number(shown) / 10 ** USDC_DECIMALS) * rate, money.currency, digits)
 }
 
 /** The 2026-10-22 rule: two decimals, four under half a cent (`formatFiatDisplay`). */
@@ -387,8 +426,8 @@ export function salesRevenueTile(
   const text = salesSumText(raw, money)
   if (salesRate(money) !== null || !text.endsWith(' USDC')) return { value: text, valueSize: 'default' }
   const value = text.slice(0, -' USDC'.length)
-  // The PRINTED figure's integer digits, not the raw amount: 999.99995 USDC
-  // prints as "1,000.0000", a four-digit figure.
+  // The PRINTED figure's integer digits, not the raw amount. The figure is
+  // rounded down, so 999.99995 USDC prints as "999.9999", three digits.
   const integerDigits = (value.split('.')[0] ?? '').replace(/\D/g, '').length
   return { value, unit: 'USDC', valueSize: integerDigits >= 4 ? 'compact' : 'default' }
 }

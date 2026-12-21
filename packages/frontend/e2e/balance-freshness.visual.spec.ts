@@ -128,7 +128,7 @@ async function serveDegradedBalances(page: Page) {
             {
               symbol: 'USDC',
               balance: '1250000000',
-              formatted: '1250',
+              formatted: '1250.00',
               usdValue: 1250,
               eurValue: 1138,
               sekValue: 13450,
@@ -136,7 +136,7 @@ async function serveDegradedBalances(page: Page) {
             {
               symbol: 'ETH',
               balance: '25000000000000000000',
-              formatted: '25',
+              formatted: '25.00',
               usdValue: 25,
               eurValue: 24,
               sekValue: 268,
@@ -158,14 +158,14 @@ async function serveDegradedBalances(page: Page) {
               symbol: 'USDC',
               address: '0xddafbb505ad214d7b80b1f830fccc89b60fb7a83',
               balance: '1250000000',
-              formatted: '1250',
+              formatted: '1250.00',
               decimals: 6,
             },
             {
               symbol: 'ETH',
               address: '0x0000000000000000000000000000000000000000',
               balance: '25000000000000000000',
-              formatted: '25',
+              formatted: '25.00',
               decimals: 18,
               balanceFreshness: staleMarker,
             },
@@ -223,6 +223,11 @@ test.describe('degraded balance renders the last-known value with its stale mark
     // The card total includes the stale leg and names its age.
     await expect(main.getByText('$1,275.00')).toHaveCount(1)
     await expect(main.getByText('as of 45m ago')).toHaveCount(1)
+    // #5195: the token rows read at least two decimals. Asserted as text: the
+    // two characters each row gains are under the screenshot's pixel budget,
+    // so the comparison alone did not see them.
+    await expect(main.getByText('1250.00', { exact: true })).toHaveCount(1)
+    await expect(main.getByText('25.00', { exact: true })).toHaveCount(1)
 
     await expectNoSkeletons(main, '/accounts (degraded)')
     await settleFonts(page)

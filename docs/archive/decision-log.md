@@ -35,6 +35,7 @@ named where they belong below.
 
 | Date | Decision | Refs |
 |---|---|---|
+| 2026-12-21 | Displayed token amounts (balances, budgets) follow the two-or-four rule: always two, balances and what is left rounded down, used rounded up and capped at the budget, `<0.0001` as the floor; typed, signed and priced amounts stay exact | #5195 (builds on #5192; answers d-hinders gave 2026-12-10) |
 | 2026-12-10 | A booked or converted figure shows four decimals only under half a cent; in a four-decimal column each cell shows its booked figure | #5194 (answers question 4 of #5192) |
 | 2026-12-09 | Amounts show two decimals by default and four when needed, app-wide; tables decide per column | #5192, #5193 (supersedes the 2026-10-22 "under a cent" and 2026-11-25 "revenue sums" decisions) |
 | 2026-10-29 | Accounting enabled in production for every account; Accounted first, Fortnox later | #4497 (supersedes #2858's dev-only exposure, except Fortnox) |
@@ -64,6 +65,54 @@ named where they belong below.
 | — | Historical: POC scope and phased roadmap | — |
 
 ---
+
+## 2026-12-21 — displayed token amounts follow the two-or-four rule; typed, signed and priced amounts stay exact (#5195)
+
+The last part of epic #5192: how a displayed **token** amount reads (a balance,
+a budget figure), as opposed to the exact Sales amounts of #5193 and the booked
+figures of #5194.
+
+**What it is written from.** d-hinders, 2026-12-10, on #5192: two decimals by
+default, four when the third or fourth is not zero, never three or five, and
+more than four is rounded **down** to four; a balance never reads higher than
+it is; displayed budget figures follow the same rule, rounded down; an amount
+the user types, prefills or is about to sign stays exact; a non-zero amount
+under 0.0001 never reads 0.0000.
+
+**The decisions.** Antonio, 2026-12-21, on the seven readings the spec of #5195
+left open:
+
+1. **Always two.** Token balances and budgets are padded to two decimals
+   everywhere: `250.00 USDC per day`, `187.50 USDC left`, a zero balance
+   `0.00`.
+2. **`<0.0001`.** A non-zero token amount that rounds down to 0.0000 reads
+   `<0.0001` (as Holdings does), not its exact digits.
+3. **Prices stay exact.** The marketplace card's price and the Sales product
+   price are not rounded: a price rounded down would read lower than what is
+   charged.
+4. **Used up, left down.** In a budget line the remaining and the budget
+   figures round down; a used or spent figure rounds **up** to four decimals,
+   so no line shows more room than there is.
+5. **Capped at the budget.** A used figure never prints higher than the budget
+   printed beside it: used = budget = 1.239999 reads `1.2399 of 1.2399 USDC
+   used`, not `1.24 of 1.2399`.
+6. **Just signed is exact.** The connect flow's done sentence ("… can now spend
+   up to X …") shows the exact amount, as the approval step before it does.
+7. **Naming an existing budget at a signature.** The Stop-budget confirm reads
+   the same string as the budget row it belongs to (the signature carries no
+   amount). The replaced budget inside the Fund review step is exact, like the
+   old amount in the Edit review step.
+
+The same day's reading that rounding down covers token amounts only (a fiat
+valuation of a balance is a booked figure) is recorded in the entry below.
+
+**Where it lives.** `formatTokenAmount` in
+`packages/frontend/src/lib/token-amount.ts` is the one formatter, with a
+rounding direction; `docs/product/design-system.md` ("Token amounts") states
+the rule and the exemption list. #5195 lands in three steps: 1a (the
+formatter, token balances, the fiat balance totals through `formatFiatDisplay`,
+the Sales rounding fixes), 1b (every budget line, where decisions 4, 5 and 7
+first have a caller) and 2 (a lint against hand-rolled amount formatting).
 
 ## 2026-12-10 — a booked or converted figure shows four decimals only under half a cent (#5194)
 

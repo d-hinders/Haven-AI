@@ -168,7 +168,7 @@ test.describe('currency preference renders SEK (#3127 finding 8)', () => {
 
       // The card's fiat total and its token row both price from the portfolio
       // fixture's SEK figures (`totalSek`/`sekValue: 13450`) through the ONE
-      // shared `formatFiat` — the surface round-2 finding 6 was about,
+      // shared fiat formatter (`formatFiatDisplay` since #5195) — the surface round-2 finding 6 was about,
       // previously pinned by a unit test only (#3195).
       await expect(main.getByText('13 450,00 kr').first()).toBeVisible()
 

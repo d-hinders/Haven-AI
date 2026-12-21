@@ -1573,13 +1573,15 @@ it):
      "Amount" label on the right (#4166, mockup v9); each token row carries a
      quiet monogram mark and the symbol on the left with its amount
      right-aligned under the "Amount" label — never inline after the symbol.
-     The amount shows at most 4 decimals, rounded DOWN by truncating the
-     decimal string (never through floats), keeping the wire's 2-decimal
-     minimum; a non-zero amount under 0.0001 reads "<0.0001"; the served
-     amount (up to 6 decimals) is the figure's tooltip (#4197). One token
+     The amount follows the token rule (#4197, #5195): two decimals, or four
+     when the amount rounded DOWN to four is not a whole hundredth, never
+     three (`1.234` reads `1.2340`, a zero reads `0.00`), in string arithmetic
+     (never through floats); a non-zero amount under 0.0001 reads "<0.0001";
+     the served amount (up to 6 decimals) is the figure's tooltip. One token
      shows no value (it would repeat the balance); a non-USD display currency
-     shows the rate instead ("1 USDC = 9,50 kr"); two or more tokens each
-     show their value. The header row is the summary card's own anatomy — it
+     shows the rate instead ("1 USDC = 9,50 kr"), a booked figure: two
+     decimals rounded to nearest, four only for a rate under half a cent; two
+     or more tokens each show their value. The header row is the summary card's own anatomy — it
      is not a shared pattern.
    - **Last 30 days** — ONE row under the title (#4197): an in-arrow and the
      Money-in figure, then an out-arrow and the Money-out figure (replacing

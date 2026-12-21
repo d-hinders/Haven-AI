@@ -311,10 +311,89 @@ describe('the one precision decision (#5193)', () => {
     for (const money of monies) {
       for (const raw of amounts) {
         const text = salesAmountText(raw, money)
+        // #5195: never a zero string for a non-zero input. `0.00 USDC`,
+        // `$0.00` and `0,0000 kr` all fail here; the floor string does not.
+        if (BigInt(raw) !== 0n) {
+          expect(/[1-9]/.test(text), `${raw} in ${money.currency}: ${text}`).toBe(true)
+        }
         if (/<.*0[.,]0001/.test(text)) continue
         expect([2, 4], `${raw} in ${money.currency}: ${text}`).toContain(fractionDigits(text))
       }
     }
+    // The same for the per-value USDC texts.
+    for (const raw of amounts) {
+      for (const text of [usdcText(raw), tokenText(Number(raw) / 1e6)]) {
+        if (BigInt(raw) !== 0n) expect(/[1-9]/.test(text), `${raw}: ${text}`).toBe(true)
+        if (text.includes('<0.0001')) continue
+        expect([2, 4], `${raw}: ${text}`).toContain(fractionDigits(text))
+      }
+    }
+  })
+
+  // #5195: the two defects of merged #5193 the shared token formatter removes.
+  describe('token figures round down, and nothing under 0.0001 reads zero (#5195)', () => {
+    const nbsp = '\u00a0'
+
+    it('usdcText and tokenText round DOWN to four, never to nearest', () => {
+      expect(usdcText('1999999')).toBe('1.9999 USDC')
+      expect(tokenText(1.999999)).toBe('1.9999 USDC')
+      expect(usdcText('1239999')).toBe('1.2399 USDC')
+      expect(usdcText('1000010')).toBe('1.00 USDC')
+      expect(usdcText('999999950')).toBe('999.9999 USDC')
+      // The same amount in every token-mode path.
+      expect(salesAmountText('1999999', token)).toBe('1.9999 USDC')
+      expect(salesColumnTexts(['1999999', '1000000'], token)).toEqual(['1.9999 USDC', '1.0000 USDC'])
+    })
+
+    it('tokenText converts its float to atomic first: 0.57 is 0.57, not 0.5699', () => {
+      expect(tokenText(0.57)).toBe('0.57 USDC')
+      expect(tokenText(0.1 + 0.2)).toBe('0.30 USDC')
+      expect(tokenText(1.1 * 3)).toBe('3.30 USDC')
+    })
+
+    it('keeps Sales grouping and the sign', () => {
+      expect(usdcText('1234500000')).toBe('1,234.50 USDC')
+      expect(tokenText(1234.5)).toBe('1,234.50 USDC')
+      expect(usdcText('-13500')).toBe('-0.0135 USDC')
+      expect(tokenText(-0.00004)).toBe('-<0.0001 USDC')
+    })
+
+    it.each(['50', '60', '99'])('atomic %s reads the floor string in USDC and at the USDC peg', (raw) => {
+      expect(usdcText(raw)).toBe('<0.0001 USDC')
+      expect(tokenText(Number(raw) / 1e6)).toBe('<0.0001 USDC')
+      expect(salesAmountText(raw, token)).toBe('<0.0001 USDC')
+      expect(salesSumAmountText(raw, token)).toBe('<0.0001 USDC')
+      expect(salesAmountText(raw, usd)).toBe('<$0.0001')
+      expect(salesSumText(raw, usd)).toBe('<$0.0001')
+      expect(amountDecimals(raw, usd)).toBe(4)
+      expect(amountDecimals(raw, token)).toBe(4)
+    })
+
+    it('the floor string holds inside a column, and for a negative amount', () => {
+      expect(salesColumnTexts(['1560000', '60'], usd)).toEqual(['$1.5600', '<$0.0001'])
+      expect(salesColumnTexts(['1560000', '60'], token)).toEqual(['1.5600 USDC', '<0.0001 USDC'])
+      expect(salesAmountText('-60', usd)).toBe('-<$0.0001')
+      expect(salesAmountText('-60', token)).toBe('-<0.0001 USDC')
+    })
+
+    it('0.0001 itself is not under the floor', () => {
+      expect(usdcText('100')).toBe('0.0001 USDC')
+      expect(salesAmountText('100', usd)).toBe('$0.0001')
+      expect(salesAmountText('199', usd)).toBe('$0.0001')
+    })
+
+    it('converted, an amount under 0.0001 USDC keeps its own magnitude, never 0,00', () => {
+      // 60 atomic at 10.5 is 0.00063 kr.
+      expect(salesAmountText('60', sek)).toBe(`0,0006${nbsp}kr`)
+      expect(salesAmountText('50', sek)).toBe(`0,0005${nbsp}kr`)
+      expect(salesAmountText('99', sek)).toBe(`0,0010${nbsp}kr`)
+      expect(salesSumText('60', sek)).toBe(`\u22480,0006${nbsp}kr`)
+      expect(salesColumnTexts(['1110100', '60'], sek)).toEqual([`11,6561${nbsp}kr`, `0,0006${nbsp}kr`])
+      // 60 atomic at 0.92 is 0.0000552 EUR: still four decimals, not zero.
+      expect(salesAmountText('60', eur)).toBe(`0,0001${nbsp}\u20ac`)
+      // Under the fiat floor after conversion: the floor string in that currency.
+      expect(salesAmountText('3', sek)).toBe(`<0,0001${nbsp}kr`)
+    })
   })
 })
 

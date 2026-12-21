@@ -119,7 +119,7 @@ import { getExplorerUrlOrNull, resolveChainOrNull, DEFAULT_CHAIN_ID } from '@/li
 // #3127 (finding 6): the shared formatter — this page's inline copy was the
 // third drift site that let /accounts render `kr13,000.50` while this page
 // rendered `13 000,50 kr` for the same figure.
-import { formatFiat, formatFiatDisplay, formatLongDate, truncate, timeAgo } from '@/lib/format'
+import { formatFiatDisplay, formatLongDate, truncate, timeAgo } from '@/lib/format'
 import { isTestnetChain } from '@/lib/marketplace'
 import { holdingDisplayAmount, holdingRows, holdingRateLine } from '@/lib/account-holdings'
 import { agentSpendSummaryLine } from '@/lib/agent-spend-summary'
@@ -249,7 +249,9 @@ export default function AccountDetailClient() {
   // headline reads the SEK figures the endpoint prices — never a USD value
   // relabelled "kr".
   const totalFiat = currency === 'EUR' ? totalEur : currency === 'SEK' ? totalSek : totalUsd
-  const formattedTotal = formatFiat(totalFiat, currency)
+  // #5195: a booked figure, per value. Two decimals, four only under half a
+  // cent, so a 0.0031 total never reads `$0.00`.
+  const formattedTotal = formatFiatDisplay(totalFiat, currency)
   const balanceUnavailable = Boolean(portfolioError || balancesError)
   // #3295: a token whose balance read failed renders its last-known value
   // with the stale indicator beside it — the headline carries the same
@@ -498,10 +500,10 @@ export default function AccountDetailClient() {
               mockup-v9 anatomy (#4166): "Holdings" on the left of the header
               row with a small "Amount" column label on the right, and each
               token's amount right-aligned under it — the amount no longer
-              runs inline after the symbol. #4197: the amount renders at most
-              4 decimals, rounded DOWN by string truncation
-              (`holdingDisplayAmount`), with the served amount (up to 6
-              decimals) in the figure's title. The mark is a quiet monogram
+              runs inline after the symbol. #4197, #5195: the amount prints
+              through the token formatter (`holdingDisplayAmount`): two
+              decimals, or four when it needs them, rounded DOWN, with the
+              served amount (up to 6 decimals) in the figure's title. The mark is a quiet monogram
               disc (the token's initial), not a brand logo. */}
           <section aria-label="Holdings" className="p-5 sm:p-6">
             <div className="flex items-baseline justify-between">
@@ -538,8 +540,8 @@ export default function AccountDetailClient() {
                             inherited the mono. Grouping stays with the wire
                             (`formatTokenValue` serves an ungrouped string). */}
                         <span className="text-sm text-[var(--v2-ink)] v2-tabular">
-                          {/* #4197: at most 4 decimals, rounded down by
-                              string truncation; the title carries the
+                          {/* #4197, #5195: two or four decimals, rounded
+                              down in string arithmetic; the title carries the
                               amount AS SERVED (up to 6 decimals). The title
                               sits on its own inner span so it does not
                               bleed onto the freshness marker beside it. */}

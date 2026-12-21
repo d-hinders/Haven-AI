@@ -655,7 +655,8 @@ outcome `accepted` when `merchantBody` or `merchantResponse` (each read by
 itself) is a merchant kit answer about a settled payment that is not a
 delivery: one of the eight failed-call answers with a well-formed
 `payment.tx_hash`, `payment_in_flight`, `payment_used_for_other_product`, or a
-settled wrapper under an `error` this SDK does not know. It throws
+settled wrapper in the kit's shape under an `error` this SDK does not know (a
+non-empty `error` and a well-formed `payment.tx_hash`). It throws
 `HavenApiError` 400, before any request, with body
 `{ error_code: 'merchant_answer_not_a_delivery', merchant_answer, call_failed }`;
 when `call_failed` is `true`, report the same answer as outcome `call_failed`

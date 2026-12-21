@@ -174,8 +174,8 @@ export type MerchantAnswerNotADeliveryCode =
 
 export interface MerchantAnswerNotADelivery {
   /**
-   * The kit's `error`, or `unknown_settled_answer` for the settled wrapper
-   * under an `error` this SDK does not know.
+   * The kit's `error`, or `unknown_settled_answer` for a settled wrapper in
+   * the kit's shape under an `error` this SDK does not know.
    */
   answer: MerchantAnswerNotADeliveryCode
   /**
@@ -196,14 +196,16 @@ export interface MerchantAnswerNotADelivery {
  *
  * - any of the eight failed-call codes with a well-formed `payment.tx_hash`;
  * - `payment_in_flight` and `payment_used_for_other_product`, same rule;
- * - an unknown settled wrapper (`isUnknownSettledAnswer`).
+ * - an unknown settled wrapper (`isUnknownSettledAnswer`) in the kit's shape:
+ *   a non-empty `error` and a well-formed `payment.tx_hash`.
  *
  * NOT refused (returns `null`): `payment_already_delivered` (it was
  * delivered); a known code with a missing or malformed `payment.tx_hash` (no
  * classifier reads it, and the settled-call retry treats it as delivered); any
  * other status than 200; any other body.
  *
- * `body` is the parsed JSON or the raw text. TOTAL: never throws.
+ * `body` is the parsed JSON or the raw text. TOTAL for JSON data (a
+ * parsed body or its text): never throws; an object with accessors is not JSON.
  */
 export function merchantAnswerNotADeliveryFor(status: number, body: unknown): MerchantAnswerNotADelivery | null {
   const settled = merchantSettledAnswerFor(status, body)

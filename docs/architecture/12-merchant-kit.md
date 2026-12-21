@@ -284,9 +284,9 @@ The network is one setting of the deployment, not a field per product. The
 proxy reads `NETWORK` as a CAIP-2 identifier (`eip155:84532` for Base Sepolia)
 and derives the USDC address and the EIP-712 domain from its chain table.
 `eip155:8453` (Base mainnet) stays in that table — its chain id and USDC
-address are pinned to core's registry — but the kit refuses it at startup until
-the regulatory review in #4888 allows it (#5061); removing it from the refusal
-is the go-live step. A products file that names a network is refused at
+address are pinned to core's registry — but the kit refuses it at startup (#5061).
+The regulatory review in #4888 was decided on 2026-12-21 and does not lift the
+refusal; removing it is a separate go-live step by the owner. A products file that names a network is refused at
 startup, so a product cannot be priced on one chain and settled on another.
 The proxy also refuses to start when `NETWORK`, `PAY_TO` or `OPERATOR_NAME` is
 missing, so a deployment cannot come up without a network, a receiving address
@@ -948,6 +948,12 @@ it does not know, because it cannot know what the fields mean.
 After each settled call the merchant sends one sale record to Haven. The record
 is JSON, `POST`ed to `POST /merchant/sales` with
 `Authorization: Bearer <merchant key>` and `Content-Type: application/json`.
+
+**The record is reporting, never a fulfilment signal (#4888).** Haven's answer
+says only whether the sale was stored. A merchant delivers on its own
+settlement result and never on Haven's answer, and never withholds because of
+it. The proxy sends the record after settlement and does not wait for the
+answer before it forwards the call.
 
 **One reporter, two consumers (#4950).** The record is built and sent by the
 shared core, `packages/merchant-payments/src/sale-report.ts`:
@@ -1816,8 +1822,8 @@ funds from a faucet.
   (owner decision 4). The script's output and the README say that it is the
   merchant's own test money, that it did not come from a Haven agent, and what
   that leaves unchecked: a public `https` address, an agent with an open budget,
-  and the funding leg. To be looked at again before Base mainnet or fees (#4888,
-  #4887 item 9).
+  and the funding leg. To be looked at again before Base mainnet (the owner's
+  go-live step, #5061) or fees (#4887 item 9).
 
 ### The upstream key
 

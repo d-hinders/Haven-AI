@@ -548,6 +548,27 @@ Preferred pattern:
 - Do not provide third-party merchants with commercial payment acceptance, validation, balances, or settlement services.
 - Do not let funds flow through Haven.
 
+Merchant services review (#4888), decided by the owner on 2026-12-21. No line above is removed or changed. The decision is recorded part by part [on the issue](https://github.com/d-hinders/Haven-AI/issues/4888#issuecomment-7909489848) and in [its changelog entry](casp-changelog/2026-12-21-4888.md).
+
+- **Allowed, with a condition:**
+  - The merchant kit. The merchant runs the proxy, settles with its own Coinbase developer keys and receives into its own account. The kit has no default that points at a Haven Coinbase key, a Haven-operated endpoint or a Haven receiving address, and its README says the merchant supplies all three.
+  - Receiving into the Sales account. It stays a standard user-owned account, with no Haven signer and no special delegation.
+  - Sale records and the Sales page. They are reporting. Haven's answer to a sale report is never a signal a merchant delivers on.
+  - Directory listings. A listing never routes payment through Haven and never hosts the endpoint.
+  - A Stripe receiving mode in the kit. The key lives only in the merchant's own kit configuration. Haven never receives, stores or proxies it.
+  - The kit's receipt and VAT treatment. Seller details and the VAT rule are the merchant's configuration, with no tax default that makes a judgment for them, and the documents say the merchant is responsible for its treatment.
+  - Stripe as the receiving wallet, on dev and the Stripe sandbox only. Haven reads transfers to a registered deposit address from the chain and shows them marked as Stripe-held, outside every Haven balance, with no Stripe key and no Stripe write. Production needs a proof of deposit-address ownership and a new owner decision.
+- **Allowed as is:** revenue analytics, and Haven as merchant of record for its own demo products.
+- **Not allowed:**
+  - Haven's own Coinbase key used for a merchant other than Haven, outside Haven-run demos on Base Sepolia.
+  - A fee taken as a deduction from, or a split of, a merchant's settlement. A software fee billed separately gets its own review when it is scheduled.
+  - A signed "you got paid" webhook that a merchant fulfils on. An informational notification is decided when that slice is filed.
+  - Haven as merchant of record for a third party's sales.
+- **Not touched:** settling merchant balances. No part keeps a balance for a merchant.
+- **Not applicable:** the Haven-run inference demo, which was not built. If such a demo is ever run, the conditions are Base Sepolia only, marked an internal technical demo, and Haven's seller details.
+
+The review does not open Base mainnet for the merchant kit. That is a separate go-live step by the owner (#5061).
+
 ### 9. Reporting, Accounting, Or Tax Assertions
 
 Never implement without review:
@@ -847,7 +868,15 @@ Escalate for legal and product review if a proposal or PR introduces any of the 
 > transfer to their own saved venue deposit address. The full entry,
 > including the authority invariants the build holds, is
 > [docs/regulatory/casp-changelog/2026-09-27-3333.md](casp-changelog/2026-09-27-3333.md).
-> The position is recorded by counsel, not asserted by the slice.
+> Neither half carried counsel's sign-off when it was recorded.
+>
+> **Update, 2026-12-21 (#4888).** The owner confirmed the receiving half as
+> part of the merchant services review under section 8: receiving into one's
+> own self-custody account for one's own sales is not a service to others, on
+> the standing condition that the Sales account is a standard user-owned
+> account with no Haven signer and no special delegation. This is the owner's
+> confirmation; no counsel sign-off is recorded. The off-ramp half is not part
+> of that decision and stays as recorded above.
 
 ## Third-Party On-Ramp Integration
 

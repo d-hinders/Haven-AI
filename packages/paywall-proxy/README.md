@@ -2808,6 +2808,12 @@ before the call is forwarded, and the proxy does not wait for the answer: the
 buyer's response is the same, and as fast, whether Haven accepts the record,
 refuses it, is slow, or is unreachable.
 
+**Haven's answer is a record, not a go-ahead.** Whatever Haven answers to a
+sale record, it only says whether the sale was stored for your Sales page. It
+is never a reason to deliver a call or to withhold one. The proxy delivers on
+its own settlement result from Coinbase, and anything you build around it
+should do the same.
+
 **Delivery, and the resend limit.** The record is written to the outbox
 (`SALES_OUTBOX`) *before* the first attempt, so a proxy that stops mid-delivery
 — between resends, or inside one — loses nothing: the next proxy started on the
@@ -3056,7 +3062,9 @@ to the section that explains it.
   evaluate Haven, but not redistribute it ([Licence](#licence)). A licence is an
   owner step on #4884.
 - **Base Sepolia only.** The kit refuses `NETWORK=eip155:8453` at startup
-  ([Settings](#settings)). Mainnet waits for the regulatory review in #4888.
+  ([Settings](#settings)). The regulatory review in #4888 was
+  decided on 2026-12-21 and does not open mainnet: that is a separate go-live
+  step by the owner (#5061).
 - **No Coinbase directory listing.** `DIRECTORY_LISTING=on` is refused at
   startup ([All settings](#all-settings)). It is parked in #4887.
 

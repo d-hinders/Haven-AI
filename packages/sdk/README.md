@@ -671,8 +671,9 @@ nothing more. The challenge may carry six fields (`domain`, `uri`, `version`,
 `nonce`, `issuedAt`, `expirationTime`) and its chain; anything more is
 refused. The `domain` must be exactly the host of the URL just paid and the
 `uri` exactly its origin and path. The nonce must be 16 to 64 lower-case hex
-digits, and the two times plain UTC timestamps. So the only thing in the
-signed message that the merchant chooses freely is a hexadecimal nonce.
+digits, and the two times plain UTC timestamps. So what the merchant still
+chooses in the signed message is the nonce's hex digits and the digits of the
+two timestamps: no letters beyond a to f, and no words.
 
 It does not retry a payment whose settle outcome was unknown (a `503`). It
 does not go looking for failed calls later. A second call with the same

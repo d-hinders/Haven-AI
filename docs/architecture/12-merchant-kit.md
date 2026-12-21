@@ -2595,7 +2595,7 @@ carries a challenge, it presents the same payment again, in the same call:
   digits (this proxy issues 32); `issuedAt` and `expirationTime` as plain UTC
   timestamps. The validator alone accepts a host in any letter case, any
   single-line URI of the right origin, any string `Date.parse` reads and an
-  alphanumeric nonce of any length, which on a path with no one looking is
+  alphanumeric nonce of eight characters or more, which on a path with no one looking is
   room for a merchant's own words. The flattened form of the same challenge
   and timestamps without milliseconds are accepted too. The signer's
   tool, where an agent asks for the signature, keeps the validator's wider

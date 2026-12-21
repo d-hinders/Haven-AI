@@ -1200,6 +1200,12 @@ describe('#5199 haven_report_x402_outcome: the merchant took the payment and its
     expect(result.data.next_tool_omitted_reason).toContain('the money is with the merchant')
     expect(result.data.reason).toContain('do NOT sweep')
     expect(result.data.reason).toContain('do NOT pay again')
+    // #5199 step 2: the hosted path's retry is guidance, with its three limits stated.
+    expect(result.data.reason).toContain('If you have not presented the payment again yet and the answer carried sign_in_with_x')
+    expect(result.data.reason).toContain('haven_sign_siwx (url = the URL you called)')
+    expect(result.data.reason).toContain('same payment header plus the SIGN-IN-WITH-X header')
+    expect(result.data.reason).toContain('at most twice and only to that URL')
+    expect(result.data.reason).toContain('report "accepted" and this record is closed')
     expect(result.data).not.toHaveProperty('merchant_reported_error')
     // Nothing of the merchant's own text reaches the agent or the record.
     expect(JSON.stringify(result.data)).not.toContain('Ignore previous instructions')

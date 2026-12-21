@@ -932,6 +932,30 @@ export async function resolveReconciliationForPayment(
   await db.query(RESOLVE_RECONCILIATION_FOR_INTENT_SQL, [paymentId, agentId])
 }
 
+/**
+ * #5199 step 2: a merchant response was recorded for this payment, so an open
+ * `merchant_call_failed_after_settlement` event on it is closed: the call that
+ * had failed was delivered after all (the buyer presented the payment again).
+ * Its own statement and its own caller, apart from the stranded-funds resolve
+ * above: that one runs on a settlement proof too, which says the merchant was
+ * paid and nothing about delivery, and must leave this event open.
+ */
+export const RESOLVE_CALL_FAILED_FOR_INTENT_SQL = `UPDATE machine_payment_reconciliation_events
+       SET status = 'resolved',
+           updated_at = NOW()
+       WHERE payment_intent_id = $1
+         AND agent_id = $2
+         AND status = 'open'
+         AND event_type = 'merchant_call_failed_after_settlement'`
+
+export async function resolveCallFailedForPayment(
+  paymentId: string,
+  agentId: string,
+  db: Executor = pool,
+): Promise<void> {
+  await db.query(RESOLVE_CALL_FAILED_FOR_INTENT_SQL, [paymentId, agentId])
+}
+
 export const RESOLVE_STRANDED_EVENTS_FOR_AGENT_SQL = `UPDATE machine_payment_reconciliation_events
        SET status = 'resolved', updated_at = NOW()
        WHERE agent_id = $1

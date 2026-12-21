@@ -340,6 +340,17 @@ export {
   merchantCallFailedAfterSettlementFor,
 } from './merchant-call-failed.js'
 export type { MerchantCallFailedAfterSettlement, MerchantCallFailedCode } from './merchant-call-failed.js'
+// #5199 step 2: the retry of a settled payment whose call failed, and the
+// classifier of every settled answer it can meet.
+export { MERCHANT_SETTLED_NOT_FAILED_ERRORS, merchantSettledAnswerFor } from './merchant-call-failed.js'
+export type { MerchantSettledAnswer, MerchantSettledAnswerCode } from './merchant-call-failed.js'
+export {
+  MAX_SETTLED_CALL_RETRIES,
+  MAX_SETTLED_CALL_WAIT_SECONDS,
+  SIGN_IN_WITH_X_HEADER,
+  retrySettledCall,
+} from './settled-call-retry.js'
+export type { SettledCallRetryInput, SettledCallRetryResult, SettledCallRetryStop } from './settled-call-retry.js'
 // #3727: the PAYMENT-RESPONSE decoder the hosted outcome report reuses —
 // it takes `transaction` (or its aliases) only and never surfaces `payer`.
 // #4763: it lives in merchant-answer.ts, the leaf both sides can import.

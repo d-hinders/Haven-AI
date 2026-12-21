@@ -226,7 +226,11 @@ const CALL_FAILED_RECORDED_REASON =
   'Recorded. The merchant took this payment and then answered that its call failed, so nothing was ' +
   'delivered. The money is with the merchant, not on the delegate wallet: do NOT sweep for it and do ' +
   'NOT pay again for the same purchase. Tell the user, who can ask the merchant for the call or a refund. ' +
-  "merchant_call_failed is the merchant's own code, not something Haven verified; the settlement is."
+  "merchant_call_failed is the merchant's own code, not something Haven verified; the settlement is. " +
+  'If you have not presented the payment again yet and the answer carried sign_in_with_x, you may: sign ' +
+  'it with haven_sign_siwx (url = the URL you called) and send the same request again with the same ' +
+  'payment header plus the SIGN-IN-WITH-X header, at most twice and only to that URL. If that delivers, ' +
+  'report "accepted" and this record is closed.'
 
 /**
  * #5199: verify and record the folded settlement evidence BEFORE a

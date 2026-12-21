@@ -474,6 +474,8 @@ export interface Buyer {
    * for byte.
    */
   signIn(challenge: SiwxChallenge, url: string): Promise<string>
+  /** #5199: sign an EIP-191 message with the payer key, for a client that composes the sign-in message itself. */
+  signMessage(message: string): Promise<`0x${string}`>
   /**
    * #4913: a buyer's signed tax declaration, base64url in the
    * `X-Tax-Declaration` header, signed by the same key that signs the payment.
@@ -492,6 +494,7 @@ export function newBuyer(): Buyer {
   return {
     address: account.address,
     signIn: (challenge, url) => signInAs(account, challenge, url),
+    signMessage: (message) => account.signMessage({ message }),
     signTaxDeclaration: (content) =>
       encodeTaxDeclarationHeader(
         buildSignedTaxDeclaration({

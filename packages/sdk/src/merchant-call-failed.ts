@@ -43,6 +43,22 @@ export const MERCHANT_CALL_FAILED_ERRORS = [
 
 export type MerchantCallFailedCode = (typeof MERCHANT_CALL_FAILED_ERRORS)[number]
 
+/**
+ * #5199 step 2: the three settled answers that are NOT a failed call for the
+ * request. A buyer presenting a settled payment again can meet them, and has
+ * to tell them from a delivery: each is a 200 with the same wrapper.
+ */
+export const MERCHANT_SETTLED_NOT_FAILED_ERRORS = [
+  'payment_in_flight',
+  'payment_already_delivered',
+  'payment_used_for_other_product',
+] as const
+
+/** Every `error` a merchant kit proxy answers a settled payment with. */
+export type MerchantSettledAnswerCode = MerchantCallFailedCode | (typeof MERCHANT_SETTLED_NOT_FAILED_ERRORS)[number]
+
+const MERCHANT_SETTLED_ANSWER_ERRORS: readonly string[] = [...MERCHANT_CALL_FAILED_ERRORS, ...MERCHANT_SETTLED_NOT_FAILED_ERRORS]
+
 export interface MerchantCallFailedAfterSettlement {
   /** The kit's `error`, from the closed set. */
   code: MerchantCallFailedCode
@@ -66,6 +82,60 @@ export function merchantCallFailedAfterSettlementFor(
   /** The settlement hash from the `PAYMENT-RESPONSE` header, when the caller holds one. */
   receiptSettlementTxHash?: string | null,
 ): MerchantCallFailedAfterSettlement | null {
+  return settledAnswerFor(status, body, receiptSettlementTxHash, MERCHANT_CALL_FAILED_ERRORS) as MerchantCallFailedAfterSettlement | null
+}
+
+/** #5199 step 2: any of the kit's settled answers, the three that are not a failed call included. */
+export interface MerchantSettledAnswer {
+  code: MerchantSettledAnswerCode
+  settlementTxHash: string
+  forwardsLeft: number | null
+}
+
+/**
+ * #5199 step 2: is this a merchant kit proxy's answer about a settled payment,
+ * of any kind? Same rules as `merchantCallFailedAfterSettlementFor`, over all
+ * eleven `error` values. TOTAL: never throws.
+ */
+export function merchantSettledAnswerFor(
+  status: number,
+  body: unknown,
+  receiptSettlementTxHash?: string | null,
+): MerchantSettledAnswer | null {
+  return settledAnswerFor(status, body, receiptSettlementTxHash, MERCHANT_SETTLED_ANSWER_ERRORS)
+}
+
+/**
+ * #5199 step 2: a 200 that carries the settled wrapper (a string `error` and a
+ * `payment.tx_hash`) under an `error` this SDK does not know. Not a delivery:
+ * a proxy newer than this SDK is saying something about a settled payment that
+ * this SDK cannot act on. Whatever transaction it names: an answer about
+ * another payment is no more a delivery than one about this payment.
+ */
+export function isUnknownSettledAnswer(status: number, body: unknown): boolean {
+  if (status !== MERCHANT_CALL_FAILED_STATUS) return false
+  let parsed: unknown = body
+  if (typeof body === 'string') {
+    try {
+      parsed = JSON.parse(body)
+    } catch {
+      return false
+    }
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return false
+  const { error, payment } = parsed as { error?: unknown; payment?: unknown }
+  if (typeof error !== 'string' || MERCHANT_SETTLED_ANSWER_ERRORS.includes(error)) return false
+  if (typeof payment !== 'object' || payment === null || Array.isArray(payment)) return false
+  const txHash = (payment as { tx_hash?: unknown }).tx_hash
+  return typeof txHash === 'string'
+}
+
+function settledAnswerFor(
+  status: number,
+  body: unknown,
+  receiptSettlementTxHash: string | null | undefined,
+  errors: readonly string[],
+): MerchantSettledAnswer | null {
   if (status !== MERCHANT_CALL_FAILED_STATUS) return null
   let parsed: unknown = body
   if (typeof body === 'string') {
@@ -77,7 +147,7 @@ export function merchantCallFailedAfterSettlementFor(
   }
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null
   const { error, payment, retry } = parsed as { error?: unknown; payment?: unknown; retry?: unknown }
-  if (typeof error !== 'string' || !(MERCHANT_CALL_FAILED_ERRORS as readonly string[]).includes(error)) return null
+  if (typeof error !== 'string' || !errors.includes(error)) return null
   if (typeof payment !== 'object' || payment === null || Array.isArray(payment)) return null
   const txHash = (payment as { tx_hash?: unknown }).tx_hash
   if (typeof txHash !== 'string' || !TX_HASH.test(txHash)) return null
@@ -89,7 +159,7 @@ export function merchantCallFailedAfterSettlementFor(
       ? (retry as { forwards_left?: unknown }).forwards_left
       : undefined
   return {
-    code: error as MerchantCallFailedCode,
+    code: error as MerchantSettledAnswerCode,
     settlementTxHash: txHash.toLowerCase(),
     forwardsLeft: typeof left === 'number' && Number.isInteger(left) && left >= 0 && left <= 3 ? left : null,
   }

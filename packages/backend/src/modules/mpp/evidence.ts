@@ -27,6 +27,7 @@ import {
   listEvidenceReceiptsForAgent,
   countEvidenceReceiptsForAgent,
   receiptCursorResolvesForAgent,
+  resolveCallFailedForPayment,
   resolveReconciliationForPayment,
   setEvidenceDeliveryReference,
   setEvidencePurchaseGroup,
@@ -877,6 +878,12 @@ export async function attachMachinePaymentEvidence(
 
   if (evidence) {
     await resolveReconciliationForPayment(payment.id, input.agentId)
+    // #5199 step 2: this is the attach path, so what was just recorded is a
+    // merchant response (`proofStatusForAttach`): the call was delivered. An
+    // open failed-call event on the payment is closed by it. The settlement
+    // branch above returns before this line, so a settlement proof alone never
+    // closes that event.
+    await resolveCallFailedForPayment(payment.id, input.agentId)
 
     // Post-settlement delegate reconciliation (#716, epic #713): a settle
     // proof just arrived, so for standard x402 (funding went to the agent's

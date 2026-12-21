@@ -21,6 +21,8 @@ covers:
   - packages/sdk/src/merchant-completion.ts
   - packages/sdk/src/merchant-answer.ts
   - packages/sdk/src/merchant-call-failed.ts
+  - packages/sdk/src/settled-call-retry.ts
+  - packages/sdk/src/siwx.ts
   - packages/sdk/src/mcp-merchant-transport.ts
   - packages/connect/src/runtime-manifest.ts
   - scripts/release-bump.mjs
@@ -1485,7 +1487,7 @@ log.
 `settlement_unknown`, when the settle lands later) is followed by one
 `payment_retry_needs_proof` round trip, which carries it. The challenge is sent
 in the `{ info, supportedChains }` form, built to what Haven's signer accepts
-(`validateSiwxChallenge` in `packages/signer/src/siwx.ts`), or Haven's buyer
+(`validateSiwxChallenge`, in `packages/sdk/src/siwx.ts` since #5199 and re-exported by `packages/signer/src/siwx.ts`), or Haven's buyer
 cannot answer it:
 
 - the proxy's URL is `https`;
@@ -1771,9 +1773,9 @@ The cross-account case is the one #5184 changes. Its check (a product naming a
 check against the merchant's API before the buyer pays) has not shipped, so the
 stand-in is what refuses the second target, and the test asserts the stand-in's
 409. When #5184 ships, the example uses its check and the test asserts the
-proxy's refusal instead. The second-forward case is a harness step: Haven's
-signer can sign the proof, but Haven's SDK has no retry that presents the kept
-payment again (#5199).
+proxy's refusal instead. The second-forward case is a harness step in that
+test. Haven's SDK now makes it too (#5199, section 8), and is tested against
+the proxy in `haven-buyer-retry.test.ts`.
 
 ### The test buyer (#5159)
 
@@ -2562,15 +2564,86 @@ payer over the challenge in this answer, gets the call it paid for, within the
 cap, because the store recorded `failed`.
 
 **Who can present the payment again.** Any buyer that kept its payment header
-and can sign a `SIGN-IN-WITH-X` proof with the payer key can. A Haven agent cannot yet: the SDK has no retry for it, and
-`resumeX402Payment` (local signer path only) re-signs the
-same nonce but refuses once the delegate's funds are gone, which after
-settlement they are. Until a Haven-side retry path exists, a Haven buyer
-whose call failed after settlement has paid for nothing, and the merchant's
-log (`upstream_failed_after_settlement`) is where the merchant sees it. **The
-pilot accepts that loss path** (section 13, owner decision 2026-12-03): the
-merchant refunds by hand from its log. The retry is the second step of #5199
-(owner decision 2026-12-20) and is not built.
+and can sign a `SIGN-IN-WITH-X` proof with the payer key can.
+
+**A Haven buyer does, in one case, since #5199** (owner decisions of
+2026-12-20). When the SDK's own paid request gets a failed-call answer that
+carries a challenge, it presents the same payment again, in the same call:
+
+- **Where.** `packages/sdk/src/settled-call-retry.ts`, called from the paid
+  request of the path that holds the payer's key, for an EIP-3009 payment. The
+  hosted path has no key: there the agent is told how to do the same with
+  `haven_sign_siwx`, in the skill text and in the answer of a recorded failed
+  call (owner decision 3: guidance, no new tool).
+- **What it signs.** One sign-in message per retry, composed by
+  `packages/sdk/src/siwx.ts` from a challenge it validated against the URL just
+  paid. That module is the signer's, moved to the SDK unchanged so that both
+  use one validator and one composer; it refuses a URL that is not https and a
+  challenge whose domain or URI is another origin's. No new consent is asked of
+  the owner (owner decision 2): the signature moves no money.
+- **Its limits.** Only for the host just paid and only for this payment. "This
+  payment" is Haven's fact, not the merchant's: the retry starts only after
+  Haven recorded the failed call, which it does only for a payment whose
+  settlement it verified, and every answer acted on must name the same
+  settlement transaction. At most two retries, and at most two signatures,
+  whatever `forwards_left` the answer claims; the cap is per paid request. The
+  same request to the same URL, through the same send path as the paid request.
+  The sign-in signed has the shape of the challenge this proxy issues. An
+  allow-list, checked before the validator: six fields and the chain, no
+  others; a `domain` that is exactly the host of the URL just paid and a `uri`
+  that is exactly its origin and path; a nonce of 16 to 64 lower-case hex
+  digits (this proxy issues 32); `issuedAt` and `expirationTime` as plain UTC
+  timestamps. The validator alone accepts a host in any letter case, any
+  single-line URI of the right origin, any string `Date.parse` reads and an
+  alphanumeric nonce of eight characters or more, which on a path with no one looking is
+  room for a merchant's own words. The flattened form of the same challenge
+  and timestamps without milliseconds are accepted too. The signer's
+  tool, where an agent asks for the signature, keeps the validator's wider
+  grammar.
+- **Where it stops, by name.** `payment_exhausted`,
+  `bad_request_after_settlement`, `sell_check_refused`,
+  `sell_check_rate_limited`, `payment_bound_to_other_path` and
+  `payment_used_for_other_product` stop it. `payment_already_delivered` and
+  `payment_in_flight` each have their own stop and are not retried.
+  `payment_retry_needs_proof` is retried with the challenge it carries, and
+  `at_capacity_after_settlement` after the wait it names, bounded at 15
+  seconds; both count toward the two. An answer with no challenge, a challenge
+  that fails validation, a non-2xx, a settled answer for another payment, a
+  settled wrapper under an unknown error, and a retry that cannot be sent all
+  stop it. It never pays again.
+- **The payment header** is the one in the paid request's own receipt object.
+  The retry makes no copy of it and stores it nowhere, and sends it only where
+  the paid request went. The SDK already holds that receipt, header included,
+  in its idempotency cache until the authorization's `validBefore`
+  (`x402-funding-leg.ts`, since #1618), and returns it to the caller; both are
+  unchanged. A test walks the client after a call with a retry and after one
+  without, and finds the header in that one place both times. It is not
+  logged, and it is not put in any answer beyond what was returned before.
+- **What is recorded and returned.** A delivered retry is recorded as any
+  delivered answer, and that record closes the failed-call event written
+  before the retry (section 8 of the payment-sequence document). A retry that
+  does not deliver leaves the event open and the caller gets the FIRST answer,
+  the 200 that said the call failed. The retry's own answer is never returned:
+  a non-2xx out of a paid request reads to every caller as a refusal of the
+  paid request, and the local tools act on that by paying again. A retry
+  answer that is an in-band refusal under a 2xx is likewise not recorded as a
+  rejection after funding.
+- **What counts as delivered.** Any 2xx that is not a settled wrapper. A
+  merchant can therefore make a retry read as delivered with an empty or
+  non-JSON 2xx, as it could on the first answer: the cost is a wrong
+  "delivered" on the owner's record, not money.
+
+**What it does not cover.** The retry runs inside the one paid request. It does
+not run for a payment whose settle outcome was unknown (503
+`settlement_unknown`), for a proxy that restarted mid-settle or crashed
+mid-forward, and nothing goes looking for a failed call later. (A second call
+with the same idempotency key presents the cached payment again and is treated
+like the first.) `resumeX402Payment` does not present the kept header either;
+it re-signs
+the same nonce, which the proxy refuses with 402 `payment_mismatch`. For those
+cases the 2026-12-03 decision stands (section 13): the merchant's log
+(`upstream_failed_after_settlement`) is where the merchant sees it, and the
+merchant refunds by hand.
 
 **What the buyer's side records since #5199.** The SDK no longer records this
 2xx as an accepted delivery. It reads the answer with a closed-set classifier
@@ -3020,6 +3093,7 @@ outbox's 24 hours. The README's
 - The licence and the distribution decision come after the pilot (owner decision on [#4884](https://github.com/d-hinders/Haven-AI/issues/4884)).
 - Listing a deployment in Coinbase's directory, and any other directory, is outside the kit epic (#4884) and parked in #4887; section 4 names the fields and keeps them off by default.
 - **Owner decision (2026-12-05, recorded on #5148):** per-IP limits cannot tell hosted Haven buyers apart, because they all reach a merchant from Haven's servers (section 7). The pilot accepts the shared throttle for now; the question is reopened only if a pilot shows Haven buyers being throttled. A request whose header matches a known key's digest is never answered 429 (section 7), so the exposure is unpaid and unverified requests. The evidence is read from the proxy's `unpaid_traffic` lines, `rate_limited.unpaid_per_address` (section 12, #5153): a run of those counts on a deployment Haven buyers use is what the shared throttle looks like.
+- **Owner decision (2026-12-20, #5199):** the first of the cases below, a call that fails after settlement, is now retried by Haven's SDK in the same paid request, at most twice, with the proof (section 8). The other cases are unchanged.
 - **Owner decision (2026-12-03):** a Haven buyer has paid for nothing, until a Haven-side retry path exists, whenever its payment needs any forward other than the reserving request's first, because that forward needs a `SIGN-IN-WITH-X` proof the SDK does not send yet (section 6). The cases: its call fails after settlement (section 8); its settle outcome is unknown, the proxy answers 503 `settlement_unknown`, and the settle lands later; the proxy restarts mid-settle, or the holder passes `RESERVATION_DEADLINE_MS`, and the settle had landed; the proxy crashes mid-forward; and Haven's own 300 s deadline passes first when every step runs to its limit (all section 6). **Decided 2026-12-03 (owner, recorded on #4884): the pilot accepts that.** The merchant refunds by hand from its log. A Haven-side retry (which would present the payment again with a `SIGN-IN-WITH-X` proof) is not built before the first live payment and is later work in #4887.
 - A periodic statement that sums a buyer's per-call receipts is later work (section 11).
 - ERC-7710 support, and advertising it when a facilitator supports it, is

@@ -650,6 +650,37 @@ merchant (`X402AlreadySettledError`). Otherwise it re-signs the same nonce,
 which a merchant kit proxy refuses with 402 `payment_mismatch`, and the SDK
 records that as a rejected retry.
 
+**The SDK retries such a call itself (#5199).** When `HavenClient.fetch()` or
+`payX402Quote()` gets that answer and it carries a `sign_in_with_x` challenge,
+the SDK presents the same payment again, in the same call: the same request,
+the same payment header, plus a `SIGN-IN-WITH-X` proof it signs with the
+delegate key. A merchant kit proxy then serves the call once more without a
+second charge. The limits are the SDK's own: at most two retries, whatever the
+answer says; a proof only for the https URL it just paid; only for the payment
+that answer names; and only once Haven has recorded the failed call, which it
+does only for a payment whose settlement it has verified. It never creates a
+second payment. You get the delivered answer when a retry delivers. Otherwise
+you get the FIRST answer, the `200` that said the call failed, which
+`merchantCallFailedAfterSettlementFor` classifies: the answer of a retry that
+did not deliver is never returned, so a non-2xx can never come back from a
+request that was paid. `retrySettledCall` is exported for a caller that sends
+its own paid request and holds the key.
+
+The sign-in it signs has the shape a merchant kit proxy's challenge has, and
+nothing more. The challenge may carry six fields (`domain`, `uri`, `version`,
+`nonce`, `issuedAt`, `expirationTime`) and its chain; anything more is
+refused. The `domain` must be exactly the host of the URL just paid and the
+`uri` exactly its origin and path. The nonce must be 16 to 64 lower-case hex
+digits, and the two times plain UTC timestamps. So what the merchant still
+chooses in the signed message is the nonce's hex digits and the digits of the
+two timestamps: no letters beyond a to f, and no words.
+
+It does not retry a payment whose settle outcome was unknown (a `503`). It
+does not go looking for failed calls later. A second call with the same
+idempotency key presents the cached payment again, and is treated like the
+first: up to two more retries. The signature is a sign-in message and moves no
+money.
+
 A `rejected` report writes the same open `merchant_retry_rejected_after_payment`
 reconciliation event the built-in retry writes, so the next
 `getPaymentStatus()` answers `phase: funded_but_unsettled` /

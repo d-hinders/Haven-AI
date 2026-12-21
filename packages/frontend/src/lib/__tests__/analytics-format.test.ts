@@ -348,6 +348,11 @@ describe('formatAnalyticsAmountCompact under half a cent (#5194)', () => {
   const unchanged = ['0.005', '0.01', '0.5', '999', '1234', '1234567'].flatMap((amount) =>
     CURRENCIES.map((currency) => [amount, currency] as const),
   )
+  it('a negative figure keeps the compact form from half a cent up, and the full form below', () => {
+    expect(formatAnalyticsAmountCompact('-1234', 'USD')).toBe(compactBefore(-1234, 'USD'))
+    expect(formatAnalyticsAmountCompact('-0.0031', 'USD')).toBe('-$0.0031')
+  })
+
   it.each(unchanged)('%s %s is the compact Intl output, unchanged', (amount, currency) => {
     expect(formatAnalyticsAmountCompact(amount, currency)).toBe(compactBefore(Number.parseFloat(amount), currency))
   })

@@ -672,6 +672,25 @@ describe('MoneyPanel — the agent rows under half a cent (#5194)', () => {
     expect(headline()).toBe('$45.00')
   })
 
+  it('decides over the rows rendered, not over every agent: folded agents under half a cent do not raise the column', () => {
+    // Each folded agent is under half a cent, but no ROW is: their sum reads
+    // $0.01. Deciding over all agents would print four decimals everywhere.
+    const agents = [
+      agent('a1', 'Research agent', 20),
+      agent('a2', 'Data-feed agent', 15),
+      agent('a3', 'Ops agent', 10),
+      agent('a4', 'Billing agent', 0.004),
+      agent('a5', 'Support agent', 0.004),
+    ]
+    render(<MoneyPanel {...baseProps} overview={overview({ d30NetUsd: 45.008, agents })} />)
+    expect(rows()).toEqual([
+      ['Research agent', '$20.00'],
+      ['Data-feed agent', '$15.00'],
+      ['Ops agent', '$10.00'],
+      ['2 other agents', '$0.01'],
+    ])
+  })
+
   it('raises an "N other agents" figure that is itself at or above half a cent', () => {
     // The two folded agents add up to 0.006, which alone would print $0.01:
     // the named row under half a cent is what raises it to four.

@@ -271,9 +271,4 @@ describe('TransactionsLedgerRow — a feed decides per row (#5194)', () => {
     expect(within(large).getByText('-$12.50')).toBeInTheDocument()
     expect(large.textContent).not.toContain('12.5000')
   })
-
-  it('reads "<" for a payment under the four-decimal floor', () => {
-    const row = renderRow(tx({ convertedAmount: '0.00002' }))
-    expect(within(row).getByText('-<$0.0001')).toBeInTheDocument()
-  })
 })

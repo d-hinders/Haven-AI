@@ -221,7 +221,7 @@ export function MerchantsTable({
   const roster = new Map(
     agents.map((agent) => [agent.id, { name: agent.name, avatarTint: agent.avatar_tint }] as const),
   )
-  // #5194: the Spend column decides once, over the rows this table receives
+  // #5194: the Spent column decides once, over the rows this table receives
   // (the server's top ten): four decimals in every cell when any row is under
   // half a cent. The mobile card is a standalone figure and decides per value.
   const spendDecimals = analyticsColumnDecimals(merchants.map((merchant) => merchant.spent))

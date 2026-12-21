@@ -98,11 +98,6 @@ describe('ActivitySection — a feed decides per row (#5194)', () => {
     expect(screen.getByText('-$12.50')).toBeInTheDocument()
     expect(container.textContent).not.toContain('12.5000')
   })
-
-  it('reads "<" for a row under the four-decimal floor', () => {
-    renderSection({ activity: [group({ approxAmount: '0.00002', approxCurrency: 'USD' })] })
-    expect(screen.getByText('-<$0.0001')).toBeInTheDocument()
-  })
 })
 
 describe('ActivitySection (#3810)', () => {

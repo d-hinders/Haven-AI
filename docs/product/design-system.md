@@ -1474,8 +1474,9 @@ answered: *"App-wide"*.
     every cell shows four. Each cell then shows its booked figure rounded to
     four decimals as received — `$12.4983` beside `$0.0031`, not a two-decimal
     rounding padded with zeros (owner decision, Antonio, 2026-12-21). That
-    four-decimal form is the booked figure, not an exact amount. The columns:
-    the Spend column of Analytics' agents and merchants tables (decided once
+    four-decimal form is the booked figure, not an exact amount. A zero in
+    such a column reads `$0.0000`, as in the Sales Revenue column. The columns:
+    the Spent column of Analytics' agents and merchants tables (decided once
     over the rows the table receives), the Money panel's rows on the dashboard
     (the agents, "N other agents" and "Agents since removed"; the headline
     above them is standalone), and the per-token value rows of each card on
@@ -1517,8 +1518,8 @@ Where the exact amount is known the decision is ONE function — `amountDecimals
 in `lib/sales.ts`, which answers for one atomic amount and for a set of them (a
 column) — and `salesAmountText`, `salesSumAmountText`, `tokenText` and
 `SalesBreakdownCard`'s Revenue column all ask it. Where only a booked figure is
-known it is `fiatDecimals` in `lib/format.ts` (#5194). Both end in the same
-threshold, `isSubCent`. `formatFiatDisplay`'s output for a single value is what
+known it is `fiatDecimals` in `lib/format.ts` (#5194). A converted figure is
+judged by the same threshold in both, `isSubCent`. `formatFiatDisplay`'s output for a single value is what
 it was before #5194.
 
 The sign still comes only from `direction` (a negative magnitude cannot

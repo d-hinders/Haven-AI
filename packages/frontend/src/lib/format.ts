@@ -228,8 +228,9 @@ export function formatFiatDisplay(
  * count: the rule never asks for two there (a figure that would print `0.00`
  * is never printed), and the sign still comes from the input.
  *
- * `formatFiatDisplay`'s signature and threshold are unchanged: it is this
- * function at four decimals for a sub-cent figure, and `formatFiat` otherwise.
+ * `formatFiatDisplay` is this function at four decimals for a figure under
+ * half a cent, or for any figure in a column that needs four (#5194), and
+ * `formatFiat` otherwise. Its threshold is unchanged.
  */
 export function formatFiatAt(
   value: number,

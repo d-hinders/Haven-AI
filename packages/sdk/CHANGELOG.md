@@ -15,6 +15,8 @@ required") is refused — reword to "no update needed", or quote it in a code sp
 
 ## Unreleased
 
+## 0.16.0-alpha.0 — 2026-12-22
+
 ### Added
 
 - **A settled payment is presented again when the merchant's call failed (#5199).** When a merchant kit proxy answers a paid request with "the payment settled and the call failed", the client sends the same request again with the same payment header and a `SIGN-IN-WITH-X` proof, so the buyer gets the call it paid for without paying twice. At most two retries, only for an EIP-3009 payment whose key the client holds, only to the https URL it just paid, and only once Haven has recorded the failed call. **The client now signs that sign-in message with the delegate key without being asked;** it moves no money and authorises no payment. New exports: `retrySettledCall`, `merchantCallFailedAfterSettlementFor`, `merchantSettledAnswerFor`, the sign-in helpers (`validateSiwxChallenge`, `composeSiwxMessage`, `buildSiwxPayload`, `encodeSiwxHeader`) and their types.

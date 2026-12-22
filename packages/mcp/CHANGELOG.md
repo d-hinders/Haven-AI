@@ -15,6 +15,8 @@ required") is refused — reword to "no update needed", or quote it in a code sp
 
 ## Unreleased
 
+## 0.16.0-alpha.0 — 2026-12-22
+
 ### Added
 
 - **The pay tools ask again for a paid call the merchant failed to serve (#5199).** When a merchant kit proxy answers that the payment settled and the call failed, the tool retries the same payment at most twice, with a sign-in proof the delegate key signs, and never pays again. When the retries do not help, the payment is recorded as taken by the merchant and not delivered.

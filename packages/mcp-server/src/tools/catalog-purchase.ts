@@ -128,9 +128,17 @@ function discoveryHintFor(entry: {
     // the merchant cannot answer usefully (Anchor's token price answers a
     // GET 402 but its paid call is a POST with a {symbol} body). The hint
     // carries the declared shape; a row that declares none stays GET-only.
-    const args: { url: string; method?: string; body?: string } = { url: entry.resourceUrl }
+    const args: { url: string; method?: string; headers?: Record<string, string>; body?: string } = {
+      url: entry.resourceUrl,
+    }
     if (entry.httpMethod) args.method = entry.httpMethod
-    if (entry.bodyExample) args.body = JSON.stringify(entry.bodyExample)
+    if (entry.bodyExample) {
+      // #5249: the body travels with its Content-Type. No tool infers one: a
+      // merchant kit refuses a product with an `input_schema` without it, and
+      // any other API would receive the paid call as plain text.
+      args.headers = { 'Content-Type': 'application/json' }
+      args.body = JSON.stringify(entry.bodyExample)
+    }
     return { suggested_tool: 'haven_quote_x402', suggested_arguments: args }
   }
   if (entry.status === 'degraded') {

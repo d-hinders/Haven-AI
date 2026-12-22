@@ -2587,6 +2587,79 @@ What you should see: the agent gets the upstream answer with a
 `PAYMENT-RESPONSE` header, the proxy logs `payment_settled` and
 `payment_delivered`, and the USDC arrives in your Sales account.
 
+## Get listed in Haven's catalogue
+
+Haven agents find merchants in Haven's catalogue. You can list your proxy there
+yourself, with no approval step. You need three things:
+
+- **The proxy running on a public https address, taking payments.** A preview
+  (`PREVIEW=on`) cannot be listed.
+- **A domain whose DNS you control**, pointed at the proxy, with `PUBLIC_BASE_URL`
+  set to that `https` origin and the proxy restarted before you submit. The
+  listing check does not catch a wrong value, but buyers' tools do: the challenge
+  names that address, and a buyer's retry of a failed call is refused when it
+  differs from the address they called. A platform address
+  such as `your-service.up.railway.app` cannot be listed yet: the proof below is
+  a DNS record, and you cannot publish one on the platform's domain. The proof
+  can also be a file on your domain, but the kit does not serve that file.
+- **One product Haven can call from your discovery document alone.** Haven takes
+  the first of your first 20 products that is a `GET` or `POST` route with no
+  path parameter, and tries no other. A `POST` product also needs an
+  `input_example`, a JSON object of at most 16 KiB and 32 levels. An unpaid call
+  to that product, with that example as the body, must answer 402: anything else,
+  a redirect or a 400 included, fails the check. Try it before you submit.
+
+1. **Submit your address, without a path.** Haven first asks this exact address
+   whether it is an MCP server, with one `POST`. Your proxy answers 404 at `/`,
+   unless you sell a product there; the path of a `POST` product would count as
+   one more unpaid call to it.
+
+   ```bash
+   curl -s -X POST https://havenbackend-dev-8b95.up.railway.app/catalog/submit \
+     -H 'Content-Type: application/json' \
+     -d '{"resource_url":"https://api.example.com/","merchant_name":"Example"}'
+   # {"id":"<submission id>","verify_token":"<token>","status":"submitted"}
+   ```
+
+2. **Read the record to publish.**
+
+   ```bash
+   curl -s https://havenbackend-dev-8b95.up.railway.app/catalog/submit/<submission id>
+   ```
+
+   While the proof is open the answer carries `instructions.dns_txt`: a `name`,
+   `_haven-verify.api.example.com`, and a `value`. If there is no `instructions`,
+   the proof is not switched on at that Haven address yet.
+3. **Publish it** as a TXT record at that name, with exactly that value. You have
+   seven days from the submission.
+4. **Wait, and read the status again.** Haven looks every five minutes. The
+   status goes from `submitted` to `ownership_verified`, then to
+   `verified_payable`, and the listing is then live. `failed` means the proof
+   expired or three checks in a row failed; submit again, and publish the new
+   value.
+
+To check your product, Haven asks the submitted address whether it is an MCP
+server, reads `https://<your host>/.well-known/x402`, and sends **one unpaid
+request** to the product, with your `input_example` as the body for a `POST`.
+It pays nothing. The request counts against your limit on unpaid calls, and a product
+with a `sell_check` runs that check. Haven repeats this about once a
+day, and three failures in a row take the listing down. Each request has five
+seconds to answer, so on Railway keep Sleep off while you are listed: a cold start
+has been measured at 3.8 to 5.0 s.
+
+**What the listing shows and means.** One product, not your whole list: its name,
+description, address and network. The Verified mark means that you control the
+domain and that the address answered with a payment request Haven's agents could
+pay. It says nothing about the quality of what you sell, and it is not an
+approval by Haven. Haven stores no price: a buyer gets it from your proxy when it
+asks. The buyer pays your address directly, and no payment passes through Haven.
+
+The kit runs on Base Sepolia only, so the listing is a test-network listing. Of
+agents, only those on Base Sepolia find it; people see it in a Haven Marketplace
+that lists test networks.
+
+This has not been tried with a deployed proxy yet.
+
 ## Reference
 
 ### All settings
@@ -3053,7 +3126,7 @@ of what you refunded, by `key` or by `tx_hash`.
 
 **The address that paid** is the payer the payment's authorization named. The
 command says nothing about where a refund should go; that is decided in the
-refund work of [#4887](https://github.com/d-hinders/Haven-AI/issues/4887).
+refund work of [#5254](https://github.com/d-hinders/Haven-AI/issues/5254).
 
 **The proxy must be stopped, or a copy read.** A running proxy holds the
 store's lock, which shuts readers out too. Run against it, the command exits 1
@@ -3206,7 +3279,7 @@ to the section that explains it.
   ([x402 version 1](#x402-version-1)).
 - **A Haven agent needs an open budget.** An agent whose budget is pinned to one
   recipient cannot pay an arbitrary merchant ([Who can pay](#who-can-pay)).
-  #4887 item 11 (ERC-7710 in the kit) is what lifts it.
+  #5254 item 11 (ERC-7710 in the kit) is what lifts it.
 - **A payment from your own agent or account is not a sale.** It is a move
   between your accounts, so it does not appear as revenue on the Sales page
   ([Who can pay](#who-can-pay)).
@@ -3273,7 +3346,12 @@ to the section that explains it.
   decided on 2026-12-21 and does not open mainnet: that is a separate go-live
   step by the owner (#5061).
 - **No Coinbase directory listing.** `DIRECTORY_LISTING=on` is refused at
-  startup ([All settings](#all-settings)). It is parked in #4887.
+  startup ([All settings](#all-settings)). It is parked in #5254. Haven's own
+  catalogue takes your proxy
+  ([Get listed in Haven's catalogue](#get-listed-in-havens-catalogue)).
+- **A platform domain cannot be listed in Haven's catalogue.** The domain proof
+  is a DNS record, and the kit does not serve the file form of it
+  ([Get listed in Haven's catalogue](#get-listed-in-havens-catalogue)).
 
 ## Where the design lives
 

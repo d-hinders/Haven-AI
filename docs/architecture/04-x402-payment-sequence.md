@@ -1004,9 +1004,14 @@ hosted surface an operator MCP entry points at the cap-free
 server must never invent) and an HTTP entry at `haven_quote_x402 { url }` — with
 `method` and `body` added to the hint when the row declares them (#3769: a
 GET-only suggestion for a POST-declared resource described a call the merchant
-cannot answer usefully; `body` is the JSON string of the row's `body_example`);
+cannot answer usefully; `body` is the JSON string of the row's `body_example`),
+and since #5249 `headers: { "Content-Type": "application/json" }` beside a
+`body`, because no Haven tool infers it and a merchant kit refuses a product
+with an `input_schema` without it;
 the local runtime points at its pay tools with `{ merchant_url, tool_name,
-arguments }` (`arguments` only when the row carries them) / `{ url }`. A
+arguments }` (`arguments` only when the row carries them) / `haven_pay_x402`
+with the same `{ url, method, headers, body }` (the `url` alone before #5249).
+A plain-HTTP merchant that listed itself (#5249) is such an HTTP row. A
 self-submitted (`source: 'ingestion'`) MCP row is the exception on the hosted
 surface (#4823): it is listed to agents but the agent detail read answers it
 404, so it points at `haven_quote_mcp_tool { merchant_url, tool_name }` — the

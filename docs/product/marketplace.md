@@ -90,8 +90,10 @@ what vouches for them, not the seed.
 ## What a reader sees, and on which chains
 
 `GET /merchants` lists every live merchant with at least one non-delisted
-offer on a chain this deployment lists, or a verified self-submitted offer
-(those carry no chain and are never chain-filtered). Real merchants sort
+offer on a chain this deployment lists, or a verified self-submitted offer. A
+self-submitted MCP offer carries no chain and is never chain-filtered; a
+self-submitted plain-HTTP offer (#5249) names its merchant's one network and is
+filtered like an operator offer. Real merchants sort
 before test merchants. `GET /merchants/{slug}` answers the merchant and its
 offers on those chains; a live merchant with nothing to show on them is a 404,
 so the grid and the page agree.
@@ -593,7 +595,7 @@ string, `next.config.ts`); the sidebar label is "Marketplace", same index in
   networks is a testnet (core's faucet field, `isTestnetChain`, not a
   hard-coded id), read off the served data rather than
   `NEXT_PUBLIC_HAVEN_ENV` (epic decision 10). A merchant that lists no
-  network — coming soon, or every offer self-submitted — stays visible under
+  network — coming soon, or every offer a self-submitted MCP one — stays visible under
   any network filter. Test content has one control: the `test-fixture`
   category gets no pill, and a `?category=test-fixture` deep link opens as
   "All". The pills are built from the merchants that pass the NETWORK facet

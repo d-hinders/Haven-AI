@@ -1023,6 +1023,16 @@ from an SDK that carries the helper (published `@haven_ai/mcp` pins its SDK
 exactly, so after a release). The description gains one guidance sentence;
 `description-size.test.ts` was re-derived for it (round 26).
 
+As of #5249, the hint `haven_discover_tools` gives for a plain-HTTP row carries
+the whole call on both surfaces: `url`, `method` when the row declares one, and
+for a row with an example body the `body` (a JSON string) with `headers: {
+"Content-Type": "application/json" }`. The hosted hint (`haven_quote_x402`)
+carried `method` and `body` since #3769 and gains the header; the local hint
+(`haven_pay_x402`) was the `url` alone. No tool, argument or description moved.
+Skew: the hosted server has it as soon as it deploys; a published local runtime
+keeps suggesting the `url` alone until a release, so on it a POST listing is
+still called with GET unless the agent adds the method, body and header itself.
+
 One **deliberate local/hosted skew**, recorded because this table exists to
 catch exactly that: the **local stdio** `haven_quote_x402` returns the SDK's
 own `X402Quote` plus only the fields its own `expected_amount` comparison adds,

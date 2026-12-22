@@ -266,6 +266,7 @@ describe('haven_discover_tools', () => {
     expect(anchor.suggested_arguments).toEqual({
       url: 'https://api.anchor-x402.test/v1/price/token',
       method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
       body: '{"symbol":"BTC"}',
     })
     expect(() => parseStrict('haven_quote_x402', anchor.suggested_arguments)).not.toThrow()
@@ -282,6 +283,44 @@ describe('haven_discover_tools', () => {
       required: ['prompt'],
     })
     expect(soundside.http_method).toBeNull()
+  })
+
+  it('a self-submitted plain-HTTP row gets a haven_quote_x402 hint with the call the probe made (#5249)', async () => {
+    const row = {
+      name: 'Company lookup', description: 'One lookup', category: 'api', rail: 'x402', protocol: 'http',
+      tool_name: null, tool_arguments: null, tool_arguments_schema: null,
+      price_display: null, price_atomic: null, asset: null, asset_transfer_methods: null,
+      network: 'eip155:84532', status: 'active', verified_at: '2026-12-22T10:00:00.000Z',
+      source: 'ingestion', domain_verified: true, verified_payable: true,
+    }
+    stubFetch({
+      'GET /catalog': {
+        status: 200,
+        body: {
+          entries: [
+            { ...row, id: 'kit_post', resource_url: 'https://kit.test/v1/enrich', http_method: 'POST', body_type: 'json', body_example: { q: 'acme' } },
+            { ...row, id: 'kit_get', resource_url: 'https://kit.test/v1/lookup', http_method: 'GET', body_type: null, body_example: null },
+          ],
+        },
+      },
+    })
+    const result = ok<Array<{ id: string; suggested_tool?: string; suggested_arguments?: Record<string, unknown> }>>(
+      await handlers().haven_discover_tools({}),
+    )
+    const [post, get] = result.data
+    expect(post.suggested_tool).toBe('haven_quote_x402')
+    expect(post.suggested_arguments).toEqual({
+      url: 'https://kit.test/v1/enrich',
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{"q":"acme"}',
+    })
+    expect(get.suggested_tool).toBe('haven_quote_x402')
+    // A GET carries neither a body nor a Content-Type.
+    expect(get.suggested_arguments).toEqual({ url: 'https://kit.test/v1/lookup', method: 'GET' })
+    for (const entry of result.data) {
+      expect(() => parseStrict('haven_quote_x402', entry.suggested_arguments)).not.toThrow()
+    }
   })
 
   it('carries the merchant wire-shaped when the backend sends one, and omits it when it does not (#3078)', async () => {

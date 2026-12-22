@@ -104,7 +104,9 @@ last-verified: "2026-12-21"
 > pay tool itself is unchanged. The `haven_discover_tools` description gains the
 > exception to "VERBATIM" (`tools-list.snapshot.json`,
 > `local-tool-contract.golden.json`, `description-size.test.ts` round 39 and the
-> parity manifest move for it), so the hosted contract fingerprint moves. No
+> parity manifest move for it), so the hosted contract fingerprint moves. Both
+> servers' `instructions` state the same rule, and the local ones send a
+> plain-HTTP catalogue entry through the quote. No
 > tool, input schema, strict-input entry, `next-arguments-corpus.json` row,
 > expected-context version or consent hash changes.
 > Skew: the hosted server has it when it deploys. An installed local runtime

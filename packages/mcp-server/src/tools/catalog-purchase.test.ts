@@ -304,6 +304,7 @@ describe('haven_discover_tools', () => {
           entries: [
             { ...row, id: 'kit_post', resource_url: 'https://kit.test/v1/enrich', http_method: 'POST', body_type: 'json', body_example: { q: 'acme' } },
             { ...row, id: 'kit_get', resource_url: 'https://kit.test/v1/lookup', http_method: 'GET', body_type: null, body_example: null },
+            { ...row, id: 'kit_empty', resource_url: 'https://kit.test/v1/run', http_method: 'POST', body_type: 'json', body_example: {}, status: 'degraded' },
           ],
         },
       },
@@ -311,7 +312,10 @@ describe('haven_discover_tools', () => {
     const result = ok<Array<{ id: string; suggested_tool?: string; suggested_arguments?: Record<string, unknown> }>>(
       await handlers().haven_discover_tools({}),
     )
-    const [post, get] = result.data
+    const [post, get, empty] = result.data
+    // #5256: an empty example is still the merchant's, on a degraded row too.
+    expect(empty.suggested_arguments).toMatchObject({ body: '{}' })
+    expect(empty).toHaveProperty('example_arguments', ['body'])
     expect(post.suggested_tool).toBe('haven_quote_x402')
     expect(post.suggested_arguments).toEqual({
       url: 'https://kit.test/v1/enrich',

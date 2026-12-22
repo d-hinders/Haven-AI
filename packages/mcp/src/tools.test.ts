@@ -2358,7 +2358,7 @@ describe('haven_discover_tools (#349)', () => {
     // What the marker asks for: the example's field, the user's value, before the quote.
     const quote = await h.haven_quote_x402({ ...entry.suggested_arguments, body: '{"q":"haven"}' })
     expect(quote.success).toBe(true)
-    // The quote made the catalogue read's one follow-up call, to the merchant, unpaid.
+    // One catalogue read, then one unpaid merchant request.
     expect(fetchMock).toHaveBeenCalledTimes(2)
     const merchantCalls = () => fetchMock.mock.calls
       .filter(([input]) => String(input).startsWith('https://api.merchant.example/'))
@@ -2403,12 +2403,13 @@ describe('haven_discover_tools: a plain-HTTP row carries its call into haven_quo
         entries: [
           { ...row, id: 'kit_post', resource_url: 'https://kit.test/v1/enrich', http_method: 'POST', body_type: 'json', body_example: { q: 'acme' } },
           { ...row, id: 'kit_get', resource_url: 'https://kit.test/v1/lookup', http_method: 'GET', body_type: null, body_example: null },
+          { ...row, id: 'kit_empty', resource_url: 'https://kit.test/v1/run', http_method: 'POST', body_type: 'json', body_example: {}, status: 'degraded' },
         ],
       }),
     )
     const result = await localHandlers().haven_discover_tools({})
     const data = (result as { data: Array<{ suggested_tool: string; suggested_arguments: unknown; example_arguments?: string[] }> }).data
-    expect(data.map((e) => e.suggested_tool)).toEqual(['haven_quote_x402', 'haven_quote_x402'])
+    expect(data.map((e) => e.suggested_tool)).toEqual(['haven_quote_x402', 'haven_quote_x402', 'haven_quote_x402'])
     expect(data[0].suggested_arguments).toEqual({
       url: 'https://kit.test/v1/enrich',
       method: 'POST',
@@ -2419,6 +2420,9 @@ describe('haven_discover_tools: a plain-HTTP row carries its call into haven_quo
     // #5256: the example is marked beside the arguments; a row without one carries no marker.
     expect(data[0].example_arguments).toEqual(['body'])
     expect(data[1]).not.toHaveProperty('example_arguments')
+    // An empty example is still the merchant's, on a degraded row too.
+    expect(data[2].suggested_arguments).toMatchObject({ body: '{}' })
+    expect(data[2].example_arguments).toEqual(['body'])
     for (const entry of data) {
       expect(z.object(toolSchemas.haven_quote_x402).strict().safeParse(entry.suggested_arguments).success).toBe(true)
     }

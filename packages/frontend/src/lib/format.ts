@@ -166,6 +166,27 @@ export function isSubCent(value: number): boolean {
   return value !== 0 && Math.abs(value) < SUB_CENT_THRESHOLD
 }
 
+/** How many decimals a fiat figure shows: two, or four. Never three or five. */
+export type FiatDecimals = 2 | 4
+
+/**
+ * The two-or-four decision for a BOOKED or CONVERTED figure (#5194, epic
+ * #5192; owner answer A, 2026-12-10): a figure with no exact token amount
+ * behind it needs four decimals only when it is under half a cent
+ * (`isSubCent`). Its third and fourth decimals are otherwise a rate's
+ * rounding, not money, so 0.018 reads `$0.02` here.
+ *
+ * Asked with one value it answers for a standalone figure or a feed row;
+ * asked with a set it answers for a COLUMN: four if any value needs four, so
+ * the decimal points line up. `isSubCent` stays the one threshold; the exact
+ * amounts of Sales ask `amountDecimals` in `lib/sales.ts`, which also ends in
+ * `isSubCent` for a converted figure.
+ */
+export function fiatDecimals(value: number | readonly number[]): FiatDecimals {
+  const values = typeof value === 'number' ? [value] : value
+  return values.some(isSubCent) ? 4 : 2
+}
+
 /**
  * `formatFiat` for DISPLAY (owner decision 2026-10-22 on the transactions
  * epic, superseding #3897's "<$0.01"): a non-zero figure under a cent
@@ -177,14 +198,50 @@ export function isSubCent(value: number): boolean {
  * glyph ("-$0.0010", "\u2212<0,0001 kr"); callers that sign by direction
  * (`Amount`) pass the magnitude.
  *
- * Deliberately NOT folded into `formatFiat`: that one also drives the
- * balance count-up, the "since yesterday" line and /accounts, which keep
- * plain 2-decimal rounding.
+ * `columnDecimals` (#5194) is a column's answer from `fiatDecimals`. It can
+ * only RAISE precision: at 4 every value prints four decimals, rounded to
+ * four as received (a booked 12.4983 reads `$12.4983`; owner decision
+ * 2026-12-21), and at 2 or absent a figure under half a cent still prints
+ * four. No caller can make a non-zero figure read `0.00`.
+ *
+ * Deliberately NOT folded into `formatFiat`, which stays the plain
+ * two-decimal formatter this one builds on. Since #5195 step 1a the fiat
+ * balance totals (the dashboard total, the accounts overview total, the
+ * account page total), the sparkline's spoken range and the rate line print
+ * through this function, and since step 1b so does the mixed-token budget
+ * total in `lib/agent-spend-summary.ts`: `formatFiat` has no caller left
+ * outside this file.
  */
-export function formatFiatDisplay(value: number, currency: 'USD' | 'EUR' | 'SEK'): string {
-  if (!isSubCent(value)) return formatFiat(value, currency)
+export function formatFiatDisplay(
+  value: number,
+  currency: 'USD' | 'EUR' | 'SEK',
+  columnDecimals?: FiatDecimals,
+): string {
+  if (columnDecimals !== 4 && fiatDecimals(value) === 2) return formatFiat(value, currency)
+  return formatFiatAt(value, currency, 4)
+}
+
+/**
+ * `formatFiat` at an EXPLICIT decimal count (#5193, epic #5192): the one
+ * formatter behind `formatFiatDisplay` and the two-or-four rule, so a figure
+ * the rule decides is printed by the same Intl setup, the same locale and the
+ * same floor as every other fiat figure.
+ *
+ * A non-zero figure under `SUB_CENT_DISPLAY_FLOOR` reads `<0.0001` at either
+ * count: the rule never asks for two there (a figure that would print `0.00`
+ * is never printed), and the sign still comes from the input.
+ *
+ * `formatFiatDisplay` is this function at four decimals for a figure under
+ * half a cent, or for any figure in a column that needs four (#5194), and
+ * `formatFiat` otherwise. Its threshold is unchanged.
+ */
+export function formatFiatAt(
+  value: number,
+  currency: 'USD' | 'EUR' | 'SEK',
+  fractionDigits: 2 | 4,
+): string {
   // The locale's own minus glyph (U+2212 in sv-SE, '-' in en-US and de-DE),
-  // so a negative sub-cent figure signs the same way `formatFiat` does.
+  // so a negative figure signs the same way `formatFiat` does.
   const minus =
     new Intl.NumberFormat(currencyLocale(currency))
       .formatToParts(-1)
@@ -193,8 +250,8 @@ export function formatFiatDisplay(value: number, currency: 'USD' | 'EUR' | 'SEK'
   const abs = Math.abs(value)
   // Still rounds to 0.0000 at 4 decimals: say "<" instead, against the
   // smallest figure the format can show. The sign still comes from the input.
-  if (abs < SUB_CENT_DISPLAY_FLOOR) return `${sign}<${fiatOf(0.0001, currency, 4)}`
-  return `${sign}${fiatOf(abs, currency, 4)}`
+  if (abs !== 0 && abs < SUB_CENT_DISPLAY_FLOOR) return `${sign}<${fiatOf(0.0001, currency, 4)}`
+  return `${sign}${fiatOf(abs, currency, fractionDigits)}`
 }
 
 /** Below this magnitude a sub-cent figure would still show 0.0000 at 4 decimals. */

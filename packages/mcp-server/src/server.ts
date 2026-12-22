@@ -19,7 +19,7 @@ export { AGENT_IDENTITY_UNVERIFIED, IDENTITY_GATE_EXEMPT } from './tools/identit
 export { HOSTED_CONTRACT_FINGERPRINT } from './contract-fingerprint.js'
 
 export const HOSTED_SERVER_NAME = '@haven_ai/mcp-server'
-export const HOSTED_SERVER_VERSION = '0.15.0-alpha.0'
+export const HOSTED_SERVER_VERSION = '0.16.0-alpha.0'
 
 /**
  * MCP `instructions` — the critical path, surfaced to the model at
@@ -74,8 +74,11 @@ export const HOSTED_INSTRUCTIONS = [
   'carries the answer in budget_check. When a quote returns safe_to_continue',
   'false — the quoted amount exceeds the budget, the agent\'s budget for the',
   'token has ENDED (waiting will not help; the owner must set a new one), it',
-  'does not match an expected_amount you stated, or the price could not be',
-  'compared at all (price_comparison_made: false) — do NOT proceed to pay: no',
+  'does not match an expected_amount you stated, the price could not be',
+  'compared at all (price_comparison_made: false), or the merchant offers no',
+  'payment option on the agent\'s network (haven_quote_x402: quote_stop_cause;',
+  'the MCP and catalog quotes refuse with X402_NO_OPTION_ON_AGENT_CHAIN;',
+  'X402_AGENT_CHAIN_UNKNOWN means re-call the same tool once) — do NOT proceed to pay: no',
   'cap is prefilled, and the price or the budget needs the user first. (This is',
   'advisory only: the on-chain policy still gates the actual payment.)',
   'Every payment tool response carries next_action,',
@@ -88,6 +91,9 @@ export const HOSTED_INSTRUCTIONS = [
   'https paywall), call haven_quote_x402, then haven_pay_x402_quote with the',
   "quote's next_arguments { url, method, headers, body, max_amount_human } and no",
   'payment_required: Haven fetches the challenge itself, so never copy it.',
+  'When a catalog hint or refusal carries example_arguments, the values it names',
+  'are the merchant\'s example: keep the fields and put in what the user asked for',
+  'BEFORE you quote, because the body you quote is the one you pay for.',
   'When the price is stated up front (an invoice total, for example), pass it',
   'as expected_amount on the quote: if the challenge quotes anything else, the',
   'quote returns safe_to_continue false with no cap and no next tool — stop',

@@ -57,7 +57,7 @@ describe('pruneSignerRuntimes (#3123)', () => {
     const key = runtimeSpecOverrideDirectoryKey(['@haven_ai/signer@dev', '@haven_ai/sdk@dev'])
     expect(key).toMatch(/^override-[0-9a-f]{12}$/)
     const overrideDir = await seedRuntimeDir(root, key, 512)
-    const keptOverrideKey = runtimeSpecOverrideDirectoryKey(['@haven_ai/signer@alpha'])
+    const keptOverrideKey = runtimeSpecOverrideDirectoryKey(['@haven_ai/signer@latest'])
     const keptOverride = await seedRuntimeDir(root, keptOverrideKey, 256)
     await seedAgentReferencing(homeDir, 'agent-dev', keptOverride)
 

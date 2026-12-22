@@ -18,11 +18,11 @@ import type { AwaitingConnectionStage } from '@/hooks/useAgentConnectionSetupSta
 const EXPIRES_AT = '2099-01-01T00:00:00.000Z'
 const SETUP = {
   setup_id: 'setup-1',
-  setup_prompt: 'npx @haven_ai/connect@alpha --token hv_setup_test',
+  setup_prompt: 'npx @haven_ai/connect@latest --token hv_setup_test',
   setup_token: 'hv_setup_test',
   expires_at: EXPIRES_AT,
   status: 'awaiting_connection',
-  connector_command: 'npx @haven_ai/connect@alpha --token hv_setup_test',
+  connector_command: 'npx @haven_ai/connect@latest --token hv_setup_test',
   // #2522: REQUIRED on the create response, mirroring the backend. Required
   // rather than optional for the same reason `connector_package` is — an
   // optional field pushes a URL-assembling fallback back into every client —
@@ -31,7 +31,7 @@ const SETUP = {
   // the contract is real.
   approval_url: 'https://app.example.test/agents?setup=setup-1',
   // #2422: the spec on its own, mirroring what the backend now returns.
-  connector_package: '@haven_ai/connect@alpha',
+  connector_package: '@haven_ai/connect@latest',
 } satisfies CreateSetupResponse
 
 function renderWaiting(

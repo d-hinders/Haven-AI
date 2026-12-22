@@ -13,7 +13,7 @@ covers:
   - packages/backend/src/middleware/owner-cli.ts
   - packages/backend/src/middleware/auth.ts
   - packages/backend/src/domain/redact-vendor-secrets.ts
-last-verified: "2026-10-02"
+last-verified: "2026-12-15"
 ---
 
 # CLI feedback channel (#3597)
@@ -57,7 +57,7 @@ session within a week of a DST change. **Every read filters
 a read never serves an expired row, whether or not it has physically been
 deleted yet.
 
-The purge (`deleteExpiredFeedback`) runs on `index.ts`'s
+The purge (`deleteExpiredFeedback`) runs on `background-jobs.ts`'s
 `FEEDBACK_SWEEP_INTERVAL_MS` (5 minutes), leader-gated through `runIfLeader`
 (`platform/leader-lock.ts`, `LEADER_LOCK_KEYS.feedbackSweep` = `811012`) —
 exactly one replica sweeps per tick, mirroring the rate-limit-counter sweep

@@ -22,25 +22,25 @@ import { HAVEN_CONNECTOR_CHANNEL, resolveConnectorChannel } from '@haven_ai/sdk'
  * rendered handout the same way, one layer up.
  */
 describe('parseConnectorChannel — the default (#2422)', () => {
-  it('is exactly "alpha", and that literal is written here rather than derived', () => {
+  it('is exactly "latest", and that literal is written here rather than derived', () => {
     // Deliberately NOT `expect(...).toBe(DEFAULT_CONNECTOR_CHANNEL)`: an
     // assertion against the constant follows the constant and proves nothing
     // about which channel production hands out.
-    expect(parseConnectorChannel(undefined)).toBe('alpha')
-    expect(DEFAULT_CONNECTOR_CHANNEL).toBe('alpha')
+    expect(parseConnectorChannel(undefined)).toBe('latest')
+    expect(DEFAULT_CONNECTOR_CHANNEL).toBe('latest')
   })
 
   it('treats an empty or whitespace-only value as unset, not as an error', () => {
     // Railway and every dashboard like it can store a cleared variable as the
     // empty string. "The operator cleared it" must land on the
     // production-safe value, not on a refusal to boot.
-    expect(parseConnectorChannel('')).toBe('alpha')
-    expect(parseConnectorChannel('   ')).toBe('alpha')
+    expect(parseConnectorChannel('')).toBe('latest')
+    expect(parseConnectorChannel('   ')).toBe('latest')
   })
 
-  it('never returns anything but "alpha" for any absent-ish input', () => {
+  it('never returns anything but "latest" for any absent-ish input', () => {
     for (const raw of [undefined, '', ' ', '\t', '\n', '  \n ']) {
-      expect(parseConnectorChannel(raw)).toBe('alpha')
+      expect(parseConnectorChannel(raw)).toBe('latest')
     }
   })
 })
@@ -50,8 +50,11 @@ describe('parseConnectorChannel — accepted values (#2422)', () => {
     expect(parseConnectorChannel('dev')).toBe('dev')
   })
 
-  it('accepts an explicit "alpha" and other well-formed dist-tags', () => {
-    expect(parseConnectorChannel('alpha')).toBe('alpha')
+  it('accepts an explicit tag and other well-formed dist-tags', () => {
+    // `alpha` is still a VALID dist-tag — the pattern did not narrow. It is
+    // simply no longer what an unset environment resolves to (#5138), so it is
+    // asserted through the pattern rather than as a resolved default.
+    expect(CONNECTOR_CHANNEL_PATTERN.test('alpha')).toBe(true)
     expect(parseConnectorChannel('latest')).toBe('latest')
     expect(parseConnectorChannel('next-rc')).toBe('next-rc')
     expect(parseConnectorChannel('a')).toBe('a')
@@ -113,7 +116,7 @@ describe('parseConnectorChannel — refusal (#2422)', () => {
     expect(message).toContain('"Dev"')
   })
 
-  it('says explicitly that it is NOT falling back to alpha', () => {
+  it('says explicitly that it is NOT falling back to the default', () => {
     // The message is what an operator reads at 3am. If it merely said
     // "invalid value", the natural assumption is that the service came up on
     // the default — which is the one thing it must not be assumed to have done.
@@ -124,7 +127,7 @@ describe('parseConnectorChannel — refusal (#2422)', () => {
       message = err instanceof Error ? err.message : String(err)
     }
     expect(message).toMatch(/[Rr]efusing to start/)
-    expect(message).toContain('alpha')
+    expect(message).toContain('latest')
   })
 
   it('refuses every shell metacharacter that could re-split the connector command', () => {
@@ -236,7 +239,7 @@ describe('the backend and @haven_ai/sdk agree about what a channel is (#2423)', 
 
   it('shares the default, so an unconfigured environment lands in the same place', () => {
     // Both literals, not both derived — see the note on the first test above.
-    expect(DEFAULT_CONNECTOR_CHANNEL).toBe('alpha')
-    expect(HAVEN_CONNECTOR_CHANNEL).toBe('alpha')
+    expect(DEFAULT_CONNECTOR_CHANNEL).toBe('latest')
+    expect(HAVEN_CONNECTOR_CHANNEL).toBe('latest')
   })
 })

@@ -187,6 +187,10 @@ const HELPER_OWNERSHIP: Record<string, { module: string; slices: Slice[] }> = {
   humanToAtomic: { module: 'cap-price', slices: ['s2810', 's2811'] },
   atomicToDisplay: { module: 'cap-price', slices: ['s2810', 's2811'] },
   requireSettleableSelection: { module: 'cap-price', slices: ['s2810', 's2811'] },
+  // #5205: the challenge / quote narrowed to the agent's chain.
+  challengeOnAgentChain: { module: 'cap-price', slices: ['s2811'] },
+  AGENT_CHAIN_REFUSAL_CODES: { module: 'cap-price', slices: ['s2811'] },
+  quoteOnAgentChain: { module: 'cap-price', slices: ['s2810', 's2811'] },
   quoteWarnings: { module: 'cap-price', slices: ['s2810', 's2811'] },
   CAP_WARNING_TEXT: { module: 'cap-price', slices: ['s2810', 's2811'] },
   QUOTE_EXPIRES_SOON_MS: { module: 'cap-price', slices: ['s2810', 's2811'] },
@@ -212,9 +216,15 @@ const HELPER_OWNERSHIP: Record<string, { module: string; slices: Slice[] }> = {
   isMerchantEndpointMiss: { module: 'mcp-context', slices: ['s2810'] },
   withDiscoveryGuidance: { module: 'mcp-context', slices: ['s2810'] },
   // #2979: the merchant_not_ready classifier, checked before the discovery
-  // wrapper below inside quoteMcpToolCall — same transitive-call shape as
-  // isMerchantEndpointMiss/withDiscoveryGuidance (see SINGLE_SLICE_RETAINED).
-  merchantNotReadyErrorFor: { module: 'mcp-context', slices: ['s2810'] },
+  // wrapper below inside quoteMcpToolCall.
+  // #5174: s2811 joined it — the plain-HTTP quote path calls the SAME
+  // classifier on the error `quoteX402` throws for a non-402 answer, so the
+  // kit's 503 refusal is reported identically on both surfaces. Two slices,
+  // so it stays in shared support and needs no retained reason.
+  merchantNotReadyErrorFor: { module: 'mcp-context', slices: ['s2810', 's2811'] },
+  // #5198: the kit's pre-payment check refusal (#5184). Only the plain-HTTP
+  // handlers call it: the quote and the pay tool's own probe.
+  merchantCheckRefusedErrorFor: { module: 'mcp-context', slices: ['s2811'] },
   // #3834: the out-of-gas reason code, read by the quote-path mapper (s2810,
   // via merchantNotReadyErrorFor) and the paid retry (s2812).
   MERCHANT_OUT_OF_GAS_REASON: { module: 'mcp-context', slices: ['s2810', 's2812'] },
@@ -277,6 +287,10 @@ const HELPER_OWNERSHIP: Record<string, { module: string; slices: Slice[] }> = {
   // tools/support/catalog-entry.ts — catalog refusal contract, shared by the
   // #2810 quote/preflight paths whose error shape the #2811 resume tests pin.
   getUsableCatalogMcpEntry: { module: 'catalog-entry', slices: ['s2810'] },
+  // #5252: the declared call of a plain-HTTP row — the discovery hint and the refusal above.
+  plainHttpCatalogCall: { module: 'catalog-entry', slices: ['s2810'] },
+  // #5256: which of that call's arguments are the merchant's example, for the same two places.
+  exampleArgumentsOf: { module: 'catalog-entry', slices: ['s2810'] },
   // #3497 item 4: the moved block is called from BOTH slices' pay tools —
   // s2811's haven_pay_x402_quote (both branches) and s2810's
   // haven_pay_mcp_tool (both branches).
@@ -318,6 +332,10 @@ const HELPER_OWNERSHIP: Record<string, { module: string; slices: Slice[] }> = {
  * support helper and are expected to remain shared even after the carve-out.
  */
 const SINGLE_SLICE_RETAINED: Record<string, string /* reason */> = {
+  challengeOnAgentChain:
+    '#5205/#5207: the DECISION lives once in the SDK (packages/sdk/src/x402-chain.ts) — this module keeps only the hosted SHAPE of the refusal (HostedToolError plus the typed next step), a hosted-MCP concept the SDK must not know. Kept beside quoteOnAgentChain (s2810, s2811) so the challenge form, the quote form and the re-exported codes share one wrapper and cannot drift apart: the plain-HTTP pay tool (s2811) narrows a challenge where every other caller narrows a quote, and haven_quote_x402 (s2811) recognises the refusal codes to answer in its own quote shape.',
+  AGENT_CHAIN_REFUSAL_CODES:
+    '#5205/#5207: the DECISION lives once in the SDK (packages/sdk/src/x402-chain.ts) — this module keeps only the hosted SHAPE of the refusal (HostedToolError plus the typed next step), a hosted-MCP concept the SDK must not know. Kept beside quoteOnAgentChain (s2810, s2811) so the challenge form, the quote form and the re-exported codes share one wrapper and cannot drift apart: the plain-HTTP pay tool (s2811) narrows a challenge where every other caller narrows a quote, and haven_quote_x402 (s2811) recognises the refusal codes to answer in its own quote shape.',
   checkoutDetailsBeforeSpend:
     '#4872 part 2: the two halves of ONE decision — the pay tools (s2810) refuse before any intent and the settle leg (s2812) builds the answer for the paid request — kept in one module so both read the same SDK decision (budget, block, reasons) and cannot drift apart; splitting them across two capability modules is how the hosted pay-time check and the settle-time answer would come to disagree.',
   checkoutDetailsBeforeSubmit:
@@ -367,12 +385,6 @@ const SINGLE_SLICE_RETAINED: Record<string, string /* reason */> = {
     'also the mcp-server half of the #1271/#1301 bounded same-origin discovery pattern whose ' +
     'other half is shared verbatim with the local runtime through @haven_ai/sdk; forking the ' +
     'mcp-server half into one capability is what the CASP record for #1301 argues against.',
-  merchantNotReadyErrorFor:
-    'DELIBERATE, same shape as isMerchantEndpointMiss/withDiscoveryGuidance: zero references ' +
-    'from tools/catalog-purchase.ts, called only from inside quoteMcpToolCall (checked BEFORE ' +
-    'the discovery wrapper, so an honest merchant_not_ready 503 is reported as itself rather ' +
-    'than run through the #1271 wrong-endpoint heuristic). Belongs beside the wrapper it guards, ' +
-    'not the capability that cannot see it.',
   quoteMcpToolCall:
     'DELIBERATE. This one IS called by #2810 (tools/catalog-purchase.ts), so the earlier ' +
     'reason was accurate — but moving it alone forks the pattern, because it is the wrapper ' +
@@ -386,6 +398,13 @@ const SINGLE_SLICE_RETAINED: Record<string, string /* reason */> = {
     'into tools/catalog-purchase.ts would put a contract #2811 depends on inside another ' +
     'capability, and the dependency rule in this file forbids #2811 importing it there — so ' +
     'the move would trade a support export for a rule violation.',
+  plainHttpCatalogCall:
+    'DELIBERATE (#5252). Called by #2810\'s discovery hint AND by getUsableCatalogMcpEntry\'s refusal, ' +
+    'which lives in support and may not import a capability module. One builder is what keeps the ' +
+    'hint and the refusal from describing the same row with two different calls.',
+  exampleArgumentsOf:
+    'DELIBERATE (#5256). Same two callers and the same reason as plainHttpCatalogCall: the marker is ' +
+    'read off that call in one place, so the hint and the refusal cannot mark a row differently.',
   // s2812 (#2812 paid-MCP completion capability): the four helpers the map
   // retained "until #2812 moves them" are MOVED — they live in
   // tools/paid-mcp-completion.ts now, mapped there in HELPER_OWNERSHIP. The
@@ -438,6 +457,11 @@ const SINGLE_SLICE_RETAINED: Record<string, string /* reason */> = {
     'Only the #2811 handlers call it; retained in support until #2811 moves it into its capability module.',
   resolveResumeState:
     'Only the #2811 handlers call it; retained in support until #2811 moves it into its capability module.',
+  // #5198: beside merchantNotReadyErrorFor, the other classifier of a
+  // merchant's own refusal of an unpaid request.
+  merchantCheckRefusedErrorFor:
+    'Only the #2811 handlers call it (the plain-HTTP quote and the pay probe); retained beside ' +
+    'merchantNotReadyErrorFor so the two merchant-refusal classifiers stay in one module.',
   // #3527: only catalog-purchase.ts calls it (s2810's two confirmed-replay
   // catches), but it is DELIBERATE: it is the EIP-3009 twin of
   // settledReplayResponse/catchSettledReplay and stays beside them in
@@ -529,8 +553,11 @@ const SUPPORT_MODULE_EXPORTS: Record<string, string[]> = {
     'CAP_WARNING_TEXT',
     'QUOTE_EXPIRES_SOON_MS',
     'quoteWarnings',
+    'challengeOnAgentChain',
+    'quoteOnAgentChain',
+    'AGENT_CHAIN_REFUSAL_CODES',
   ],
-  'catalog-entry': ['getUsableCatalogMcpEntry'],
+  'catalog-entry': ['getUsableCatalogMcpEntry', 'plainHttpCatalogCall', 'exampleArgumentsOf'],
   // #3497 item 4: the delegation-rail allowance block. #3476 built it inside
   // the plain-HTTP slice and declared it capability-local; wiring the SAME
   // block into `haven_pay_mcp_tool` (s2810) made it a two-slice helper —
@@ -578,6 +605,7 @@ const SUPPORT_MODULE_EXPORTS: Record<string, string[]> = {
     'isMerchantEndpointMiss',
     'withDiscoveryGuidance',
     'merchantNotReadyErrorFor',
+    'merchantCheckRefusedErrorFor',
     'MERCHANT_OUT_OF_GAS_REASON',
     'quoteMcpToolCall',
     'serializeMcpTransport',

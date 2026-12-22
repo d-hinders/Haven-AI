@@ -193,9 +193,9 @@ export function MerchantGrid({
       if (activeCategory && m.category !== activeCategory) return false
       if (verifiedOnly && !m.verified_payable) return false
       if (!showTestMerchants && m.is_test_merchant) return false
-      // A merchant that lists no network — coming soon, or every offer
-      // self-submitted (`Merchant.networks` counts operator offers only) —
-      // cannot be placed on a network, so no network filter hides it.
+      // A merchant that lists no network — coming soon, or every offer a
+      // self-submitted MCP one (it names no network; a plain-HTTP one does,
+      // #5249) — cannot be placed on a network, so no network filter hides it.
       if (
         chainFilter !== 'all' &&
         m.networks.length > 0 &&

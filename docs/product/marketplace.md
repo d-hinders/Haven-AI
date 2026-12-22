@@ -90,8 +90,10 @@ what vouches for them, not the seed.
 ## What a reader sees, and on which chains
 
 `GET /merchants` lists every live merchant with at least one non-delisted
-offer on a chain this deployment lists, or a verified self-submitted offer
-(those carry no chain and are never chain-filtered). Real merchants sort
+offer on a chain this deployment lists, or a verified self-submitted offer. A
+self-submitted MCP offer carries no chain and is never chain-filtered; a
+self-submitted plain-HTTP offer (#5249) names its merchant's one network and is
+filtered like an operator offer. Real merchants sort
 before test merchants. `GET /merchants/{slug}` answers the merchant and its
 offers on those chains; a live merchant with nothing to show on them is a 404,
 so the grid and the page agree.
@@ -134,8 +136,9 @@ for the modal's own shape.
   lowercased). It records one only when every `accepts[]` option on the
   offer's recorded network names the same well-formed address; options on
   other networks do not count. The recorded network is the network of the
-  option the pay path would select (`selectX402SettlementScheme` from
-  `@haven_ai/sdk`, over every option, not `accepts[0]`; #4389), and a
+  option the chain-blind selector picks (`selectX402SettlementScheme` from
+  `@haven_ai/sdk`, over every option, not `accepts[0]`; #4389; the hosted pay
+  path narrows to the agent's chain first, #5205), and a
   challenge with no option the pay path could settle is a probe miss. A merchant's **verified payTo** on a chain is
   derived, never stored: it is the one address all its active, verified x402
   `merchant_catalog` offers on that network agree on — operator-curated or
@@ -354,9 +357,10 @@ either wire is loading no step wears the ring.
    #4004's per-offer verdicts (`howToBuy` in `lib/marketplace.ts`), so the
    panel and the offers answer from one set of computations:
    - **Done** when an active agent can pay at least one offer — the line
-     names the agent and the SELECTED budget's remaining and cap ("Atlas has
-     $0.65 left of $1.00 today, and can pay anyone — so it can pay
-     <merchant>"), or "can pay only <merchant>" when the paying budget is
+     names the agent and the SELECTED budget's remaining and cap, both in the
+     budget's token and rounded down at two decimals or four ("Atlas has
+     0.65 USDC left of 1.00 USDC today, and can pay anyone — so it can pay
+     <merchant>"; the same figures the budgets list below prints), or "can pay only <merchant>" when the paying budget is
      merchant-locked. The step reads the offers on the named agent's own
      chain — the offers table's split (#4015): when the agent cannot pay
      every offer THERE, the line says "for some offers"; offers on another
@@ -591,7 +595,7 @@ string, `next.config.ts`); the sidebar label is "Marketplace", same index in
   networks is a testnet (core's faucet field, `isTestnetChain`, not a
   hard-coded id), read off the served data rather than
   `NEXT_PUBLIC_HAVEN_ENV` (epic decision 10). A merchant that lists no
-  network — coming soon, or every offer self-submitted — stays visible under
+  network — coming soon, or every offer a self-submitted MCP one — stays visible under
   any network filter. Test content has one control: the `test-fixture`
   category gets no pill, and a `?category=test-fixture` deep link opens as
   "All". The pills are built from the merchants that pass the NETWORK facet

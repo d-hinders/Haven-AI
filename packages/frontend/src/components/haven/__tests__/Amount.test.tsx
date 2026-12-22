@@ -86,6 +86,26 @@ describe('Amount (#853)', () => {
     const el = renderAmount({ value: '1.5', direction: 'out' })
     expect(el.textContent).toBe('-1.5')
   })
+
+  // #5193: a caller that formats the figure itself (the Sales payment panel)
+  // still needs the mark, and it must be a CHILD of the figure span so it
+  // inherits the figure's size and tone. A bare sibling span renders at the
+  // inherited body size in default ink — the regression this pins.
+  it('draws ≈ inside the figure span in token mode, before the sign (#5193)', () => {
+    const el = renderAmount({ value: '4.20', direction: 'in', size: 'lg', approx: true })
+    expect(el.textContent).toBe('\u2248 +4.20')
+    const mark = el.querySelector('span')!
+    expect(mark.getAttribute('title')).toBe("Converted at today's rate")
+    // The mark's parent IS the figure span — the one carrying size and tone.
+    expect(mark.parentElement).toBe(el)
+    expect(el.className).toContain('text-2xl')
+    expect(el.className).toContain('text-[var(--v2-success)]')
+  })
+
+  it('omits the mark in token mode unless approx is passed', () => {
+    expect(renderAmount({ value: '4.20', direction: 'in' }).textContent).toBe('+4.20')
+    expect(renderAmount({ value: '4.20', direction: 'in' }).querySelector('span')).toBeNull()
+  })
 })
 
 /**
@@ -136,6 +156,8 @@ describe('Amount — currency mode (#3805)', () => {
     expect(el.className).toContain('text-[var(--v2-ink-3)]')
     // No sign on an unknown: the state is "no valuation", not a signed zero.
     expect(el.textContent).not.toContain('-')
+    // Nor a mark: "≈ —" would claim a conversion that did not happen (#5193).
+    expect(renderAmount({ amount: null, currency: 'SEK', approx: true }).textContent).toBe('\u2014')
   })
 
   it('renders — for a non-finite value too', () => {
@@ -168,5 +190,36 @@ describe('Amount never wraps (#4400)', () => {
       expect(span?.tagName).toBe('SPAN')
       expect(span?.className.split(/\s+/)).toContain('whitespace-nowrap')
     }
+  })
+})
+
+describe('Amount currency mode with a column decimal count (#5194)', () => {
+  it('decimals={4} prints four decimals, the value rounded to four as received', () => {
+    expect(renderAmount({ amount: 12.5, currency: 'USD', decimals: 4 }).textContent).toBe('$12.5000')
+    expect(renderAmount({ amount: 12.4983, currency: 'USD', decimals: 4 }).textContent).toBe('$12.4983')
+    expect(renderAmount({ amount: 12.4983, currency: 'SEK', decimals: 4 }).textContent).toBe('12,4983\u00a0kr')
+  })
+
+  it('decimals={4} keeps the sign and the approx mark around the four-decimal figure', () => {
+    const el = renderAmount({ amount: 12.5, currency: 'USD', decimals: 4, direction: 'out', approx: true })
+    expect(el.textContent).toBe('≈ -$12.5000')
+  })
+
+  it('decimals={2} cannot hide a figure under half a cent', () => {
+    expect(renderAmount({ amount: 0.0031, currency: 'USD', decimals: 2 }).textContent).toBe('$0.0031')
+    expect(renderAmount({ amount: 0.00002, currency: 'USD', decimals: 2 }).textContent).toBe('<$0.0001')
+  })
+
+  it('decimals={2} and absent print two for a figure at or above half a cent', () => {
+    expect(renderAmount({ amount: 12.4983, currency: 'USD', decimals: 2 }).textContent).toBe('$12.50')
+    expect(renderAmount({ amount: 12.4983, currency: 'USD' }).textContent).toBe('$12.50')
+    expect(renderAmount({ amount: 12.5, currency: 'USD' }).textContent).toBe('$12.50')
+    expect(renderAmount({ amount: 0.0031, currency: 'USD' }).textContent).toBe('$0.0031')
+  })
+
+  it('an unknown amount is still the em dash at any decimal count', () => {
+    expect(renderAmount({ amount: null, currency: 'USD', decimals: 4 }).textContent).toBe('\u2014')
+    expect(renderAmount({ amount: null, currency: 'USD', decimals: 2 }).textContent).toBe('\u2014')
+    expect(renderAmount({ amount: Number.NaN, currency: 'SEK', decimals: 4 }).textContent).toBe('\u2014')
   })
 })

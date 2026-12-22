@@ -7,7 +7,7 @@ covers:
   - scripts/ci/money-path.test.mjs
   - .github/CODEOWNERS
   - .github/workflows/dev-gate.yml
-last-verified: "2026-10-25"
+last-verified: "2026-11-30"
 ---
 
 # Money / agent-authority playbook

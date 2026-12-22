@@ -91,7 +91,8 @@ describe('sales reporting (#4898)', () => {
     const record = await harness.proxy.store.findByTxHash(TX_HASH)
     expect(record?.merchantReference).toBe(sent.merchant_reference)
     expect(record?.saleReported).toBe(true)
-    expect(harness.logs.find((line) => line.event === 'started')).toMatchObject({ sales_reporting: 'on' })
+    // #5153: the started line never says the key works before Haven has answered.
+    expect(harness.logs.find((line) => line.event === 'started')).toMatchObject({ sales_reporting: 'not verified' })
   })
 
   it('gives the buyer the same answer, as fast, whether Haven accepts, refuses, is slow or is unreachable', async () => {

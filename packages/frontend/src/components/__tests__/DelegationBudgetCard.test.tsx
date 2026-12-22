@@ -150,9 +150,9 @@ async function openStopViaMenu(label: string) {
 
 /**
  * #4261: Add budget opens the collapsed grant form from a row's ⋯ menu
- * (default label — the fixture's single 5 USDC/day budget).
+ * (default label — the fixture's single 5.00 USDC/day budget).
  */
-async function openAddViaMenu(label = '5 USDC per day') {
+async function openAddViaMenu(label = '5.00 USDC per day') {
   await openRowMenu(label)
   await clickMenuItem('Add budget')
 }
@@ -233,7 +233,7 @@ describe('DelegationBudgetCard cross-device hint (#3825, #4564)', () => {
     mockSigner.passkeyElsewhere = true
     mockGet.mockReturnValue([budget()])
     render(<DelegationBudgetCard {...PROPS} retired="archived" />)
-    await openStopViaMenu('5 USDC per day')
+    await openStopViaMenu('5.00 USDC per day')
     expect(within(screen.getByRole('dialog')).getAllByText(/passkey may be on another device/)).toHaveLength(1)
   })
 
@@ -259,7 +259,7 @@ describe('DelegationBudgetCard (#833)', () => {
   it('lists active budgets in outcome language — no delegation/caveat/UserOp jargon', async () => {
     mockGet.mockReturnValue([budget({ recipient_address: null })])
     render(<DelegationBudgetCard {...PROPS} />)
-    await waitFor(() => expect(screen.getByText(/5 USDC per day/)).toBeTruthy())
+    await waitFor(() => expect(screen.getByText(/5.00 USDC per day/)).toBeTruthy())
     expect(screen.getByText(/to any recipient/)).toBeTruthy()
     expect(document.body.textContent).not.toMatch(/delegation|caveat|redemption|userop|permission/i)
   })
@@ -269,7 +269,7 @@ describe('DelegationBudgetCard (#833)', () => {
       budget({ recipient_address: '0x' + 'f0'.repeat(20), merchant_id: 'm-1', merchant_slug: 'ampersend-demo-api', merchant_name: 'Ampersend Demo API' }),
     ])
     render(<DelegationBudgetCard {...PROPS} />)
-    await waitFor(() => expect(screen.getByText(/5 USDC per day/)).toBeTruthy())
+    await waitFor(() => expect(screen.getByText(/5.00 USDC per day/)).toBeTruthy())
     expect(screen.getByText('pays Ampersend Demo API only')).toBeTruthy()
     expect(screen.queryByText(/to 0x/)).toBeNull()
   })
@@ -277,7 +277,7 @@ describe('DelegationBudgetCard (#833)', () => {
   it('falls back to the address when a budget carries no merchant (ordinary pinned budget, unaffected by #3331)', async () => {
     mockGet.mockReturnValue([budget({ recipient_address: '0x' + 'f0'.repeat(20), merchant_id: null, merchant_name: null })])
     render(<DelegationBudgetCard {...PROPS} />)
-    await waitFor(() => expect(screen.getByText(/5 USDC per day/)).toBeTruthy())
+    await waitFor(() => expect(screen.getByText(/5.00 USDC per day/)).toBeTruthy())
     expect(screen.getByText(/to 0xf0f0/)).toBeTruthy()
   })
 
@@ -300,7 +300,7 @@ describe('DelegationBudgetCard (#833)', () => {
     // panel — absent while the panel is closed, present once it is open.
     mockGet.mockReturnValue([budget()])
     const third = render(<DelegationBudgetCard {...PROPS} />)
-    await waitFor(() => expect(screen.getByText(/5 USDC per day/)).toBeTruthy())
+    await waitFor(() => expect(screen.getByText(/5.00 USDC per day/)).toBeTruthy())
     expect(screen.queryByText('Issue sub-budget')).toBeNull()
     expect(screen.queryByText('Or share part of an existing budget with another agent')).toBeNull()
     await openAddViaMenu()
@@ -372,10 +372,10 @@ describe('DelegationBudgetCard (#833)', () => {
     mockSigner.ready = false
     mockGet.mockReturnValue([budget()])
     render(<DelegationBudgetCard {...PROPS} />)
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Budget options 5 USDC per day' })).toBeTruthy())
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Budget options 5.00 USDC per day' })).toBeTruthy())
     // #4261: the trigger itself stays enabled — the menu opens, and it is the
     // signature-asking Stop item that is disabled in there.
-    expect((screen.getByRole('button', { name: 'Budget options 5 USDC per day' }) as HTMLButtonElement).disabled).toBe(false)
+    expect((screen.getByRole('button', { name: 'Budget options 5.00 USDC per day' }) as HTMLButtonElement).disabled).toBe(false)
     expect(screen.getByText(/Connect your account owner wallet to change or stop a budget/)).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Connect wallet' })).toBeTruthy()
   })
@@ -394,7 +394,7 @@ describe('DelegationBudgetCard (#833)', () => {
     mockSigner.signersLoading = true
     mockGet.mockReturnValue([budget()])
     const { unmount } = render(<DelegationBudgetCard {...PROPS} />)
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Budget options 5 USDC per day' })).toBeTruthy())
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Budget options 5.00 USDC per day' })).toBeTruthy())
     expect(screen.queryByRole('button', { name: 'Connect wallet' })).toBeNull()
     unmount()
     mockSigner.signersLoading = false
@@ -407,7 +407,7 @@ describe('DelegationBudgetCard (#833)', () => {
   it('a ready (passkey) owner is offered no wallet connect', async () => {
     mockGet.mockReturnValue([budget()])
     render(<DelegationBudgetCard {...PROPS} />)
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Budget options 5 USDC per day' })).toBeTruthy())
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Budget options 5.00 USDC per day' })).toBeTruthy())
     expect(screen.queryByRole('button', { name: 'Connect wallet' })).toBeNull()
   })
 
@@ -422,11 +422,11 @@ describe('DelegationBudgetCard (#833)', () => {
     render(<DelegationBudgetCard {...PROPS} />)
     // #4226: the menu item opens the confirm directly; the copy below is the
     // dialog's, and nothing is signed until its own confirm is clicked.
-    await openStopViaMenu('5 USDC per day')
-    // The owner copy, rendered for the row: agent name, 5 USDC, period noun.
+    await openStopViaMenu('5.00 USDC per day')
+    // The owner copy, rendered for the row: agent name, 5.00 USDC, period noun.
     expect(screen.getByRole('heading', { name: 'Stop this budget?' })).toBeTruthy()
     expect(
-      screen.getByText(/Research agent can no longer spend from this 5 USDC\/day budget\. This can.t be undone, but you can set a new budget for the agent at any time\./),
+      screen.getByText(/Research agent can no longer spend from this 5.00 USDC\/day budget\. This can.t be undone, but you can set a new budget for the agent at any time\./),
     ).toBeTruthy()
     // Nothing has been signed yet.
     expect(mockRevoke).not.toHaveBeenCalled()
@@ -438,7 +438,7 @@ describe('DelegationBudgetCard (#833)', () => {
   it('Cancel closes the Stop confirm with nothing called', async () => {
     mockGet.mockReturnValue([budget()])
     render(<DelegationBudgetCard {...PROPS} />)
-    await openStopViaMenu('5 USDC per day')
+    await openStopViaMenu('5.00 USDC per day')
     expect(screen.getByRole('heading', { name: 'Stop this budget?' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(screen.queryByRole('heading', { name: 'Stop this budget?' })).toBeNull()
@@ -450,8 +450,8 @@ describe('DelegationBudgetCard (#833)', () => {
     // largest-dividing-unit rule ("every 90 seconds"), not a raw "90s".
     mockGet.mockReturnValue([budget({ period_seconds: 90 })])
     render(<DelegationBudgetCard {...PROPS} />)
-    await openStopViaMenu('5 USDC every 90 seconds')
-    expect(screen.getByText(/from this 5 USDC every 90 seconds budget\./)).toBeTruthy()
+    await openStopViaMenu('5.00 USDC every 90 seconds')
+    expect(screen.getByText(/from this 5.00 USDC every 90 seconds budget\./)).toBeTruthy()
 
     mockGet.mockReturnValue([budget({ budget_atomic: '5' })])
     const { unmount } = render(<DelegationBudgetCard {...PROPS} tokens={[]} />)
@@ -466,7 +466,7 @@ describe('DelegationBudgetCard (#833)', () => {
     mockGet.mockReturnValue([budget()])
     mockRevoke.mockResolvedValue({ ok: true })
     render(<DelegationBudgetCard {...PROPS} />)
-    await openStopViaMenu('5 USDC per day')
+    await openStopViaMenu('5.00 USDC per day')
     fireEvent.click(screen.getByRole('button', { name: 'Stop budget' }))
     await waitFor(() => expect(mockToast.success).toHaveBeenCalledWith('Budget stopped.'))
     await waitFor(() => expect(screen.queryByRole('heading', { name: 'Stop this budget?' })).toBeNull())
@@ -476,7 +476,7 @@ describe('DelegationBudgetCard (#833)', () => {
     mockGet.mockReturnValue([budget()])
     mockRevoke.mockResolvedValue({ ok: false, reason: 'cancelled' })
     render(<DelegationBudgetCard {...PROPS} />)
-    await openStopViaMenu('5 USDC per day')
+    await openStopViaMenu('5.00 USDC per day')
     fireEvent.click(screen.getByRole('button', { name: 'Stop budget' }))
     await waitFor(() => expect(mockToast.info).toHaveBeenCalledWith('Approval was cancelled.'))
     await waitFor(() => expect(screen.queryByRole('heading', { name: 'Stop this budget?' })).toBeNull())
@@ -487,7 +487,7 @@ describe('DelegationBudgetCard (#833)', () => {
     mockGet.mockReturnValue([budget()])
     mockRevoke.mockResolvedValue({ ok: false, reason: 'failed' })
     render(<DelegationBudgetCard {...PROPS} />)
-    await openStopViaMenu('5 USDC per day')
+    await openStopViaMenu('5.00 USDC per day')
     fireEvent.click(screen.getByRole('button', { name: 'Stop budget' }))
     await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith('Could not stop the budget. Try again.'))
     await waitFor(() => expect(screen.queryByRole('heading', { name: 'Stop this budget?' })).toBeNull())
@@ -500,7 +500,7 @@ describe('DelegationBudgetCard (#833)', () => {
     mockRevoke.mockResolvedValue({ ok: false, reason: 'unconfirmed' })
     const onBudgetChange = vi.fn()
     render(<DelegationBudgetCard {...PROPS} onBudgetChange={onBudgetChange} />)
-    await openStopViaMenu('5 USDC per day')
+    await openStopViaMenu('5.00 USDC per day')
     fireEvent.click(screen.getByRole('button', { name: 'Stop budget' }))
     await waitFor(() => expect(mockToast.error).toHaveBeenCalled())
     expect(mockToast.error.mock.calls[0][0]).toMatch(/could not confirm the stop/i)
@@ -514,7 +514,7 @@ describe('DelegationBudgetCard (#833)', () => {
     mockRevoke.mockResolvedValue({ ok: true })
     const onBudgetChange = vi.fn()
     render(<DelegationBudgetCard {...PROPS} onBudgetChange={onBudgetChange} />)
-    await openStopViaMenu('5 USDC per day')
+    await openStopViaMenu('5.00 USDC per day')
     fireEvent.click(screen.getByRole('button', { name: 'Stop budget' }))
     await waitFor(() => expect(onBudgetChange).toHaveBeenCalled())
   })
@@ -524,7 +524,7 @@ describe('DelegationBudgetCard (#833)', () => {
     mockRevoke.mockResolvedValue({ ok: false, reason: 'failed' })
     const onBudgetChange = vi.fn()
     render(<DelegationBudgetCard {...PROPS} onBudgetChange={onBudgetChange} />)
-    await openStopViaMenu('5 USDC per day')
+    await openStopViaMenu('5.00 USDC per day')
     fireEvent.click(screen.getByRole('button', { name: 'Stop budget' }))
     await waitFor(() => expect(mockRevoke).toHaveBeenCalled())
     expect(onBudgetChange).not.toHaveBeenCalled()
@@ -624,7 +624,7 @@ describe('DelegationBudgetCard (#833)', () => {
       expect(screen.getByText('Set budget')).toBeTruthy()
       // #4261: the form is open, so the row's ⋯ menu offers no Add budget —
       // asserted inside the OPEN menu, not against a vacuous closed one.
-      await openRowMenu('5 USDC per day')
+      await openRowMenu('5.00 USDC per day')
       expect(screen.queryByRole('menuitem', { name: 'Add budget' })).toBeNull()
       expect(screen.getByRole('menuitem', { name: 'Edit budget' })).toBeTruthy()
       // #3716: the prefill opens the panel, so the entry shows there too.
@@ -654,7 +654,7 @@ describe('DelegationBudgetCard (#833)', () => {
       render(<DelegationBudgetCard {...PROPS} />)
       await waitFor(() => expect((screen.getByLabelText('Budget amount') as HTMLInputElement).value).toBe('7'))
       fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
-      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Budget options 5 USDC per day' }))
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Budget options 5.00 USDC per day' }))
     } finally {
       restore()
     }
@@ -789,7 +789,7 @@ describe('DelegationBudgetCard task budgets (#3329)', () => {
     mockGet.mockReturnValue([budget({ recipient_address: null })])
     mockTaskBudgets.mockReturnValue([])
     render(<DelegationBudgetCard {...PROPS} />)
-    await waitFor(() => expect(screen.getByText(/5 USDC per day/)).toBeTruthy())
+    await waitFor(() => expect(screen.getByText(/5.00 USDC per day/)).toBeTruthy())
     expect(screen.queryByText(/reserved for task budgets/)).toBeNull()
     expect(screen.queryByText('Task budgets')).toBeNull()
   })
@@ -800,7 +800,7 @@ describe('DelegationBudgetCard task budgets (#3329)', () => {
     render(<DelegationBudgetCard {...PROPS} />)
     await waitFor(() => expect(screen.getByText(/2.00 USDC reserved for task budgets/)).toBeTruthy())
     expect(screen.getByText('Task budgets')).toBeTruthy()
-    expect(screen.getByText(/up to 2 USDC · ends/)).toBeTruthy()
+    expect(screen.getByText(/up to 2.00 USDC · ends/)).toBeTruthy()
     expect(document.body.textContent).not.toMatch(/delegation|caveat|redemption|userop|permission/i)
   })
 
@@ -826,7 +826,7 @@ describe('DelegationBudgetCard task budgets (#3329)', () => {
       }),
     ])
     render(<DelegationBudgetCard {...PROPS} />)
-    await waitFor(() => expect(screen.getByText(/5 USDC per day/)).toBeTruthy())
+    await waitFor(() => expect(screen.getByText(/5.00 USDC per day/)).toBeTruthy())
     expect(screen.queryByText(/reserved for task budgets/)).toBeNull()
     expect(screen.queryByText('Task budgets')).toBeNull()
   })
@@ -835,7 +835,7 @@ describe('DelegationBudgetCard task budgets (#3329)', () => {
     mockGet.mockReturnValue([budget({ recipient_address: null })])
     mockTaskBudgets.mockReturnValue([]) // the hook degrades to null/[] on error — see useTaskBudgets tests
     render(<DelegationBudgetCard {...PROPS} />)
-    await waitFor(() => expect(screen.getByText(/5 USDC per day/)).toBeTruthy())
+    await waitFor(() => expect(screen.getByText(/5.00 USDC per day/)).toBeTruthy())
     expect(screen.queryByText(/reserved for task budgets/)).toBeNull()
   })
 })
@@ -852,11 +852,11 @@ describe('DelegationBudgetCard on a retired agent (#3549)', () => {
     // rendered them (an Edit / Issue sub-budget needs an active, unexpired row).
     mockGet.mockReturnValue([budget()])
     const live = render(<DelegationBudgetCard {...PROPS} />)
-    await waitFor(() => expect(screen.getByText(/5 USDC per day/)).toBeTruthy())
+    await waitFor(() => expect(screen.getByText(/5.00 USDC per day/)).toBeTruthy())
     // #4261: with an active budget the grant form waits behind the row's ⋯
     // menu — asserting the OPEN menu's items is what keeps the retired half
     // below from passing vacuously.
-    await openRowMenu('5 USDC per day')
+    await openRowMenu('5.00 USDC per day')
     expect(screen.getByRole('menuitem', { name: 'Edit budget' })).toBeTruthy()
     expect(screen.getByRole('menuitem', { name: 'Add budget' })).toBeTruthy()
     expect(screen.getByRole('menuitem', { name: 'Stop budget…' })).toBeTruthy()
@@ -869,7 +869,7 @@ describe('DelegationBudgetCard on a retired agent (#3549)', () => {
     live.unmount()
 
     render(<DelegationBudgetCard {...PROPS} retired={retired} />)
-    await waitFor(() => expect(screen.getByText(/5 USDC per day/)).toBeTruthy())
+    await waitFor(() => expect(screen.getByText(/5.00 USDC per day/)).toBeTruthy())
     expect(screen.getByText(reason)).toBeTruthy()
     // The whole grant form is gone, not just its button.
     expect(screen.queryByText('Set budget')).toBeNull()
@@ -879,7 +879,7 @@ describe('DelegationBudgetCard on a retired agent (#3549)', () => {
     expect(screen.queryByText('Issue sub-budget')).toBeNull()
     // #4261: a retired agent's menu holds ONLY Stop budget… — asserted inside
     // the open menu, so Edit/Add absence is measured, not assumed.
-    await openRowMenu('5 USDC per day')
+    await openRowMenu('5.00 USDC per day')
     expect(screen.queryByRole('menuitem', { name: 'Edit budget' })).toBeNull()
     expect(screen.queryByRole('menuitem', { name: 'Add budget' })).toBeNull()
     expect(screen.getByRole('menuitem', { name: 'Stop budget…' })).toBeTruthy()
@@ -891,7 +891,7 @@ describe('DelegationBudgetCard on a retired agent (#3549)', () => {
     mockRevoke.mockResolvedValue({ ok: true })
     render(<DelegationBudgetCard {...PROPS} retired={retired} />)
     // #4226: retired keeps the per-budget menu; the item is available.
-    await openStopViaMenu('5 USDC per day')
+    await openStopViaMenu('5.00 USDC per day')
     const stop = screen.getByRole('button', { name: 'Stop budget' })
     expect((stop as HTMLButtonElement).disabled).toBe(false)
     fireEvent.click(stop)
@@ -925,8 +925,8 @@ describe('DelegationBudgetCard on a retired agent (#3549)', () => {
     async (retired) => {
       mockGet.mockReturnValue([budget()])
       render(<DelegationBudgetCard {...PROPS} retired={retired} />)
-      await waitFor(() => expect(screen.getByText(/5 USDC per day/)).toBeTruthy())
-      await openRowMenu('5 USDC per day')
+      await waitFor(() => expect(screen.getByText(/5.00 USDC per day/)).toBeTruthy())
+      await openRowMenu('5.00 USDC per day')
       expect(screen.queryByRole('menuitem', { name: 'Add budget' })).toBeNull()
       expect(screen.queryByRole('menuitem', { name: 'Edit budget' })).toBeNull()
       expect(screen.queryByText('Issue sub-budget')).toBeNull()
@@ -1063,7 +1063,7 @@ describe('DelegationBudgetCard Spending section (#3695)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(screen.queryByLabelText('Budget amount')).toBeNull()
     // #4261: the collapse hands focus back to the opening ⋯ trigger.
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Budget options 5 USDC per day' }))
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Budget options 5.00 USDC per day' }))
   })
 
   it('with no active budget the collapsed state reads "No budget yet." and Set budget opens the form (#4226)', () => {
@@ -1132,7 +1132,7 @@ describe('DelegationBudgetCard Spending section (#3695)', () => {
     expect(screen.getByText('Set its first budget')).toBeTruthy()
     // #4261: an expired-only agent's row menu offers NO Add budget — the
     // visible Set budget is the way in — while Edit and Stop remain.
-    await openRowMenu('5 USDC per day')
+    await openRowMenu('5.00 USDC per day')
     expect(screen.queryByRole('menuitem', { name: 'Add budget' })).toBeNull()
     expect(screen.getByRole('menuitem', { name: 'Edit budget' })).toBeTruthy()
     expect(screen.getByRole('menuitem', { name: 'Stop budget…' })).toBeTruthy()
@@ -1148,7 +1148,7 @@ describe('DelegationBudgetCard Spending section (#3695)', () => {
     await openAddViaMenu()
     expect(document.activeElement).toBe(screen.getByLabelText('Budget amount'))
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Budget options 5 USDC per day' }))
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Budget options 5.00 USDC per day' }))
   })
 
   it('Cancel sits in the submit row beside Set budget', async () => {
@@ -1178,7 +1178,7 @@ describe('DelegationBudgetCard Spending section (#3695)', () => {
     await waitFor(() => expect(screen.queryByLabelText('Budget amount')).toBeNull())
     // ...and focus lands on the ⋯ trigger that opened the form, not <body>
     // (#3695 review S2, #4261).
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Budget options 5 USDC per day' }))
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Budget options 5.00 USDC per day' }))
   })
 })
 
@@ -1188,7 +1188,7 @@ describe('DelegationBudgetCard budget ⋯ menus (#4261)', () => {
   it("an active row's ⋯ menu lists Edit budget, Add budget, a separator, then Stop budget… — and no stray buttons", async () => {
     mockGet.mockReturnValue([budget()])
     render(<DelegationBudgetCard {...PROPS} />)
-    await openRowMenu('5 USDC per day')
+    await openRowMenu('5.00 USDC per day')
     const menu = screen.getByRole('menu')
     const roles = Array.from(menu.children).map((el) => (el as HTMLElement).getAttribute('role'))
     expect(roles).toEqual(['menuitem', 'menuitem', 'separator', 'menuitem'])
@@ -1209,7 +1209,7 @@ describe('DelegationBudgetCard budget ⋯ menus (#4261)', () => {
   it('Edit budget from a row menu opens the edit modal, with focus inside it (#4259)', async () => {
     mockGet.mockReturnValue([budget()])
     render(<DelegationBudgetCard {...PROPS} />)
-    await openEditViaMenu('5 USDC per day')
+    await openEditViaMenu('5.00 USDC per day')
     const dialog = await screen.findByRole('dialog', { name: 'Edit budget' })
     // useFocusTrap moves focus on a rAF, so wait rather than assert cold.
     await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true))
@@ -1218,14 +1218,14 @@ describe('DelegationBudgetCard budget ⋯ menus (#4261)', () => {
   it('closing the edit modal returns focus to the row ⋯ trigger, never <body> (#4261)', async () => {
     mockGet.mockReturnValue([budget()])
     render(<DelegationBudgetCard {...PROPS} />)
-    await openEditViaMenu('5 USDC per day')
+    await openEditViaMenu('5.00 USDC per day')
     const dialog = await screen.findByRole('dialog', { name: 'Edit budget' })
     await act(async () => {
       const closes = within(dialog).getAllByRole('button', { name: 'Close' })
       fireEvent.click(closes[0])
     })
     expect(screen.queryByRole('dialog', { name: 'Edit budget' })).toBeNull()
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Budget options 5 USDC per day' }))
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Budget options 5.00 USDC per day' }))
   })
 
   it('an open grant form hides Add budget in every row menu (#4261)', async () => {
@@ -1234,9 +1234,9 @@ describe('DelegationBudgetCard budget ⋯ menus (#4261)', () => {
       budget({ id: 'b2', delegation_hash: '0x' + 'ee'.repeat(32), budget_atomic: '10000000' }),
     ])
     render(<DelegationBudgetCard {...PROPS} />)
-    await openAddViaMenu('5 USDC per day')
+    await openAddViaMenu('5.00 USDC per day')
     // The form is open; the OTHER row's menu offers no Add budget either.
-    await openRowMenu('10 USDC per day')
+    await openRowMenu('10.00 USDC per day')
     expect(screen.queryByRole('menuitem', { name: 'Add budget' })).toBeNull()
     expect(screen.getByRole('menuitem', { name: 'Edit budget' })).toBeTruthy()
   })
@@ -1255,7 +1255,7 @@ describe('DelegationBudgetCard budget ⋯ menus (#4261)', () => {
     mockSigner.ready = false
     mockGet.mockReturnValue([budget()])
     render(<DelegationBudgetCard {...PROPS} />)
-    const trigger = await screen.findByRole('button', { name: 'Budget options 5 USDC per day' })
+    const trigger = await screen.findByRole('button', { name: 'Budget options 5.00 USDC per day' })
     expect((trigger as HTMLButtonElement).disabled).toBe(false)
     fireEvent.click(trigger)
     expect((screen.getByRole('menuitem', { name: 'Stop budget…' }) as HTMLButtonElement).disabled).toBe(true)
@@ -1270,7 +1270,7 @@ describe('DelegationBudgetCard budget ⋯ menus (#4261)', () => {
     mockSigner.ready = false
     mockGet.mockReturnValue([budget()])
     render(<DelegationBudgetCard {...PROPS} />)
-    await openEditViaMenu('5 USDC per day')
+    await openEditViaMenu('5.00 USDC per day')
     const dialog = await screen.findByRole('dialog', { name: 'Edit budget' })
     fireEvent.change(within(dialog).getByLabelText('Budget amount'), { target: { value: '10' } })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Review changes' }))
@@ -1424,7 +1424,9 @@ describe('DelegationBudgetCard — occupied slot and replaced-but-enabled budget
     render(<DelegationBudgetCard {...PROPS} />)
     await openFormAndType('10', OTHER)
     // #4350: the pre-sign helper names the chosen end date (90-day default).
-    expect(screen.getByText(/One approval\. Refills every period automatically until \d{1,2} \w{3} \d{4}\./)).toBeTruthy()
+    // `\w{3,4}`: en-GB prints September as "Sept", so a three-letter month
+    // failed whenever today + 90 days fell in September (#5222).
+    expect(screen.getByText(/One approval\. Refills every period automatically until \d{1,2} \w{3,4} \d{4}\./)).toBeTruthy()
     clickGrantSubmit()
     await waitFor(() => expect(mockGrant).toHaveBeenCalled())
     expect(screen.queryByRole('dialog', { name: 'Edit budget' })).toBeNull()
@@ -1458,8 +1460,8 @@ describe('DelegationBudgetCard — occupied slot and replaced-but-enabled budget
     await openFormAndType('10', OTHER)
     fireEvent.click(screen.getByRole('button', { name: 'Set budget' }))
     const dialog = await screen.findByRole('dialog', { name: 'Edit budget' })
-    // The budget the server named: 7 USDC, not the other row's 5.
-    expect(within(dialog).getByText(/Editing the 7 USDC per day budget/)).toBeTruthy()
+    // The budget the server named: 7.00 USDC, not the other row's 5.
+    expect(within(dialog).getByText(/Editing the 7.00 USDC per day budget/)).toBeTruthy()
     expect(screen.queryByText(/Haven could not set the budget/)).toBeNull()
   })
 
@@ -1483,9 +1485,9 @@ describe('DelegationBudgetCard — occupied slot and replaced-but-enabled budget
     mockRevoke.mockResolvedValue({ ok: true })
     render(<DelegationBudgetCard {...PROPS} />)
     expect(await screen.findByText('An old budget has not been stopped')).toBeTruthy()
-    expect(screen.getByText(/The 3 USDC per day budget to 0xcccc…cccc was replaced, but it can still be spent outside Haven until it is stopped/)).toBeTruthy()
+    expect(screen.getByText(/The 3.00 USDC per day budget to 0xcccc…cccc was replaced, but it can still be spent outside Haven until it is stopped/)).toBeTruthy()
     expect(screen.getByText(/Stopping it also ends any open task budget or sub-budget taken from it/)).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Stop old budget 3 USDC per day' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Stop old budget 3.00 USDC per day' }))
     await waitFor(() => expect(mockRevoke).toHaveBeenCalledWith(OLD_HASH))
     await waitFor(() => expect(mockToast.success).toHaveBeenCalledWith('Old budget stopped.'))
   })
@@ -1548,15 +1550,15 @@ describe('DelegationBudgetCard sub-budget "ends" follows is_live (#3922)', () =>
     mockGet.mockReturnValue([budget()])
     mockTrees.mockReturnValue(tree(sub({})))
     render(<DelegationBudgetCard {...PROPS} />)
-    expect(document.body.textContent).toMatch(/up to 2 USDC · ends /)
+    expect(document.body.textContent).toMatch(/up to 2.00 USDC · ends /)
   })
 
   it('a closed grant with a future expiry reads "closed", never "ends" or "ended"', () => {
     mockGet.mockReturnValue([budget()])
     mockTrees.mockReturnValue(tree(sub({ status: 'closed', is_live: false })))
     render(<DelegationBudgetCard {...PROPS} />)
-    expect(document.body.textContent).toMatch(/up to 2 USDC · closed/)
-    expect(document.body.textContent).not.toMatch(/up to 2 USDC · ends/)
+    expect(document.body.textContent).toMatch(/up to 2.00 USDC · closed/)
+    expect(document.body.textContent).not.toMatch(/up to 2.00 USDC · ends/)
   })
 
   it('a closed parent narrowing row reads "closed" too; an expired non-closed grant keeps "ended"', () => {
@@ -1566,15 +1568,15 @@ describe('DelegationBudgetCard sub-budget "ends" follows is_live (#3922)', () =>
       grants: [sub({ status: 'open', is_live: false, is_expired: true, expires_at: Math.floor(Date.now() / 1000) - 60 })],
     }])
     render(<DelegationBudgetCard {...PROPS} />)
-    expect(document.body.textContent).toMatch(/5 USDC · closed/)
-    expect(document.body.textContent).toMatch(/up to 2 USDC · ended/)
+    expect(document.body.textContent).toMatch(/5.00 USDC · closed/)
+    expect(document.body.textContent).toMatch(/up to 2.00 USDC · ended/)
   })
 
   it('a pending, unexpired grant still shows when it ends, beside "waiting for the sharing agent to sign it"', () => {
     mockGet.mockReturnValue([budget()])
     mockTrees.mockReturnValue(tree(sub({ status: 'pending', is_live: false })))
     render(<DelegationBudgetCard {...PROPS} />)
-    expect(document.body.textContent).toMatch(/up to 2 USDC · ends .*waiting for the sharing agent to sign it/)
+    expect(document.body.textContent).toMatch(/up to 2.00 USDC · ends .*waiting for the sharing agent to sign it/)
   })
 })
 
@@ -1610,7 +1612,7 @@ describe('DelegationBudgetCard received budgets (#3988)', () => {
     expect(screen.getByText('Received budgets')).toBeTruthy()
     expect(screen.getByText('From Agent naming')).toBeTruthy()
     const row = screen.getByText('From Agent naming').closest('div')?.parentElement ?? null
-    expect(row?.textContent).toContain('25 USDC')
+    expect(row?.textContent).toContain('25.00 USDC')
     expect(row?.textContent).toMatch(/ends /)
   })
 
@@ -1679,7 +1681,7 @@ describe('DelegationBudgetCard — no replaced-budget flash during an edit (#415
     mockEdit.mockReturnValue(edit.promise)
     mockGet.mockReturnValue([budget({ delegation_hash: OLD_HASH })])
     const view = render(<DelegationBudgetCard {...PROPS} />)
-    await openEditViaMenu('5 USDC per day')
+    await openEditViaMenu('5.00 USDC per day')
     const dialog = await screen.findByRole('dialog', { name: 'Edit budget' })
     fireEvent.change(within(dialog).getByLabelText('Budget amount'), { target: { value: '10' } })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Review changes' }))
@@ -1705,7 +1707,7 @@ describe('DelegationBudgetCard — no replaced-budget flash during an edit (#415
     )
     view.rerender(<DelegationBudgetCard {...PROPS} />)
     expect(screen.getAllByText(NOTICE)).toHaveLength(1)
-    expect(screen.getByText(/The 3 USDC per day budget to 0xdddd…dddd was replaced/)).toBeTruthy()
+    expect(screen.getByText(/The 3.00 USDC per day budget to 0xdddd…dddd was replaced/)).toBeTruthy()
     await act(async () => edit.resolve({ ok: true, newDelegationHash: NEW_HASH, oldDelegationRevoked: true }))
   })
 
@@ -1722,7 +1724,7 @@ describe('DelegationBudgetCard — no replaced-budget flash during an edit (#415
     ])
     const view = render(<DelegationBudgetCard {...PROPS} />)
     expect(await screen.findByText(NOTICE)).toBeTruthy()
-    await openEditViaMenu('5 USDC per day')
+    await openEditViaMenu('5.00 USDC per day')
     const dialog = await screen.findByRole('dialog', { name: 'Edit budget' })
     // Already on the form step, before any approval.
     expect(screen.getAllByText(NOTICE)).toHaveLength(1)
@@ -1734,7 +1736,7 @@ describe('DelegationBudgetCard — no replaced-budget flash during an edit (#415
     view.rerender(<DelegationBudgetCard {...PROPS} />)
     // B's own `replaced` row is hidden; A's stays.
     expect(screen.getAllByText(NOTICE)).toHaveLength(1)
-    expect(screen.getByText(/The 3 USDC per day budget to 0xcccc…cccc was replaced/)).toBeTruthy()
+    expect(screen.getByText(/The 3.00 USDC per day budget to 0xcccc…cccc was replaced/)).toBeTruthy()
     await act(async () => edit.resolve({ ok: true, newDelegationHash: NEW_HASH, oldDelegationRevoked: true }))
   })
 
@@ -1755,7 +1757,7 @@ describe('DelegationBudgetCard — no replaced-budget flash during an edit (#415
     fireEvent.click(closes[closes.length - 1])
     expect(screen.queryByRole('dialog', { name: 'Edit budget' })).toBeNull()
     expect(screen.getByText(NOTICE)).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Stop old budget 5 USDC per day' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Stop old budget 5.00 USDC per day' })).toBeTruthy()
   })
 
   it('a finished edit shows no notice while the reload after close settles, nor after it reads the row revoked', async () => {
@@ -1814,7 +1816,7 @@ describe('DelegationBudgetCard — no replaced-budget flash during an edit (#415
     mockReload.mockReturnValue(reloadAfterClose.promise)
     fireEvent.click(within(dialog).getByRole('button', { name: 'Done' }))
     // Straight back into Edit on the NEW budget, the stale list still in hand.
-    await openEditViaMenu('10 USDC per day')
+    await openEditViaMenu('10.00 USDC per day')
     await screen.findByRole('dialog', { name: 'Edit budget' })
     expect(screen.queryByText(NOTICE)).toBeNull()
     await act(async () => reloadAfterClose.resolve())
@@ -1856,7 +1858,7 @@ describe('DelegationBudgetCard hero states (#4226)', () => {
     }
   }
 
-  // A live row with a chain read: 5 USDC/day, 1.25 used this period.
+  // A live row with a chain read: 5.00 USDC/day, 1.25 used this period.
   const heroBudget = () =>
     budget({
       remaining_atomic: '3750000',
@@ -2135,6 +2137,155 @@ describe('DelegationBudgetCard hero states (#4226)', () => {
       expect(screen.getByText('Set budget')).toBeTruthy()
     } finally {
       restore()
+    }
+  })
+})
+
+// #5195 step 1b: the card's display lines print through the budget-figure
+// layer (rounded down, two decimals or four). The grant form's prefill is an
+// amount the owner is about to sign and stays exact.
+describe('DelegationBudgetCard budget figures (#5195 step 1b)', () => {
+  const future = Math.floor(Date.now() / 1000) + 7 * 86_400
+  const sub = (overrides: Record<string, unknown>) => ({
+    id: 's1', agent_id: 'agent-2', parent_agent_id: 'agent-1', parent_sub_budget_id: null, chain_id: 84532,
+    token_address: USDC, recipient_address: null, parent_delegation_hash: '0x' + 'ab'.repeat(32),
+    delegation_hash: '0x' + 'ee'.repeat(32), label: 'Scraper slice', period_amount_atomic: '2000000',
+    status: 'open', expires_at: future, is_expired: false, is_live: true,
+    created_at: '2026-01-01T00:00:00Z', opened_at: '2026-01-01T00:00:00Z', closed_at: null, close_tx_hash: null,
+    ...overrides,
+  })
+  const received = (overrides: Record<string, unknown>) => ({
+    ...sub({ id: 'g1', agent_id: 'agent-1', parent_agent_id: 'p1', label: null }),
+    parent_agent_name: 'Agent naming',
+    parent_sub_budget_id: 'pc1',
+    ...overrides,
+  })
+  const REPLACED_HASH = '0x' + '01'.repeat(32)
+
+  it.each([
+    ['250000000', '250.00'],
+    ['187500000', '187.50'],
+    ['12500000', '12.50'],
+    ['1239999', '1.2399'],
+    ['1234000', '1.2340'],
+    ['99', '<0.0001'],
+  ])('the row title, its menu label and the Stop confirm read ONE string: %s → %s', async (atomic, figure) => {
+    mockGet.mockReturnValue([budget({ budget_atomic: atomic })])
+    render(<DelegationBudgetCard {...PROPS} />)
+    const title = await screen.findByText(`${figure} USDC per day`)
+    // The menu's accessible name carries the row's own string…
+    const trigger = screen.getByRole('button', { name: `Budget options ${figure} USDC per day` })
+    fireEvent.click(trigger)
+    await clickMenuItem('Stop budget…')
+    // …and so does the confirm: the amount in it IS the row's amount.
+    const rowAmount = (title.textContent ?? '').replace(' USDC per day', '')
+    expect(rowAmount).toBe(figure)
+    const body = screen.getByText(/can no longer spend from this/)
+    expect(body.textContent).toContain(`Research agent can no longer spend from this ${rowAmount} USDC/day budget.`)
+  })
+
+  it('the replaced-budget notice and its Stop label round down too', async () => {
+    mockGet.mockReturnValue([
+      budget(),
+      budget({ status: 'replaced', is_live: false, delegation_hash: REPLACED_HASH, budget_atomic: '1239999' }),
+    ])
+    render(<DelegationBudgetCard {...PROPS} />)
+    expect(await screen.findByText(/The 1\.2399 USDC per day budget to 0xcccc…cccc was replaced/)).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Stop old budget 1.2399 USDC per day' })).toBeTruthy()
+  })
+
+  it('a task-budget row rounds its cap down, and the reserved note beside it agrees', async () => {
+    mockGet.mockReturnValue([budget({ recipient_address: null })])
+    mockTaskBudgets.mockReturnValue([taskBudget({ max_atomic: '1239999' })])
+    render(<DelegationBudgetCard {...PROPS} />)
+    const row = await screen.findByText(/^up to 1\.2399 USDC · ends/)
+    const note = screen.getByText(/reserved for task budgets/)
+    expect(note.textContent).toBe('1.2399 USDC reserved for task budgets')
+    // The same figure on both lines: the note is the sum of the caps the rows print.
+    const cap = /^up to (\S+) USDC/.exec(row.textContent ?? '')?.[1]
+    expect(note.textContent?.startsWith(`${cap} USDC`)).toBe(true)
+  })
+
+  it('a task-budget row pads a whole and a one-decimal cap', async () => {
+    mockGet.mockReturnValue([budget({ recipient_address: null, budget_atomic: '250000000' })])
+    mockTaskBudgets.mockReturnValue([
+      taskBudget({ max_atomic: '15000000' }),
+      taskBudget({ id: 't2', delegation_hash: '0x' + 'd1'.repeat(32), max_atomic: '12500000' }),
+    ])
+    render(<DelegationBudgetCard {...PROPS} />)
+    expect(await screen.findByText(/^up to 15\.00 USDC · ends/)).toBeTruthy()
+    expect(screen.getByText(/^up to 12\.50 USDC · ends/)).toBeTruthy()
+    expect(screen.getByText('27.50 USDC reserved for task budgets')).toBeTruthy()
+  })
+
+  it('the sub-budget tree, its grants and a received grant round down', () => {
+    mockGet.mockReturnValue([budget()])
+    mockTrees.mockReturnValue([{
+      parent_child_sub_budget: sub({ id: 'p1', label: 'Parent narrowing', period_amount_atomic: '1239999' }),
+      grants: [sub({ period_amount_atomic: '187500000' })],
+    }])
+    mockReceivedGrants.mockReturnValue([received({ period_amount_atomic: '1999999' })])
+    render(<DelegationBudgetCard {...PROPS} />)
+    const text = document.body.textContent ?? ''
+    expect(text).toMatch(/Parent narrowing1\.2399 USDC · ends /)
+    expect(text).toMatch(/Scraper sliceup to 187\.50 USDC · ends /)
+    expect(text).toMatch(/From Agent naming1\.9999 USDC · ends /)
+  })
+
+  it('fallback unchanged: with an unknown token every one of these lines prints the raw atomic amount', async () => {
+    mockGet.mockReturnValue([
+      budget({ recipient_address: null }),
+      budget({ status: 'replaced', is_live: false, delegation_hash: REPLACED_HASH, budget_atomic: '3000000' }),
+    ])
+    mockTaskBudgets.mockReturnValue([taskBudget({ max_atomic: '2000000' })])
+    mockTrees.mockReturnValue([{
+      parent_child_sub_budget: sub({ id: 'p1', label: 'Parent narrowing', period_amount_atomic: '1239999' }),
+      grants: [sub({ period_amount_atomic: '187500000' })],
+    }])
+    mockReceivedGrants.mockReturnValue([received({ period_amount_atomic: '1999999' })])
+    render(<DelegationBudgetCard {...PROPS} tokens={[]} />)
+    expect(await screen.findByText('5000000 per day')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Budget options 5000000 per day' })).toBeTruthy()
+    expect(screen.getByText(/The 3000000 per day budget to 0xcccc…cccc was replaced/)).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Stop old budget 3000000 per day' })).toBeTruthy()
+    const text = document.body.textContent ?? ''
+    expect(text).toMatch(/up to 2000000 · ends/)
+    expect(text).toMatch(/Parent narrowing1239999 · ends /)
+    expect(text).toMatch(/Scraper sliceup to 187500000 · ends /)
+    expect(text).toMatch(/From Agent naming1999999 · ends /)
+  })
+
+  it('fallback unchanged: a malformed amount on the replaced-budget notice prints as stored', async () => {
+    mockGet.mockReturnValue([
+      budget(),
+      budget({ status: 'replaced', is_live: false, delegation_hash: REPLACED_HASH, budget_atomic: 'n/a' }),
+    ])
+    render(<DelegationBudgetCard {...PROPS} />)
+    expect(await screen.findByText(/The n\/a USDC per day budget to 0xcccc…cccc was replaced/)).toBeTruthy()
+  })
+
+  it('EXACT, unchanged: the grant form prefill is the stored amount digit for digit, never rounded or padded', async () => {
+    const original = window.location
+    for (const [atomic, exact] of [
+      ['1239999', '1.239999'],
+      ['250000000', '250'],
+      ['187500000', '187.5'],
+    ] as const) {
+      // @ts-expect-error — jsdom permits the delete-then-assign dance.
+      delete window.location
+      // @ts-expect-error — see above.
+      window.location = new URL(`https://app.haven.test/agents/agent-1?grant=${'0x' + 'cd'.repeat(32)}`) as unknown as Location
+      try {
+        mockGet.mockReturnValue([
+          budget({ delegation_hash: '0x' + 'cd'.repeat(32), status: 'pending', recipient_address: null, budget_atomic: atomic }),
+        ])
+        const { unmount } = render(<DelegationBudgetCard {...PROPS} />)
+        await waitFor(() => expect((screen.getByLabelText('Budget amount') as HTMLInputElement).value).toBe(exact))
+        unmount()
+      } finally {
+        // @ts-expect-error — see above.
+        window.location = original
+      }
     }
   })
 })

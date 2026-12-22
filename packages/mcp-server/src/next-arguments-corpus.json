@@ -9,6 +9,18 @@
       }
     },
     {
+      "site": "catalog-entry.ts http row with a declared call",
+      "tool": "haven_quote_x402",
+      "arguments": {
+        "url": "https://merchant.example/paid",
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"symbol\":\"BTC\"}"
+      }
+    },
+    {
       "site": "errors.ts normalizeError: payment already submitted (typed 409, #4826)",
       "tool": "haven_get_payment_status",
       "arguments": {
@@ -207,6 +219,32 @@
       "site": "plain-http-x402.ts report outcome rejected",
       "tool": "haven_sweep_delegate",
       "arguments": {}
+    },
+    {
+      "site": "plain-http-x402.ts report outcome: accepted refused, the answer is a failed call",
+      "tool": "haven_report_x402_outcome",
+      "arguments": {
+        "payment_id": "pay_1",
+        "outcome": "call_failed",
+        "merchant_status": 200,
+        "merchant_body": "{\"error\":\"upstream_failed_after_settlement\",\"payment\":{\"tx_hash\":\"0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd\"}}",
+        "settlement_tx_hash": "0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+        "payment_header": "aGVhZGVy"
+      }
+    },
+    {
+      "site": "plain-http-x402.ts report outcome: accepted refused, the answer is not a delivery",
+      "tool": "haven_get_payment_status",
+      "arguments": {
+        "payment_id": "pay_1"
+      }
+    },
+    {
+      "site": "plain-http-x402.ts report outcome: call_failed, settlement not verified",
+      "tool": "haven_get_payment_status",
+      "arguments": {
+        "payment_id": "pay_1"
+      }
     },
     {
       "site": "plain-http-x402.ts report outcome: erc7710 accepted (report settlement evidence)",

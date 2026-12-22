@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { decodePaymentRequiredHeader, decodePaymentResponseHeader, encodePaymentRequiredHeader, encodePaymentSignatureHeader } from '@x402/core/http'
 import { PaymentError } from '@haven_ai/merchant-payments'
 import { refusalCodeFor } from './handler.js'
+import type { SiwxChallenge } from './siwx.js'
 import {
   CDP_SECRET,
   CHAT_BODY,
@@ -94,6 +95,14 @@ describe('unpaid requests', () => {
     const res = await fetch(`${h.base}/healthz`)
     expect(res.status).toBe(200)
     expect(await res.json()).toMatchObject({ status: 'ok', network: 'eip155:84532' })
+  })
+
+  it('GET /healthz carries the build commit, the same value the started line carries (#5151)', async () => {
+    h = await startHarness()
+    const body = (await (await fetch(`${h.base}/healthz`)).json()) as Record<string, unknown>
+    const started = h.logs.find((line) => line.event === 'started')!
+    expect(typeof body.commit).toBe('string')
+    expect(body.commit).toBe(started.commit)
   })
 
   it('routes are matched under BASE_PATH', async () => {
@@ -355,7 +364,10 @@ describe('forwarding', () => {
     ['X-Forwarded-Proto', 'https'],
     ['Forwarded', 'for=203.0.113.9'],
     ['X-Real-IP', '203.0.113.9'],
-    ['x402-wallet', '0x1111111111111111111111111111111111111111'],
+    // #5183: a value that is not the settlement hash the fake facilitator
+    // reports, so the "not forwarded" assertion below cannot pass or fail on a
+    // collision with `Payment-Transaction`.
+    ['x402-wallet', '0x2222222222222222222222222222222222222222'],
     ['mcp-session-id', 'abc'],
   ]
 
@@ -475,6 +487,105 @@ describe('forwarding', () => {
     expect(res.status).toBe(200)
     expect(await res.text()).toBe(sse)
     expect(JSON.parse(h.upstream.seen[0]!.body).stream).toBe(true)
+  })
+})
+
+describe('#5108: a delivered answer the cap emptied', () => {
+  /** A chat-completions body with one choice and the usage a reasoning model reports. */
+  const answer = (choice: Record<string, unknown>, usage: Record<string, unknown> = {}): string =>
+    JSON.stringify({ id: 'cmpl-1', choices: [choice], usage })
+
+  it('logs empty_answer when the cap was spent on reasoning and the content is empty', async () => {
+    h = await startHarness({
+      upstream: {
+        body: answer(
+          { finish_reason: 'length', message: { content: '' } },
+          { completion_tokens: 297, completion_tokens_details: { reasoning_tokens: 297 } },
+        ),
+      },
+    })
+    const { res } = await paidChat(newBuyer())
+    expect(res.status).toBe(200)
+    const line = h.logs.find((l) => l.event === 'empty_answer')
+    expect(line).toMatchObject({ product_id: CHAT_PRODUCT.id, completion_tokens: 297, reasoning_tokens: 297 })
+    expect(typeof line!.key).toBe('string')
+    // The answer is still delivered, unchanged: the event only makes the case visible.
+    expect(await res.json()).toMatchObject({ choices: [{ finish_reason: 'length', message: { content: '' } }] })
+  })
+
+  it('logs empty_answer when the content is absent and the usage carries no reasoning count', async () => {
+    h = await startHarness({ upstream: { body: answer({ finish_reason: 'length', message: {} }, { completion_tokens: 300 }) } })
+    const { res } = await paidChat(newBuyer())
+    expect(res.status).toBe(200)
+    const line = h.logs.find((l) => l.event === 'empty_answer')
+    expect(line).toMatchObject({ product_id: CHAT_PRODUCT.id, completion_tokens: 300 })
+    expect(line!.reasoning_tokens).toBeUndefined()
+  })
+
+  it('logs nothing new when the capped answer has content', async () => {
+    h = await startHarness({
+      upstream: { body: answer({ finish_reason: 'length', message: { content: 'hello' } }, { completion_tokens: 1000 }) },
+    })
+    const { res } = await paidChat(newBuyer())
+    expect(res.status).toBe(200)
+    expect(h.logs.some((l) => l.event === 'empty_answer')).toBe(false)
+  })
+
+  it('logs nothing new when the answer stopped on its own', async () => {
+    h = await startHarness({ upstream: { body: answer({ finish_reason: 'stop', message: { content: '' } }) } })
+    const { res } = await paidChat(newBuyer())
+    expect(res.status).toBe(200)
+    expect(h.logs.some((l) => l.event === 'empty_answer')).toBe(false)
+  })
+
+  it('logs nothing new for a product with no cap: the proxy did not truncate that call', async () => {
+    h = await startHarness({
+      products: [{ id: 'chat-sol-1k', route: `POST ${CHAT_PATH}`, model: 'openai/gpt-6-sol', price: '10000', description: 'One chat call.' }],
+      upstream: { body: answer({ finish_reason: 'length', message: { content: '' } }) },
+    })
+    const { res } = await paidChat(newBuyer())
+    expect(res.status).toBe(200)
+    expect(h.logs.some((l) => l.event === 'empty_answer')).toBe(false)
+  })
+
+  it('counts content: null with tool calls as an answer, and content: null without them as empty', async () => {
+    h = await startHarness({
+      upstream: { body: answer({ finish_reason: 'length', message: { content: null, tool_calls: [{ id: 'call-1' }] } }) },
+    })
+    await paidChat(newBuyer())
+    expect(h.logs.some((l) => l.event === 'empty_answer')).toBe(false)
+  })
+
+  it('counts content: null with no tool calls as empty', async () => {
+    h = await startHarness({ upstream: { body: answer({ finish_reason: 'length', message: { content: null } }) } })
+    await paidChat(newBuyer())
+    expect(h.logs.some((l) => l.event === 'empty_answer')).toBe(true)
+  })
+
+  it('delivers an unparseable body and logs nothing new: the logging cannot throw', async () => {
+    h = await startHarness({ upstream: { body: 'not json' } })
+    const { res } = await paidChat(newBuyer())
+    expect(res.status).toBe(200)
+    expect(await res.text()).toBe('not json')
+    expect(h.logs.some((l) => l.event === 'empty_answer')).toBe(false)
+  })
+
+  it('logs nothing new for a streamed answer: an SSE body is not JSON', async () => {
+    const sse = 'data: {"choices":[{"finish_reason":"length","delta":{"content":""}}]}\n\ndata: [DONE]\n\n'
+    h = await startHarness({ upstream: { headers: { 'content-type': 'text/event-stream' }, body: sse } })
+    const body = JSON.stringify({ model: 'openai/gpt-6-sol', messages: [{ role: 'user', content: 'hi' }], stream: true })
+    const { res } = await paidChat(newBuyer(), {}, body)
+    expect(res.status).toBe(200)
+    expect(h.logs.some((l) => l.event === 'empty_answer')).toBe(false)
+  })
+
+  it('logs overage when the upstream runs past the cap', async () => {
+    h = await startHarness({
+      upstream: { body: answer({ finish_reason: 'stop', message: { content: 'hello' } }, { completion_tokens: 1200 }) },
+    })
+    const { res } = await paidChat(newBuyer())
+    expect(res.status).toBe(200)
+    expect(h.logs.find((l) => l.event === 'overage')).toMatchObject({ product_id: CHAT_PRODUCT.id, overage_tokens: 200 })
   })
 })
 
@@ -1259,5 +1370,265 @@ describe('#4989: answers that tell an agent what to do next', () => {
     // A reworded message with the code still answers payment_mismatch.
     expect(refusalCodeFor(new PaymentError('reworded words that match nothing', undefined, { code: 'payment_mismatch' }))).toBe('payment_mismatch')
     expect(refusalCodeFor(new Error('does not match'))).toBe('payment_invalid')
+  })
+})
+
+describe('#5129: path parameters in a product route', () => {
+  const ITEM = { id: 'item', route: 'GET /v1/items/{id}', price: '30000', description: 'One item.' }
+  const LATEST = { id: 'latest', route: 'GET /v1/items/latest', price: '20000', description: 'The latest item.' }
+  const OTHER = { id: 'other', route: 'GET /v1/other', price: '20000', description: 'Another lookup.' }
+
+  const RECEIPT_ENV = {
+    PUBLIC_BASE_URL: 'https://proxy.test',
+    VAT_RULE: 'SE_25_WITH_EU_REVERSE_CHARGE',
+    SELLER_NAME: 'Kit Merchant AB',
+    SELLER_ADDRESS: 'Sveavägen 10, 111 57 Stockholm',
+    SELLER_ORG_NR: '559123-4567',
+    SELLER_VAT_NR: 'SE559123456701',
+    SELLER_IBAN: 'SE35 5000 0000 0549 1000 0003',
+    SELLER_BIC: 'ESSESESS',
+    SELLER_SUPPORT_CONTACT: 'support@kit-merchant.example',
+  }
+
+  it('an unpaid GET /v1/items/123 is 402 with the product price and a resource.url ending in /v1/items/123', async () => {
+    h = await startHarness({ products: [ITEM] })
+    const res = await fetch(`${h.base}/v1/items/123`)
+    expect(res.status).toBe(402)
+    const body = (await res.json()) as { accepts: { amount: string }[]; resource: { url: string } }
+    expect(body.accepts[0]!.amount).toBe(ITEM.price)
+    expect(body.resource.url.endsWith('/v1/items/123')).toBe(true)
+    expect(h.upstream.seen).toHaveLength(0)
+  })
+
+  it('a parameter matches exactly one non-empty segment: /v1/items, /v1/items/ and /v1/items/1/extra are 404 unknown_route', async () => {
+    h = await startHarness({ products: [ITEM] })
+    for (const path of ['/v1/items', '/v1/items/', '/v1/items/1/extra']) {
+      const res = await fetch(`${h.base}${path}`)
+      expect(res.status, path).toBe(404)
+      expect(((await res.json()) as { error: string }).error, path).toBe('unknown_route')
+    }
+    expect(h.upstream.seen).toHaveLength(0)
+  })
+
+  it('for one method a route without parameters wins over a route with them', async () => {
+    h = await startHarness({ products: [LATEST, ITEM] })
+    const literal = await fetch(`${h.base}/v1/items/latest`)
+    expect(literal.status).toBe(402)
+    expect(((await literal.json()) as { accepts: { amount: string }[] }).accepts[0]!.amount).toBe(LATEST.price)
+    const templated = await fetch(`${h.base}/v1/items/123`)
+    expect(((await templated.json()) as { accepts: { amount: string }[] }).accepts[0]!.amount).toBe(ITEM.price)
+  })
+
+  it('the 405 and OPTIONS answers count every route that matches the path, literal or not', async () => {
+    h = await startHarness({ products: [LATEST, { ...ITEM, route: 'DELETE /v1/items/{id}' }] })
+    const sold = await fetch(`${h.base}/v1/items/latest`, { method: 'DELETE' })
+    expect(sold.status).toBe(402)
+    expect(((await sold.json()) as { accepts: { amount: string }[] }).accepts[0]!.amount).toBe(ITEM.price)
+
+    const wrong = await fetch(`${h.base}/v1/items/latest`, { method: 'POST' })
+    expect(wrong.status).toBe(405)
+    expect(wrong.headers.get('allow')).toBe('GET, DELETE')
+    expect(((await wrong.json()) as { expected: string[] }).expected).toEqual(['GET', 'DELETE'])
+
+    const options = await fetch(`${h.base}/v1/items/latest`, { method: 'OPTIONS' })
+    expect(options.status).toBe(204)
+    expect(options.headers.get('allow')).toBe('GET, DELETE')
+    expect(h.upstream.seen).toHaveLength(0)
+  })
+
+  it.each([
+    ['an encoded slash', '/v1/items/..%2Fother', 'encoded slash or backslash'],
+    ['an encoded backslash', '/v1/items/%5C', 'encoded slash or backslash'],
+    ['a value that does not decode', '/v1/items/%zz', 'not valid percent-encoding'],
+  ])('%s in a parameter is 400 invalid_path_parameter before any challenge, and makes no upstream call', async (_label, path, message) => {
+    h = await startHarness({ products: [ITEM, OTHER] })
+    const res = await fetch(`${h.base}${path}`)
+    expect(res.status).toBe(400)
+    expect(res.headers.get('payment-required')).toBeNull()
+    const body = (await res.json()) as { error: string; field: string; next: string; message: string }
+    expect(body.error).toBe('invalid_path_parameter')
+    expect(body.field).toBe('path')
+    expect(body.next).toBeTruthy()
+    expect(body.message).toContain(message)
+    expect(h.upstream.seen).toHaveLength(0)
+    expect(h.facilitator.verifyCalls + h.facilitator.settleCalls).toBe(0)
+  })
+
+  it('the route sent unfilled (%7Bid%7D) is 400 invalid_path_parameter whose next names the parameter', async () => {
+    h = await startHarness({ products: [ITEM, OTHER] })
+    const res = await fetch(`${h.base}/v1/items/%7Bid%7D`)
+    expect(res.status).toBe(400)
+    const body = (await res.json()) as { error: string; field: string; next: string }
+    expect(body).toMatchObject({ error: 'invalid_path_parameter', field: 'path' })
+    expect(body.next).toContain('{id}')
+    expect(h.upstream.seen).toHaveLength(0)
+  })
+
+  it('any other value in braces is an ordinary value', async () => {
+    h = await startHarness({ products: [ITEM] })
+    const res = await fetch(`${h.base}/v1/items/%7Babc%7D`)
+    expect(res.status).toBe(402)
+    expect(((await res.json()) as { resource: { url: string } }).resource.url.endsWith('/v1/items/%7Babc%7D')).toBe(true)
+  })
+
+  it('the refusal is the same for every method, OPTIONS included', async () => {
+    h = await startHarness({ products: [ITEM] })
+    for (const method of ['GET', 'POST', 'DELETE', 'OPTIONS']) {
+      const res = await fetch(`${h.base}/v1/items/%7Bid%7D`, { method })
+      expect(res.status, method).toBe(400)
+      expect(((await res.json()) as { error: string }).error, method).toBe('invalid_path_parameter')
+    }
+  })
+
+  it('a dot segment is removed by URL parsing before matching: /v1/items/%2e%2e/other is matched, quoted and forwarded as /v1/other', async () => {
+    h = await startHarness({ products: [ITEM, OTHER] })
+    const unpaid = await fetch(`${h.base}/v1/items/%2e%2e/other`)
+    expect(unpaid.status).toBe(402)
+    expect(((await unpaid.json()) as { accepts: { amount: string }[] }).accepts[0]!.amount).toBe(OTHER.price)
+
+    const buyer = newBuyer()
+    const paid = await buyer.pay(h, '/v1/items/%2e%2e/other', { method: 'GET' })
+    const res = await fetch(`${h.base}/v1/items/%2e%2e/other`, { headers: { 'payment-signature': paid.header } })
+    expect(res.status).toBe(200)
+    expect(h.upstream.seen[0]!.url).toBe('/v1/other')
+  })
+
+  it('a paid call to /v1/items/123?expand=1 is forwarded with its query, and the log lines carry the concrete path without it', async () => {
+    h = await startHarness({ products: [ITEM], env: RECEIPT_ENV })
+    const buyer = newBuyer()
+    const paid = await buyer.pay(h, '/v1/items/123?expand=1', { method: 'GET' })
+    const res = await fetch(`${h.base}/v1/items/123?expand=1`, { headers: { 'payment-signature': paid.header } })
+    expect(res.status).toBe(200)
+    expect(h.upstream.seen[0]!.url).toBe('/v1/items/123?expand=1')
+
+    const settled = h.logs.find((line) => line.event === 'payment_settled')
+    expect(settled).toMatchObject({ product_id: ITEM.id, path: '/v1/items/123' })
+    const delivered = h.logs.find((line) => line.event === 'payment_delivered')
+    expect(delivered).toMatchObject({ product_id: ITEM.id, path: '/v1/items/123' })
+
+    // The receipt names the product, as it does for a literal route.
+    const receipt = JSON.parse(Buffer.from(res.headers.get('x-receipt-json')!, 'base64').toString('utf8')) as {
+      rader: { beskrivning: string }[]
+    }
+    expect(receipt.rader[0]!.beskrivning).toContain(ITEM.description)
+  })
+
+  // #5197: the test that stood here pinned the opposite of today's rule (a
+  // settled payment forwarded, with a proof, on another path of its product).
+  // The rule and its edges are in path-binding.test.ts.
+
+  it('the discovery document lists the route as written, template included, with BASE_PATH in front, and version stays 1', async () => {
+    h = await startHarness({ products: [ITEM], env: { BASE_PATH: '/api' } })
+    const res = await fetch(`${h.base}/.well-known/x402`)
+    expect(res.status).toBe(200)
+    const doc = (await res.json()) as { version: number; products: { id: string; route: string }[] }
+    expect(doc.version).toBe(1)
+    expect(doc.products[0]).toMatchObject({ id: ITEM.id, route: 'GET /api/v1/items/{id}' })
+  })
+})
+
+describe('#5155: a path parameter declaration', () => {
+  const ITEM = { id: 'item', route: 'GET /v1/items/{id}', price: '30000', description: 'One item.' }
+  const ORG = {
+    id: 'org',
+    route: 'GET /v1/orgs/{orgnr}',
+    price: '30000',
+    description: 'One organisation.',
+    path_parameters: { orgnr: { pattern: '[0-9]{6}-[0-9]{4}' } },
+  }
+  const TICKER = {
+    id: 'ticker',
+    route: 'GET /v1/tickers/{symbol}',
+    price: '30000',
+    description: 'One ticker.',
+    path_parameters: { symbol: { allowed: ['AAPL', 'MSFT'] } },
+  }
+
+  it('a product without a declaration behaves exactly as today: any value that decodes is quoted', async () => {
+    h = await startHarness({ products: [ITEM] })
+    const res = await fetch(`${h.base}/v1/items/anything-at-all`)
+    expect(res.status).toBe(402)
+    expect(((await res.json()) as { accepts: { amount: string }[] }).accepts[0]!.amount).toBe(ITEM.price)
+    expect(h.upstream.seen).toHaveLength(0)
+  })
+
+  it('a value outside the allowed list is 400 invalid_path_parameter before any challenge, naming the parameter and what is allowed', async () => {
+    h = await startHarness({ products: [TICKER] })
+    const res = await fetch(`${h.base}/v1/tickers/GOOG`)
+    expect(res.status).toBe(400)
+    expect(res.headers.get('payment-required')).toBeNull()
+    const body = (await res.json()) as { error: string; field: string; next: string; message: string; allowed: string[] }
+    expect(body.error).toBe('invalid_path_parameter')
+    expect(body.field).toBe('path')
+    expect(body.message).toContain('"symbol"')
+    expect(body.message).toContain('not one of the values')
+    expect(body.next).toContain('"AAPL"')
+    expect(body.next).toContain('"MSFT"')
+    expect(body.allowed).toEqual(['AAPL', 'MSFT'])
+    expect(h.upstream.seen).toHaveLength(0)
+    expect(h.facilitator.verifyCalls + h.facilitator.settleCalls).toBe(0)
+  })
+
+  it('an allowed value is quoted as before', async () => {
+    h = await startHarness({ products: [TICKER] })
+    const res = await fetch(`${h.base}/v1/tickers/AAPL`)
+    expect(res.status).toBe(402)
+    expect(((await res.json()) as { accepts: { amount: string }[] }).accepts[0]!.amount).toBe(TICKER.price)
+  })
+
+  it('a value that does not match the pattern is 400 invalid_path_parameter, naming the parameter and the pattern', async () => {
+    h = await startHarness({ products: [ORG] })
+    const res = await fetch(`${h.base}/v1/orgs/5591234567`)
+    expect(res.status).toBe(400)
+    expect(res.headers.get('payment-required')).toBeNull()
+    const body = (await res.json()) as { error: string; field: string; next: string; message: string; pattern: string }
+    expect(body.error).toBe('invalid_path_parameter')
+    expect(body.field).toBe('path')
+    expect(body.message).toContain('"orgnr"')
+    expect(body.message).toContain('does not match the shape')
+    expect(body.next).toContain('[0-9]{6}-[0-9]{4}')
+    expect(body.pattern).toBe('[0-9]{6}-[0-9]{4}')
+    expect(h.upstream.seen).toHaveLength(0)
+    expect(h.facilitator.verifyCalls + h.facilitator.settleCalls).toBe(0)
+  })
+
+  it('a value that matches the pattern is quoted as before', async () => {
+    h = await startHarness({ products: [ORG] })
+    const res = await fetch(`${h.base}/v1/orgs/559123-4567`)
+    expect(res.status).toBe(402)
+    expect(((await res.json()) as { accepts: { amount: string }[] }).accepts[0]!.amount).toBe(ORG.price)
+  })
+
+  it('the declaration is checked on the decoded value, which is what the upstream receives', async () => {
+    h = await startHarness({ products: [TICKER] })
+    // %41 decodes to "A", so %41APL is the allowed value "AAPL".
+    const res = await fetch(`${h.base}/v1/tickers/%41APL`)
+    expect(res.status).toBe(402)
+  })
+
+  it('the refusal is the same for every method, OPTIONS included', async () => {
+    h = await startHarness({ products: [TICKER] })
+    for (const method of ['GET', 'POST', 'DELETE', 'OPTIONS']) {
+      const res = await fetch(`${h.base}/v1/tickers/GOOG`, { method })
+      expect(res.status, method).toBe(400)
+      expect(((await res.json()) as { error: string }).error, method).toBe('invalid_path_parameter')
+    }
+    expect(h.upstream.seen).toHaveLength(0)
+  })
+
+  it("a free route's parameter declaration refuses before the forward", async () => {
+    h = await startHarness({
+      freeRoutes: [{ route: 'GET /docs/{page}', upstream: 'open', path_parameters: { page: { allowed: ['intro', 'install'] } } }],
+      second: { name: 'open', key: '', behaviour: { body: 'a page' } },
+      env: { UPSTREAM_OPEN_AUTH: 'none', UPSTREAM_OPEN_API_KEY: undefined },
+    })
+    const refused = await fetch(`${h.base}/docs/secret`)
+    expect(refused.status).toBe(400)
+    expect(((await refused.json()) as { error: string }).error).toBe('invalid_path_parameter')
+    expect(h.second!.seen).toHaveLength(0)
+
+    const allowed = await fetch(`${h.base}/docs/intro`)
+    expect(allowed.status).toBe(200)
+    expect(h.second!.seen[0]!.url).toBe('/docs/intro')
   })
 })

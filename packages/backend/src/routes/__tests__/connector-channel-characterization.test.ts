@@ -8,7 +8,7 @@ import Fastify, { type FastifyInstance } from 'fastify'
  * (`.github/money-path-globs.json`, added by #2264), so existing behaviour is
  * pinned before it is changed.
  *
- * These assertions pin the LITERAL `@haven_ai/connect@alpha`, and that is the
+ * These assertions pin the LITERAL `@haven_ai/connect@latest`, and that is the
  * entire point of the file. The pre-existing suite asserts
  * ``toContain(`npx -y ${CONNECTOR_PACKAGE}`)`` — an assertion that FOLLOWS the
  * constant wherever it goes and stays green if the default channel silently
@@ -33,7 +33,7 @@ import Fastify, { type FastifyInstance } from 'fastify'
 // route is owned by infra/repositories/__tests__/agent-connection-setups.test.ts
 // on the real harness, and this change adds nothing to it.
 
-const PRODUCTION_CONNECTOR_SPEC = '@haven_ai/connect@alpha'
+const PRODUCTION_CONNECTOR_SPEC = '@haven_ai/connect@latest'
 
 /**
  * Every case here (re)builds the route's module graph through a dynamic
@@ -122,7 +122,7 @@ async function createSetup(app: FastifyInstance) {
 }
 
 describe('connector handout — the production default (#2422 characterization)', () => {
-  it('hands out the LITERAL @haven_ai/connect@alpha in both agent-facing strings', async () => {
+  it('hands out the LITERAL @haven_ai/connect@latest in both agent-facing strings', async () => {
     const { default: routes } = await import('../agent-connection-setups.js')
     const app = Fastify({ logger: false })
     await app.register(routes, { prefix: '/agent-connection-setups' })
@@ -150,16 +150,17 @@ describe('connector handout — the production default (#2422 characterization)'
     expect(response.statusCode).toBe(201)
     const body = response.json()
 
-    // A `toContain` for `@alpha` alone would still pass if the spec drifted to a
-    // SUPERSET (`@alpha-next`) or if a second, differently-channelled spec were
-    // added elsewhere in the prompt. Enumerate every channel mentioned instead.
+    // A `toContain` for `@latest` alone would still pass if the spec drifted to
+    // a SUPERSET (`@latest-next`) or if a second, differently-channelled spec
+    // were added elsewhere in the prompt. Enumerate every channel mentioned
+    // instead.
     const channels = new Set(
       [
         ...String(body.connector_command).matchAll(/@haven_ai\/connect@([^\s`'")]+)/g),
         ...String(body.setup_prompt).matchAll(/@haven_ai\/connect@([^\s`'")]+)/g),
       ].map((m) => m[1].replace(/[.,;:)\]]+$/, '')),
     )
-    expect([...channels]).toEqual(['alpha'])
+    expect([...channels]).toEqual(['latest'])
 
     await app.close()
   }, MODULE_GRAPH_TIMEOUT_MS)
@@ -206,21 +207,21 @@ describe('connector handout — HAVEN_CONNECTOR_CHANNEL=dev (#2422 acceptance)',
 
     // The prod channel must not survive anywhere in the handout — this is the
     // whole defect: a developer testing against dev installing prod packages.
-    expect(body.connector_command).not.toContain('@alpha')
-    expect(body.setup_prompt).not.toContain('@haven_ai/connect@alpha')
+    expect(body.connector_command).not.toContain('@latest')
+    expect(body.setup_prompt).not.toContain('@haven_ai/connect@latest')
 
     await app.close()
   }, MODULE_GRAPH_TIMEOUT_MS)
 
-  it('still hands out @alpha after the dev import, so module state does not leak', async () => {
+  it('still hands out @latest after the dev import, so module state does not leak', async () => {
     await importRoutesWithChannel('dev')
     const { default: routes } = await importRoutesWithChannel(undefined)
     const app = Fastify({ logger: false })
     await app.register(routes, { prefix: '/agent-connection-setups' })
 
     const body = (await createSetup(app)).json()
-    expect(body.connector_command).toContain('npx -y @haven_ai/connect@alpha ')
-    expect(body.connector_package).toBe('@haven_ai/connect@alpha')
+    expect(body.connector_command).toContain('npx -y @haven_ai/connect@latest ')
+    expect(body.connector_package).toBe('@haven_ai/connect@latest')
 
     await app.close()
   }, MODULE_GRAPH_TIMEOUT_MS)

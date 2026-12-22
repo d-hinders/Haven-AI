@@ -82,7 +82,7 @@ import {
 } from '../../../../../scripts/screenshot.mjs'
 import type { AnalyticsOverviewResponse } from '@/types/analytics'
 import type { SalesSummary } from '@/lib/sales'
-import { salesRangeDays } from '@/lib/sales'
+import { salesRangeDays, salesSumText } from '@/lib/sales'
 import { ANALYTICS_RANGE_STORAGE_KEY } from '@/lib/analytics-range'
 
 // See the note above: the parity test owns the fixture's fidelity to the
@@ -669,6 +669,33 @@ describe('Analytics — the populated page (#4333 tiles)', () => {
   })
 })
 
+describe('Analytics — tiles under half a cent (#5194)', () => {
+  const SUB_CENT: AnalyticsOverviewResponse = {
+    ...POPULATED,
+    totals: {
+      ...POPULATED.totals,
+      spent: '0.0031',
+      spent_previous: '0.00002',
+      fees: { amount: '0.0031', previous: '0', flag_on: true },
+    },
+  }
+
+  it('reads the Spent tile at four decimals, and "<" for a previous window under the floor', () => {
+    mockUseAnalyticsOverview.mockReturnValue(settled({ data: SUB_CENT }))
+    render(<AnalyticsClient />)
+    const tile = screen.getByTestId('stat-tile-spent')
+    expect(within(tile).getByText('$0.0031')).toBeTruthy()
+    expect(tile.textContent).toContain('vs <$0.0001 the 30 days before')
+  })
+
+  it('reads the fees tile at four decimals', () => {
+    mockUseAnalyticsOverview.mockReturnValue(settled({ data: SUB_CENT }))
+    render(<AnalyticsClient />)
+    const tile = screen.getByTestId('stat-tile-fees-paid-to-haven')
+    expect(within(tile).getByText('$0.0031')).toBeTruthy()
+  })
+})
+
 describe('Analytics — the sparse window (#4333: the band is gone)', () => {
   beforeEach(() => {
     mockUseAnalyticsOverview.mockReturnValue({
@@ -1051,7 +1078,8 @@ describe('Analytics — the Spending / Revenue switch (#4901)', () => {
     // The Agent facet is hidden on the revenue side; the link to Sales takes
     // its place.
     expect(screen.queryByRole('button', { name: 'Agent: All agents' })).toBeNull()
-    expect(screen.getByRole('link', { name: 'View in Sales' }).getAttribute('href')).toBe('/sales')
+    // #5188: the Sales Products table carries each product's revenue, so the link opens that tab.
+    expect(screen.getByRole('link', { name: 'View in Sales' }).getAttribute('href')).toBe('/sales?tab=products')
 
     // The tiles: the total, the count of sales, the average, and what was left
     // out of every total.
@@ -1076,6 +1104,10 @@ describe('Analytics — the Spending / Revenue switch (#4901)', () => {
     expect(screen.getByTestId('analytics-revenue-by-day')).toBeTruthy()
     expect(screen.getByTestId('analytics-revenue-by-product')).toBeTruthy()
     expect(screen.getAllByText('Chat completion').length).toBeGreaterThan(0)
+    // #5190: the By product card passes no per-line action, so it renders no
+    // action column — "Add to contacts" is the Sales Payers tab's alone.
+    expect(screen.queryAllByTestId('breakdown-action-cell')).toHaveLength(0)
+    expect(screen.queryByText('Actions')).toBeNull()
     // The spend side's sections are gone with its request.
     expect(screen.queryByTestId('analytics-tiles')).toBeNull()
     expect(screen.queryByTestId('analytics-spend-section')).toBeNull()
@@ -1146,6 +1178,19 @@ describe('Analytics — the Spending / Revenue switch (#4901)', () => {
     expect(screen.queryByTestId('analytics-revenue')).toBeNull()
     expect(screen.getByTestId('analytics-tiles')).toBeTruthy()
     expect(mockUseAnalyticsOverview).toHaveBeenLastCalledWith('30d', 'usd', null)
+  })
+
+  it('the Revenue tile shows a sum’s sub-cent part as the Sales tile does (#5088): 0.0135 is $0.0135', () => {
+    window.history.replaceState(null, '', '/analytics?view=revenue')
+    mockUseMerchantServices.mockReturnValue(salesOn())
+    mockUseSalesSummary.mockReturnValue(
+      revenue({ data: { ...REVENUE_SUMMARY, revenue_raw: '13500', average_sale_raw: '4500' } }),
+    )
+    render(<AnalyticsClient />)
+    const tiles = screen.getByTestId('analytics-revenue-tiles')
+    expect(within(tiles).getByText('$0.0135')).toBeTruthy()
+    // The same helper the Sales tile reads, so the same figure never shows two ways.
+    expect(salesSumText('13500', { currency: 'USD', chainId: 8453, rates: undefined })).toBe('$0.0135')
   })
 
   it('renders the revenue side’s own loading, empty and error states', () => {

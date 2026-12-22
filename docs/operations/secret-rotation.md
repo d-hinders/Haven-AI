@@ -50,8 +50,11 @@ alerting are deferred and listed on the epic.
   2026-10-27, but #4488 does not name the account per provider, so those rows
   say `shared`; confirm the account before revoking. Partner-owned credentials
   are the accounting provider tokens encrypted under `HAVEN_SECRETS_KEY`: they
-  live in the database, not in Railway, and partners revoke them by
-  disconnecting (#4537).
+  live in the database, not in Railway. Disconnecting in Haven also tries to
+  revoke a Fortnox token at Fortnox, but a failed revoke still disconnects and
+  only logs a warning: confirm it in the row's `status_reason`, or remove the
+  integration in Fortnox. An Accounted key keeps working until its owner
+  deletes it in Accounted.
 - **Rotation.** `Done` names the slice that did it and the date. `Pending`
   names the slice that will.
 - **Source.** The names-only Railway inventory, re-read on 2026-11-06: the
@@ -70,7 +73,7 @@ alerting are deferred and listed on the epic.
 | `OPS_JWT_SECRET` (dev) | @haven/backend: dev | Haven, owner | Ends every ops-console session; boot refuses if it equals `JWT_SECRET` or is too short | Done, #4486 (2026-10-29) |
 | `HAVEN_OPS_TOKEN` (dev) | @haven/backend: dev | Haven, owner | Bearer token for the ops endpoints; the canary and reconciliation script read it from the caller's env | Done, #4486 (2026-10-29) |
 | `HAVEN_OPS_TOKEN` (production) | @haven/backend: production | Haven, owner | Bearer token for the ops endpoints; the production canary reads it from the caller's env | Done, #4486 (2026-10-29) |
-| `HAVEN_SECRETS_KEY` (dev) | @haven/backend: dev | Haven, owner | Encrypts every accounting provider token in dev; the build knows one key version | Pending, #4537: partners disconnect first, then swap the key and reconnect |
+| `HAVEN_SECRETS_KEY` (dev) | @haven/backend: dev | Haven, owner | Encrypts every accounting provider token in dev; the build knows one key version | Done, #4537 (2026-12-22): the last three stored Fortnox connections cleared by an operator, not revoked at Fortnox |
 | `HAVEN_SECRETS_KEY` (production) | @haven/backend: production | Haven, owner | Encrypts every accounting provider token in production | No rotation: set 2026-10-29, after the incident, never exposed |
 | Dev relayer key | `RELAYER_PRIVATE_KEY` (@haven/backend: dev) | Haven hot key, shared | Gas-only relayer; can send ETH from the relayer address | Done, #4487 (2026-11-04) |
 | Production relayer key | `RELAYER_PRIVATE_KEY` (@haven/backend: production) | Haven hot key, shared | Gas-only relayer; can send ETH from the relayer address | Done, #4487 (2026-11-04) |
@@ -80,7 +83,7 @@ alerting are deferred and listed on the epic.
 | Production settlement key | `SETTLEMENT_PRIVATE_KEY` (Demo-merchant: production) | Haven hot key, shared | Settles x402 payments; holds USDC and gas | Done, #4487 (2026-11-04) |
 | Demo-merchant CDP API key (added after the 2026-11-06 re-read; not in that inventory) | `CDP_API_KEY_ID`, `CDP_API_KEY_SECRET` (Demo-merchant: dev, set; production, once epic #4849's operator step sets it); a secret API key used by the demo merchant and, through Railway references, by the planned dev Paywall-proxy (#4892), not the QA faucet's `QA_CDP_*` key; the portal has no projects, so the key belongs to the owner's whole CDP account (Live mode) | Coinbase Developer Platform, owner | Through the merchant, calls Coinbase's x402 facilitator (verify, settle) for the joke product; the facilitator settles only authorizations a payer already signed, to the address they name. The key can also reach the account's other CDP APIs as far as its permissions allow, so create it with no Trade, Transfer, Receive, Export or Manage permission ([railway-services.md](railway-services.md) lists the settings), and keep CDP wallets out of the account or accept that a key with View can read them. Use one key per environment: if one key served dev and production, a dev leak would be a production leak. With one of the two missing, the merchant warns and stops offering the joke; nothing else changes | Dev: set 2026-11-16 (#4852). Production: not yet set (epic #4849 operator step). To rotate: create a new key in the Coinbase portal, set both values together, redeploy Demo-merchant and (in dev, once it exists) Paywall-proxy, then delete the old key |
 | Demo-merchant Stripe restricted key (#4853) | `STRIPE_SECRET_KEY` (Demo-merchant: dev only, a Stripe sandbox key; production never sets it — Stripe is dev and sandbox only, owner decision 2026-11-17, epic #4849); `STRIPE_DEPOSIT_ADDRESS` is the matching public deposit address, not a secret | Stripe, owner | Creates PaymentIntents in `transaction_verification` mode for the joke product and reads PaymentIntents (the "already recorded" lookup searches them), billed to that Stripe account. It cannot move funds: a PaymentIntent only records a transfer the payer already signed and CDP already settled, to the deposit address. Create it restricted to those two permissions, in a payment method configuration used only for machine payments. With either value missing, the merchant warns and the joke keeps `MERCHANT_ADDRESS`; nothing else changes | Dev: set with sandbox values (#4854). Production: not set, by decision. To rotate: Stripe Dashboard, create the replacement restricted key, set `STRIPE_SECRET_KEY` and `STRIPE_DEPOSIT_ADDRESS` together, redeploy, then revoke the old key. Changing the deposit address changes the joke's quoted `payTo` — see the package README's operator note. When the merchant also reports its sales to Haven (#4953), register the NEW deposit address in Haven, under the Sales account the Sales key belongs to (`POST /merchant-deposit-addresses` from the owner session; the screen is #4954; the registry is dev and Stripe sandbox only, enforced per Sales account by #5028 — it is open only on a testnet Sales account, so this step applies to the Base Sepolia demo account), **before** deploying the new `STRIPE_DEPOSIT_ADDRESS` (Haven accepts a sale only if its address was registered at or before the payment's block time, and the merchant never resends a refused report, so a payment made earlier is lost for good), and retire the old one (`POST /merchant-deposit-addresses/:id/retire`) only after the last payment to it has settled, since retiring first would refuse that payment too |
-| Paywall-proxy Opper key (#4892) | `UPSTREAM_API_KEY` (Paywall-proxy: dev only; the service is not created yet) | Opper, owner | Every inference call the demo forwards is billed to Haven's Opper account; the key appears in no response and no log line of the proxy | Not yet created. To rotate: create a new key in Opper, set `UPSTREAM_API_KEY`, redeploy, then revoke the old key |
+| Paywall-proxy Opper key (#4892) | `UPSTREAM_API_KEY` (Paywall-proxy: dev only; the service is not created yet) | Opper, owner | Every inference call the demo forwards is billed to Haven's Opper account; the key appears in no response and no log line of the proxy | Not yet created. To rotate: create a new key in Opper, set `UPSTREAM_API_KEY`, redeploy, then revoke the old key. A named upstream (#5126) has its own `UPSTREAM_<NAME>_API_KEY`, rotated the same way and independently of this one |
 | Paywall-proxy Coinbase key (#4892) | `CDP_API_KEY_ID`, `CDP_API_KEY_SECRET` (Paywall-proxy: dev only), as Railway references to Demo-merchant's dev values, not a second copy | Coinbase Developer Platform, owner | The Demo-merchant CDP row's, for dev: the same key, so a leak of either service's variables is that one key | Rotated with the Demo-merchant dev key: the references pick up the new values on the next deploy of each service |
 | Dev Alchemy RPC key | `RPC_URL_BASE_SEPOLIA` (@haven/backend: dev; read by the planned dev Paywall-proxy as `RPC_URL` through a Railway reference, #4892) | Alchemy, shared | Paid RPC quota; read-only chain access | Pending, #4488 |
 | Dev Infura RPC key | `RPC_URL_BASE_SEPOLIA_FALLBACK` (@haven/backend: dev) | Infura, shared | Fallback RPC quota; a mistake is silent until Alchemy fails | Pending, #4488 |
@@ -180,8 +183,12 @@ valid wherever it was copied.
 - **`HAVEN_SECRETS_KEY` has a single key version**
   (`packages/backend/src/infra/secrets.ts`). A new key at the same version
   cannot decrypt old rows, so disconnect the accounting connections before
-  swapping it, then reconnect. Production's key was set after the incident and
-  stays.
+  swapping it, then reconnect. If their owners cannot disconnect, an operator
+  can clear the rows before the swap with the SQL in
+  [`accounting-feed.md`](accounting-feed.md), *Secrets at rest, and the key*,
+  and check that no version-1 rows remain just before swapping. That revokes
+  nothing at the provider. Dev was done that way on 2026-12-22 (#4537).
+  Production's key was set after the incident and stays.
 - **The dev relayer is the dev passport attester.** Only the relayer that
   attested a dev passport can revoke it (`packages/backend/src/index.ts`), so
   the old dev relayer key is kept off Railway in the team's password manager.

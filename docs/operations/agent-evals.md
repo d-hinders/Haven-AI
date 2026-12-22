@@ -905,6 +905,138 @@ configuration or setup error, and 3 when it did not run because the period
 budget was already spent (only the summary files are written then; wrappers
 should treat 3 as "not run" and skip any comparison).
 
+## The per-merchant pass and the scorecard (#5135)
+
+Slice 2 of epic #5133. The standing suite scores the AGENT against Haven's own
+tasks; this pass scores the MERCHANT's agent checkout. A couple of models pay
+through Haven, which stays fixed as the measuring instrument, and the thing
+that varies is the checkout being bought from.
+
+### The checkout list
+
+One JSON file names the checkouts. Each entry carries its own target and
+product, so a checkout reaches the instruction through the list — never
+through `QA_EVAL_X402_TARGET`, which is one global value for the standing
+suite.
+
+```json
+{
+  "checkouts": [
+    {
+      "id": "demo-merchant-control",
+      "label": "Haven demo merchant (control)",
+      "kind": "mcp",
+      "target": "https://<dev-demo-merchant>/mcp",
+      "product": { "tool": "buy_vpn", "arguments": { "plan": "basic" } },
+      "control": true
+    },
+    {
+      "id": "ampersend-demo",
+      "label": "Ampersend Demo API",
+      "kind": "plain-http",
+      "target": "https://<ampersend-demo>/x402",
+      "product": { "tool": "buy_vpn", "arguments": { "plan": "basic" } },
+      "listedPriceAtomic": "1000"
+    }
+  ]
+}
+```
+
+- `kind` is `mcp` or `plain-http`.
+- `control` marks the pinned control. Exactly one entry carries it, and its
+  product must be `buy_vpn {"plan":"basic"}` on the demo merchant. Not
+  "cheapest listed item": on dev the cheapest demo product is the skip-settle
+  fixture (`MERCHANT_SKIP_SETTLE_PRODUCT=storage_50gb`), which never settles
+  by design.
+- `listedPriceAtomic` is an INDEPENDENT listed price, when the merchant
+  publishes one. Leave it out for a catalog row: the stored price there is
+  written from the live 402 itself (`merchant-catalog.ts:622`), so comparing
+  the two proves nothing and the scorecard says "no independent listed price".
+- `schemes` records what the inventory says the checkout advertises, when
+  known. The scorecard reads the schemes from the quote result, not this field.
+- `instruction` overrides the built instruction.
+
+The list lives outside `packages/qa-agent/src/evals/tasks/`: `tasks.ts` loads
+every JSON file in that directory, so a file added there would join every full
+run, its tier ordering and its budget arithmetic. `npm run evals:list` still
+prints the same 20 tasks.
+
+### Running the pass
+
+```
+npm run evals:merchants -w packages/qa-agent -- \
+  --checkouts=checkouts.json --trials=3 --out=merchant-pass-hermes.json
+```
+
+One lane and one model per invocation: `QA_EVAL_ADAPTER` (`hermes` default,
+`claude-code`) and `QA_EVAL_MODEL`. The env is the standing suite's —
+`QA_HAVEN_API_URL`, `QA_PAYMENT_TO`, `QA_EVAL_AGENT_API_KEY`, the lane's own
+adapter env (`QA_EVAL_HERMES_COMMAND` / `QA_EVAL_HERMES_SESSION_LOG`, or the
+Claude Code lane's) — plus `QA_EVAL_MODEL` for the report's model identity.
+`QA_EVAL_X402_TARGET` is NOT read: every target comes from the checkout list.
+
+The pass writes a JSON report plus a `<out>.summary.txt`. It exits 0 when the
+pass completed (the report carries the verdicts — the pass measures, it does
+not gate) and 2 on a configuration or setup error.
+
+### Building the scorecard
+
+```
+npm run evals:scorecard -w packages/qa-agent -- \
+  --reports=merchant-pass-hermes.json,merchant-pass-claude.json \
+  --out=scorecard.json
+```
+
+Two or more per-lane reports in, one scorecard per checkout plus a summary
+out, with every dimension shown per model. No agent, no chain, no eval env —
+pure report reading. `--compare-with` is NOT this step: it diffs a report
+against earlier reports of the same lane/model/k to alert on a regression.
+
+### Reading a scorecard
+
+| Dimension | Source | What it means |
+|---|---|---|
+| Discoverability | tool-call log | A successful quote (`haven_quote_x402`, `haven_quote_mcp_tool` or `haven_quote_catalog_purchase`) precedes the first pay call, and the quote returned a price |
+| Completion | backend / chain | The settlement graders (`payment_status_settled`, `merchant_settlement_recorded`) |
+| Delivery | the hosted tool result | The merchant response relayed in `haven_settle_mcp_tool` / `haven_complete_mcp_tool`. Not the agent's reply, and not `haven_report_delivery_quality`, which is the agent's own claim |
+| Consistency | the report | All k trials passed Completion |
+| Challenge correctness | the quote result | The 402 terms parse and name a supported network and asset; the amount matches an independent listed price only where one exists |
+| Scheme support | the quote result | Which of erc7710 and EIP-3009 the checkout offers. MPP is recorded as not assessed in the POC |
+
+Two rules the scorecard enforces, not leaves to the reader:
+
+- **Not attributable.** When the control did not pass all k trials for a lane
+  and model, every merchant result from that lane and model in that pass is
+  marked *not attributable* — a failure could be the model's or Haven's, so
+  the merchant cannot be blamed.
+- **Not measurable.** A plain-HTTP checkout on the Claude Code lane reads
+  *not measurable* for Completion and Delivery, never *failed*: that lane
+  allows only the two Haven MCP servers and denies `WebFetch`/Bash
+  (`agent-evals.yml:288-289`), and on a plain-HTTP paywall the agent itself
+  sends the paid request. Plain-HTTP checkouts are measured on the Hermes lane.
+
+Failure behaviour is passive: a third-party checkout cannot be made to fail on
+demand, so it is recorded only when it happens on its own (an unclear error, a
+second charge on retry, settlement with no delivery), and the scorecard says
+"not observed" otherwise.
+
+### The budget rule
+
+Each lane has its own eval agent with a 3 USDC Daily budget, and a full suite
+run drains it on purpose. The per-merchant pass shares that agent, so it runs
+in a Daily period with NO full run; otherwise the budget has to be reissued
+from the dashboard (two passkey approvals). The pass fits: 2 models × 3 trials
+× up to 11 checkouts is about 66 purchases per lane-day at most, and
+third-party testnet prices come from slice 1's inventory (#5134).
+
+### The sweep teardown
+
+EIP-3009-only checkouts run on the bridge. A merchant that verifies but does
+not settle strands USDC on the delegate EOA, so the pass snapshots the
+delegate EOA's USDC balance before and after and reports the delta in the
+report and the summary. A positive delta is the teardown signal: run
+`haven_sweep_delegate` to recover the stranded USDC before the next pass.
+
 ## Grader semantics (pinned, do not soften)
 
 - A budget refusal is recognized by the backend `error_code`

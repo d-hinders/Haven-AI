@@ -79,11 +79,11 @@ describe('agent-skills index (#3596)', () => {
     const otherFacts: DiscoveryFacts = {
       ...FACTS,
       hosted_mcp_url: 'https://mcp-two.test',
-      connector_package: '@haven_ai/connect@alpha',
+      connector_package: '@haven_ai/connect@latest',
     }
     const b = buildIndex(otherFacts)
     expect(b.mcp.url).toBe('https://mcp-two.test')
-    expect(b.connector_channel).toBe('alpha')
+    expect(b.connector_channel).toBe('latest')
     expect(b.mcp.url).not.toBe(a.mcp.url)
     expect(b.connector_channel).not.toBe(a.connector_channel)
   })

@@ -111,7 +111,7 @@ export const toolDescriptions = {
     summary:
       'Inspect an HTTP 402 x402 paid resource without creating a Haven payment, signature, approval, or on-chain transaction.',
     behavior:
-      'Probes the merchant directly and parses the 402 response. Pure read-only client behavior — Haven is read only for the agent when expected_amount is stated.',
+      'Probes the merchant directly and parses the 402 response. Pure read-only client behavior — Haven is read only for the agent when expected_amount is stated, or when the merchant offers payment options on more than one network (the quote then describes the option on the agent\'s own network).',
     nextActionGuidance:
       'On success the returned quote is the input to haven_pay_x402_quote. Do not call the merchant again — Haven re-uses the captured request when paying.',
   },
@@ -270,7 +270,7 @@ export const toolDescriptions = {
       'The catalog price (price_display/price_atomic, marked price_is_indicative) is a last-verified hint, NOT authoritative — the real price comes from the merchant\'s live 402 at pay time. ' +
       'Never creates a payment, signature, or approval.',
     nextActionGuidance:
-      'Call suggested_tool with suggested_arguments VERBATIM (no hint: read suggested_tool_omitted_reason). Confirm the price from the live quote or pay result, not the catalog; if the next tool takes a cap, pass the user\'s cap as max_amount_human in whole tokens ("no more than 1 USDC" → max_amount_human: "1"), never atomic units by hand.',
+      'Call suggested_tool with suggested_arguments VERBATIM (no hint: read suggested_tool_omitted_reason), except values named in example_arguments: those are the merchant\'s example — keep the fields, put in what the user asked for BEFORE quoting; the quoted body is the one you pay for. Confirm the price from the live quote or pay result, not the catalog; if the next tool takes a cap, pass the user\'s cap as max_amount_human in whole tokens ("no more than 1 USDC" → max_amount_human: "1"), never atomic units by hand.',
   },
   submitCatalogEntry: {
     summary:

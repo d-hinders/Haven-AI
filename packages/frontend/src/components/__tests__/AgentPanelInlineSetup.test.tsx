@@ -154,7 +154,7 @@ const SETUP = {
   setup_id: 'setup-1',
   setup_token: 'hvn_setup_token',
   setup_prompt: 'Connect to Haven with this prompt.',
-  connector_command: 'npx -y @haven_ai/connect@alpha --setup hvn_setup_token',
+  connector_command: 'npx -y @haven_ai/connect@latest --setup hvn_setup_token',
   expires_at: '2099-01-01T00:00:00.000Z',
   status: 'awaiting_connection',
 }

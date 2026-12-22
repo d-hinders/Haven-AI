@@ -5,11 +5,13 @@
  * access: nothing here reaches Coinbase or a chain.
  */
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { spawn } from 'node:child_process'
 import { generateKeyPairSync } from 'node:crypto'
 import { createServer, request as httpRequest, type IncomingMessage, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { encodePaymentSignatureHeader } from '@x402/core/http'
 import { createSIWxPayload, encodeSIWxHeader, type CompleteSIWxInfo } from '@x402/extensions/sign-in-with-x'
 import { buildSignedTaxDeclaration, encodeTaxDeclarationHeader } from '@haven_ai/sdk/edge'
@@ -53,6 +55,8 @@ export interface UpstreamBehaviour {
   body: string | Buffer
   /** Never answer: the request hangs until the client goes away. */
   hang?: boolean
+  /** #5156: answer after this many ms, as a slow upstream would. */
+  delayMs?: number
   /** Send these headers and `declared` as Content-Length, then end early. */
   truncateAfter?: number
 }
@@ -61,16 +65,26 @@ export interface MockUpstream {
   url: string
   seen: SeenRequest[]
   behaviour: UpstreamBehaviour
+  /**
+   * #5184: per-path answers, by exact pathname. A path not listed uses
+   * `behaviour`. A product's check route needs a different answer from the
+   * route it guards, so one behaviour for the whole upstream is not enough.
+   */
+  routes: Record<string, Partial<UpstreamBehaviour>>
   closedByClient: () => number
   close(): Promise<void>
 }
 
-export async function startUpstream(initial?: Partial<UpstreamBehaviour>): Promise<MockUpstream> {
+export async function startUpstream(
+  initial?: Partial<UpstreamBehaviour>,
+  routes?: Record<string, Partial<UpstreamBehaviour>>,
+): Promise<MockUpstream> {
   const seen: SeenRequest[] = []
   let closed = 0
   const mock: MockUpstream = {
     url: '',
     seen,
+    routes: routes ?? {},
     behaviour: {
       status: 200,
       headers: { 'content-type': 'application/json' },
@@ -91,8 +105,19 @@ export async function startUpstream(initial?: Partial<UpstreamBehaviour>): Promi
       res.on('close', () => {
         if (!res.writableEnded) closed += 1
       })
-      const b = mock.behaviour
+      const pathname = new URL(req.url ?? '/', 'http://upstream.invalid').pathname
+      const b: UpstreamBehaviour = { ...mock.behaviour, ...(mock.routes[pathname] ?? {}) }
       if (b.hang) return
+      if (b.delayMs !== undefined) {
+        const answerLater = { ...b, delayMs: undefined }
+        setTimeout(() => {
+          if (res.destroyed) return
+          const later = typeof answerLater.body === 'string' ? Buffer.from(answerLater.body) : answerLater.body
+          res.writeHead(answerLater.status, { ...answerLater.headers, 'content-length': String(later.length) })
+          res.end(later)
+        }, b.delayMs)
+        return
+      }
       const body = typeof b.body === 'string' ? Buffer.from(b.body) : b.body
       if (b.truncateAfter !== undefined) {
         res.writeHead(b.status, { ...b.headers, 'content-length': String(body.length) })
@@ -128,10 +153,19 @@ export interface HavenBehaviour {
 
 export interface MockHaven {
   url: string
+  /** The sale records the proxy sent: every request except the Sales-key probe. */
   seen: HavenRequest[]
   behaviour: HavenBehaviour
-  /** When set, the nth request gets `answers[n]` (the last one repeats). */
+  /** When set, the nth sale record gets `answers[n]` (the last one repeats). */
   answers?: HavenBehaviour[]
+  /**
+   * #5153: the proxy's Sales-key probes — `POST /merchant/sales` with the body
+   * `{}`, which no sale record is — kept apart from `seen`, so a test that
+   * counts sale records is not moved by the probe startup makes.
+   */
+  probes: HavenRequest[]
+  /** #5153: the probe's answer. Default: 400 `invalid_request`, an accepted key. */
+  probeBehaviour: HavenBehaviour
   close(): Promise<void>
 }
 
@@ -146,9 +180,12 @@ export async function startHaven(
   answers?: HavenBehaviour[],
 ): Promise<MockHaven> {
   const seen: HavenRequest[] = []
+  const probes: HavenRequest[] = []
   const mock: MockHaven = {
     url: '',
     seen,
+    probes,
+    probeBehaviour: { status: 400, body: { error_code: 'invalid_request' } },
     behaviour: { status: 201, body: { sale: { id: 'sale-1' } }, ...initial },
     ...(answers !== undefined ? { answers } : {}),
     close: () =>
@@ -161,14 +198,18 @@ export async function startHaven(
     const chunks: Buffer[] = []
     req.on('data', (chunk: Buffer) => chunks.push(chunk))
     req.on('end', () => {
-      seen.push({
+      const request: HavenRequest = {
         method: req.method ?? '',
         url: req.url ?? '',
         headers: req.headers,
         body: Buffer.concat(chunks).toString('utf8'),
-      })
-      const behaviour =
-        mock.answers !== undefined
+      }
+      const probe = request.body.trim() === '{}'
+      if (probe) probes.push(request)
+      else seen.push(request)
+      const behaviour = probe
+        ? mock.probeBehaviour
+        : mock.answers !== undefined
           ? mock.answers[Math.min(seen.length - 1, mock.answers.length - 1)]!
           : mock.behaviour
       if (behaviour.hang) return
@@ -268,6 +309,21 @@ export interface ProductFixture {
   input_schema?: unknown
   output_example?: unknown
   output_schema?: unknown
+  /** #5155: what each path parameter's value may be, by parameter name. */
+  path_parameters?: Record<string, { allowed?: string[]; pattern?: string }>
+  /** #5184: a route on the product's own upstream the proxy calls before it asks for payment. */
+  sell_check?: string
+  /** #5126: the named upstream this product is forwarded to. */
+  upstream?: string
+}
+
+/** #5130: a free route, as the products file writes it. */
+export interface FreeRouteFixture {
+  route: string
+  upstream?: string
+  rate_per_minute?: number
+  /** #5155: what each path parameter's value may be, by parameter name. */
+  path_parameters?: Record<string, { allowed?: string[]; pattern?: string }>
 }
 
 export const CHAT_PRODUCT: ProductFixture = {
@@ -296,6 +352,8 @@ export const OTHER_PRODUCT: ProductFixture = {
 export interface Harness {
   dir: string
   upstream: MockUpstream
+  /** #5126: the second fake upstream, when `second` was asked for. */
+  second?: MockUpstream
   facilitator: FakeFacilitator
   chain: FakeChain
   env: Record<string, string>
@@ -308,18 +366,36 @@ export interface Harness {
 
 export async function startHarness(options: {
   products?: ProductFixture[]
+  /** #5130: the routes the products file lists as free. */
+  freeRoutes?: FreeRouteFixture[]
   /** A value of `undefined` removes the variable, so a test can unset one the harness sets. */
   env?: Record<string, string | undefined>
   upstream?: Partial<UpstreamBehaviour>
+  /** #5184: per-path upstream answers, by exact pathname. */
+  upstreamRoutes?: Record<string, Partial<UpstreamBehaviour>>
+  /**
+   * #5126: a second fake upstream, configured as the named upstream `name`
+   * (`UPSTREAMS`, `UPSTREAM_<NAME>_BASE_URL`, `UPSTREAM_<NAME>_API_KEY`). The
+   * default upstream stays configured; `env` can change any of it.
+   */
+  second?: { name: string; key: string; behaviour?: Partial<UpstreamBehaviour> }
   overrides?: StartOverrides
   dir?: string
 } = {}): Promise<Harness> {
   const dir = options.dir ?? mkdtempSync(join(tmpdir(), 'paywall-proxy-'))
-  const upstream = await startUpstream(options.upstream)
+  const upstream = await startUpstream(options.upstream, options.upstreamRoutes)
+  const second = options.second ? await startUpstream(options.second.behaviour) : undefined
   const facilitator = new FakeFacilitator()
   const chain = new FakeChain()
   const productsFile = join(dir, 'products.json')
-  writeFileSync(productsFile, JSON.stringify({ version: 1, products: options.products ?? [CHAT_PRODUCT, PLAIN_PRODUCT, OTHER_PRODUCT] }))
+  writeFileSync(
+    productsFile,
+    JSON.stringify({
+      version: 1,
+      products: options.products ?? [CHAT_PRODUCT, PLAIN_PRODUCT, OTHER_PRODUCT],
+      ...(options.freeRoutes !== undefined ? { free_routes: options.freeRoutes } : {}),
+    }),
+  )
   const env: Record<string, string> = {
     NETWORK: 'eip155:84532',
     PAY_TO,
@@ -335,6 +411,13 @@ export async function startHarness(options: {
     RPC_URL: 'http://127.0.0.1:1',
     PORT: '0',
     HOST: '127.0.0.1',
+    ...(options.second && second
+      ? {
+          UPSTREAMS: options.second.name,
+          [`UPSTREAM_${options.second.name.toUpperCase()}_BASE_URL`]: second.url,
+          [`UPSTREAM_${options.second.name.toUpperCase()}_API_KEY`]: options.second.key,
+        }
+      : {}),
   }
   for (const [key, value] of Object.entries(options.env ?? {})) {
     if (value === undefined) delete env[key]
@@ -344,6 +427,7 @@ export async function startHarness(options: {
   const harness = {
     dir,
     upstream,
+    ...(second ? { second } : {}),
     facilitator,
     chain,
     env,
@@ -372,6 +456,7 @@ export async function startHarness(options: {
   harness.stop = async () => {
     await harness.proxy.close().catch(() => undefined)
     await upstream.close()
+    await second?.close()
     rmSync(dir, { recursive: true, force: true })
   }
   return harness
@@ -389,6 +474,8 @@ export interface Buyer {
    * for byte.
    */
   signIn(challenge: SiwxChallenge, url: string): Promise<string>
+  /** #5199: sign an EIP-191 message with the payer key, for a client that composes the sign-in message itself. */
+  signMessage(message: string): Promise<`0x${string}`>
   /**
    * #4913: a buyer's signed tax declaration, base64url in the
    * `X-Tax-Declaration` header, signed by the same key that signs the payment.
@@ -407,6 +494,7 @@ export function newBuyer(): Buyer {
   return {
     address: account.address,
     signIn: (challenge, url) => signInAs(account, challenge, url),
+    signMessage: (message) => account.signMessage({ message }),
     signTaxDeclaration: (content) =>
       encodeTaxDeclarationHeader(
         buildSignedTaxDeclaration({
@@ -505,5 +593,97 @@ export async function until(check: () => boolean, ms = 2000): Promise<void> {
   while (!check()) {
     if (Date.now() - start > ms) throw new Error('timed out waiting for a condition')
     await new Promise((r) => setTimeout(r, 5))
+  }
+}
+
+// ---- the worked example's stand-in (#5185) -------------------------------
+
+/** One grant the stand-in applied, as `GET /__control/grants` reports it. */
+export interface CreditsGrant {
+  reference: string
+  account: string
+  pack: string
+  credits: number
+  balance: number
+  status: number
+  /** The `Payment-Transaction` the stand-in received, or null when it got none. */
+  transaction: string | null
+  product: string | null
+  network: string | null
+}
+
+export interface CreditsStandIn {
+  /** The stand-in's base URL, which the proxy's upstreams are pointed at. */
+  url: string
+  /** The merchant's key the stand-in requires on its grant route. */
+  key: string
+  /** Turn the stand-in's fail-after-granting switch on or off. */
+  setFailAfterGrant(on: boolean): Promise<void>
+  /** The grants the stand-in has applied, one per `Payment-Reference`. */
+  grants(): Promise<CreditsGrant[]>
+  close(): Promise<void>
+}
+
+/**
+ * #5185: start `demo/credits-api.mjs` as a process, the way a merchant runs its
+ * own API beside the proxy. The stand-in is plain JavaScript outside `src/`, so
+ * the package's build never compiles it; the test starts it with the same Node
+ * that runs the test, on port 0, and reads the port it got from its first line.
+ */
+export async function startCreditsStandIn(options: { key?: string } = {}): Promise<CreditsStandIn> {
+  const key = options.key ?? 'credits-stand-in-key'
+  const script = fileURLToPath(new URL('../demo/credits-api.mjs', import.meta.url))
+  const child = spawn(process.execPath, [script], {
+    env: { ...process.env, PORT: '0', CREDITS_API_KEY: key },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  let stderr = ''
+  child.stderr.on('data', (chunk: Buffer) => {
+    stderr += chunk.toString('utf8')
+  })
+  const port = await new Promise<number>((resolve, reject) => {
+    let out = ''
+    const timer = setTimeout(() => reject(new Error(`the stand-in did not start: ${stderr || 'no output'}`)), 10_000)
+    child.stdout.on('data', (chunk: Buffer) => {
+      out += chunk.toString('utf8')
+      const line = out.split('\n')[0]
+      if (!line) return
+      try {
+        const parsed = JSON.parse(line) as { port?: unknown }
+        if (typeof parsed.port === 'number') {
+          clearTimeout(timer)
+          resolve(parsed.port)
+        }
+      } catch {
+        // not the line yet
+      }
+    })
+    child.on('exit', (code) => {
+      clearTimeout(timer)
+      reject(new Error(`the stand-in exited (${code}): ${stderr}`))
+    })
+  })
+  const url = `http://127.0.0.1:${port}`
+  const control = async (path: string, init?: RequestInit): Promise<unknown> => {
+    const res = await fetch(`${url}${path}`, {
+      ...init,
+      headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json', ...(init?.headers as Record<string, string> | undefined) },
+    })
+    if (!res.ok) throw new Error(`the stand-in answered ${res.status} to ${path}`)
+    return res.json()
+  }
+  return {
+    url,
+    key,
+    setFailAfterGrant: async (on) => {
+      await control('/__control/fail-after-grant', { method: 'POST', body: JSON.stringify({ on }) })
+    },
+    grants: async () => ((await control('/__control/grants')) as { grants: CreditsGrant[] }).grants,
+    close: () =>
+      new Promise<void>((resolve) => {
+        if (child.exitCode !== null) return resolve()
+        child.once('exit', () => resolve())
+        child.kill('SIGTERM')
+      }),
   }
 }

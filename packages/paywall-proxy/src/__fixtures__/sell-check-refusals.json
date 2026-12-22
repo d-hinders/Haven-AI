@@ -1,0 +1,35 @@
+{
+  "about": "What the proxy answers an unpaid request whose product's sell_check (#5184) did not say sell, and what it answers when the check's own allowance is used up. Copied from the proxy's output; sell-check.test.ts asserts the proxy still answers exactly this, and the Haven buyer tests (packages/sdk, packages/mcp-server, packages/mcp) read this file as their input (#5198), so the two sides cannot drift silently.",
+  "not_found": {
+    "status": 400,
+    "body": {
+      "error": "sell_check_refused",
+      "message": "The merchant's check says this target does not exist, so nothing was sold. Nothing was verified, settled or charged.",
+      "code": "not_found"
+    }
+  },
+  "not_allowed": {
+    "status": 400,
+    "body": {
+      "error": "sell_check_refused",
+      "message": "The merchant's check says this target may not buy this product, so nothing was sold. Nothing was verified, settled or charged.",
+      "code": "not_allowed"
+    }
+  },
+  "unavailable": {
+    "status": 400,
+    "body": {
+      "error": "sell_check_refused",
+      "message": "The merchant's check did not answer, so nothing was sold. Nothing was verified, settled or charged.",
+      "code": "unavailable"
+    }
+  },
+  "rate_limited": {
+    "status": 429,
+    "body": {
+      "error": "rate_limited",
+      "message": "Too many checks against the merchant for this request. Retry after the time given.",
+      "retry_after_seconds": 20
+    }
+  }
+}

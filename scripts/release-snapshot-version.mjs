@@ -11,7 +11,7 @@
  *     refuses anything that is not this shape, and a run WITHOUT `--snapshot`
  *     refuses anything that is. That second half is what keeps a snapshot
  *     version out of a committed release branch, and therefore off the
- *     `main` → `alpha`/`latest` path entirely.
+ *     `main` → `latest` path entirely.
  *
  * Why `0.0.0-`: it sorts below every real version, so no `^0.1.x` range can
  * resolve to a snapshot by accident and nobody has to reason about whether
@@ -93,7 +93,7 @@ export function formatSnapshotVersion({ timestamp, sha }) {
  *   - snapshot mode + a real version → CI would publish a REAL version under
  *     the `dev` tag from an unreviewed `dev` commit;
  *   - normal mode + a snapshot version → a `0.0.0-dev.*` could be committed on
- *     a release branch, promoted, and published under `alpha`/`latest`.
+ *     a release branch, promoted, and published under `latest`.
  */
 export function snapshotModeViolation(version, { snapshot }) {
   if (snapshot) {
@@ -108,7 +108,7 @@ export function snapshotModeViolation(version, { snapshot }) {
       `"${version}" is a dev-channel snapshot version. A snapshot is built and published only by ` +
       '.github/workflows/publish.yml on a push to `dev`, in a throwaway tree, with --snapshot. ' +
       'It must never be committed to a release branch: it would ride the dev -> main promotion ' +
-      'and reach the alpha/latest channel (#2420). Pick a real version.'
+      'and reach the latest channel (#2420). Pick a real version.'
     )
   }
   return null

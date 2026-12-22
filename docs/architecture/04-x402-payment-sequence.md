@@ -28,8 +28,10 @@ covers:
   - packages/sdk/src/x402-protocol.ts
   - packages/sdk/src/x402-funding-leg.ts
   - packages/sdk/src/x402-erc7710.ts
+  - packages/sdk/src/x402-chain.ts
   - packages/sdk/src/merchant-answer.ts
   - packages/sdk/src/merchant-completion.ts
+  - packages/sdk/src/merchant-call-failed.ts
   - packages/sdk/src/mcp-merchant-transport.ts
   - packages/sdk/src/payment-state.ts
   - packages/sdk/src/x402.ts
@@ -275,10 +277,15 @@ over-budget or mismatched quote stops the agent — `safe_to_continue: false`,
 no prefilled cap, no next tool — but the quote data
 itself is still returned, an unavailable pre-check fails OPEN with a warning
 (the on-chain policy remains the actual gate), and nothing about the payment
-path's own checks changes.
+path's own checks changes. Since #5205 a merchant with no payable option on
+the agent's chain, or a two-network challenge with the agent unread, is also a
+stop: on `haven_quote_x402` a `quote_stop_cause` result that carries no quote
+data, and on the MCP and catalog quotes the refusal
+`X402_NO_OPTION_ON_AGENT_CHAIN` / `X402_AGENT_CHAIN_UNKNOWN`.
 
 Since #4830 a stated `expected_amount` is never silently skipped. The agent
-read only chooses BETWEEN the merchant's erc7710 and standard options, so the
+read chooses the network (#5205) and then BETWEEN the merchant's erc7710 and
+standard options on it, so the
 comparison is decided without it whenever that choice cannot change the answer
 (one option, equal authorization amounts, or a stated price equal to neither);
 a stated price finer than the token's scale is a decided mismatch on both
@@ -997,9 +1004,21 @@ hosted surface an operator MCP entry points at the cap-free
 server must never invent) and an HTTP entry at `haven_quote_x402 { url }` — with
 `method` and `body` added to the hint when the row declares them (#3769: a
 GET-only suggestion for a POST-declared resource described a call the merchant
-cannot answer usefully; `body` is the JSON string of the row's `body_example`);
-the local runtime points at its pay tools with `{ merchant_url, tool_name,
-arguments }` (`arguments` only when the row carries them) / `{ url }`. A
+cannot answer usefully; `body` is the JSON string of the row's `body_example`),
+and since #5249 `headers: { "Content-Type": "application/json" }` beside a
+`body`, because no Haven tool infers it and a merchant kit refuses a product
+with an `input_schema` without it;
+the local runtime points an MCP entry at its pay tool with `{ merchant_url,
+tool_name, arguments }` (`arguments` only when the row carries them), and an
+HTTP entry at `haven_quote_x402` with the same `{ url, method, headers, body }`.
+Since #5256 it quotes there first; before, it named `haven_pay_x402`, which
+probes and pays in one call with no price cap.
+That `body` is the merchant's **example**, so a hint that has one also carries
+`example_arguments: ["body"]` beside the arguments, never inside them (#5256, both
+runtimes). It is the one exception to "verbatim": the agent keeps the fields and
+puts in what its user asked for **before** it quotes, because the quoted body is
+the one that is paid for.
+A plain-HTTP merchant that listed itself (#5249) is such an HTTP row. A
 self-submitted (`source: 'ingestion'`) MCP row is the exception on the hosted
 surface (#4823): it is listed to agents but the agent detail read answers it
 404, so it points at `haven_quote_mcp_tool { merchant_url, tool_name }` — the
@@ -1030,10 +1049,14 @@ runs the same live merchant probe as `haven_quote_mcp_tool`. It returns the
 generic quote fields plus the catalog identity and its price, explicitly marked
 indicative. It creates no intent, approval, signing context, allowance check, or
 price reservation. A degraded or tool-less MCP row keeps the manual fallback
-`haven_pay_mcp_tool`. A plain-HTTP row hands off to `haven_quote_x402 { url:
-resource_url }` (#3423). An unknown row names `haven_discover_tools`. When
-ready to buy, call `haven_prepare_catalog_purchase` with a cap;
-that paid preflight obtains a fresh live quote and checks the cap independently.
+`haven_pay_mcp_tool`. A plain-HTTP row hands off to `haven_quote_x402` (#3423)
+with the same call the discovery hint above carries: `url`, `method` when the
+row declares one, and `headers` with `body` when it has an example body (#5252;
+it was the `url` alone, so a POST product was quoted with a GET), marked with the
+same `example_arguments` beside `next_arguments` (#5256). An unknown row
+names `haven_discover_tools`. When ready to buy, call
+`haven_prepare_catalog_purchase` with a cap; that paid preflight obtains a
+fresh live quote and checks the cap independently.
 When the user stated no cap, the documented convention
 ([#1548](https://github.com/d-hinders/Haven-AI/issues/1548)) is quote first and
 cap at the live quoted amount — never invented headroom; a price rise between
@@ -1086,7 +1109,8 @@ Sequence:
    and an id listed for a DIFFERENT chain both 404 identically; nothing is
    re-filtered in JS.
 2. Refuse before any merchant probe: a plain-HTTP row (`protocol !== 'mcp'`)
-   hands off to `haven_quote_x402 { url: resource_url }` (#3423, checked
+   hands off to `haven_quote_x402` with the row's whole declared call (`url`,
+   and `method`, `headers`, `body` when it has them, #5252; #3423, checked
    FIRST — the mcp-only fallback below needs a `tool_name` an http row does
    not have); a `degraded` MCP row or one missing `tool_name` names
    `haven_pay_mcp_tool` (with an explicit `merchant_url`/`tool_name`) as the
@@ -1401,6 +1425,108 @@ is told to retry a merchant that was already paid, which is the safe side —
 x402 merchants answer a re-request of a settled purchase idempotently
 (#1519).
 
+**A third state since #5199: the merchant was paid and its call failed.** A
+second reconciliation event type, `merchant_call_failed_after_settlement`,
+records a payment the merchant took and whose call then failed, so nothing was
+delivered. It is not a stranded-funds flag, because the money is with the
+merchant and not on the agent's delegate wallet. It is recorded from the
+agent's report of the merchant's answer, for x402 payments only. The failed
+call is the merchant's word. The settlement is not: the route records the
+event only for a payment whose merchant settlement Haven itself knows of (on
+EIP-3009, the delegate-to-merchant transfer verified on-chain and recorded; on
+erc7710, where a confirmed payment is the settlement), and answers 409
+`merchant_settlement_not_verified` otherwise. A payment with no recorded
+scheme fails closed. So the state never says the money is with a merchant on
+the merchant's word alone:
+
+- It shows the payment as `needs_attention`, under its own attention reason,
+  in every read that shows the first type that way. Each of those reads joins
+  the two types separately. The table's unique index is per payment and event
+  type, so one wider join would return a payment that carries both twice; with
+  two joins it is one row, and the stranded reason is the one shown.
+- It is absent from the stranded-funds reads: an agent's `has_stranded_funds`
+  and the status projection's `funded_but_unsettled` stay false, and a
+  `call_failed_after_settlement` column carries it in the status projection.
+- A sweep does not close it, and neither does a settlement report that goes
+  through the evidence endpoint's EIP-3009 settlement branch, which returns
+  before the closing line. What closes it is any evidence post that goes
+  through the ATTACH path (`resolveCallFailedForPayment`): the delivered answer
+  of a retry, an agent's own `accepted` report, and also a post of the
+  payment's own hash, which on erc7710 is how a settlement is reported. Like
+  the event itself, the close rests on the agent's report.
+- The status answer is `stop_and_tell_user` with the phase the plain mapping
+  gives a confirmed payment, and case 2 above does not fire for it: re-signing
+  a fresh authorization would pay the merchant a second time. The answer omits
+  `delivered` even when a settlement receipt is attached, and its message says
+  which part is Haven's own fact (the settlement) and which is the merchant's
+  answer as the agent reported it (the failed call). The retry
+  predicate above (`isFundedX402AwaitingMerchantLeg`) also gates the
+  sign-context read, which therefore refuses a re-sign for it.
+- `POST /machine-payments/reconciliation-events` refuses it with the same 409
+  as the first type when a merchant response is already recorded, so a client
+  that reports it must do so before it attaches a response or a receipt. It
+  also refuses it, with a 409, on any rail other than x402.
+
+Owner decision of 2026-12-20 on #5199: a state of its own, shown to the owner
+with its own text.
+
+**Who writes it.** The SDK's own paid request, when the merchant's 2xx is one
+the classifier in `packages/sdk/src/merchant-call-failed.ts` reads as "settled,
+call not delivered": it reports the merchant's settlement hash through the
+evidence endpoint's settlement branch (which verifies it and leaves the proof
+status alone), then this event, and posts no accepted evidence. If the event is
+not recorded it posts nothing in its place (owner decision 5 on #5199): the
+accepted evidence would say delivered and would make the event unrecordable.
+The settlement hash is not reported when it is the payment's own funding hash,
+because that post goes through the attach path and records a merchant
+response. And the agent, on the plain-HTTP path, with
+`haven_report_x402_outcome` and outcome `call_failed`, whose folded settlement
+evidence is verified before the event is reported, after the answer has been
+classified, so a call the report will refuse for its own shape (the wrong
+body, the wrong status, another transaction) posts nothing. When Haven then
+refuses the event, what the evidence post wrote stays: the base evidence row,
+and a verified settlement. The hosted MCP merchant
+path (`completeX402MerchantCall`) does not classify the answer: the kit is an
+HTTP merchant, and that path is unchanged (#5241 pins this with a test and
+documents it; it is not built).
+
+**What `accepted` may not carry (#5241).** An `accepted` report records the
+payment as delivered, which closes an open event of this type and makes every
+later `call_failed` report refused. So an `accepted` report whose answer is the
+merchant kit's answer about a settled payment that is not a delivery is refused
+before anything is read or written. One predicate decides, in all three layers:
+`merchantAnswerNotADeliveryFor(status, body)` in
+`packages/sdk/src/merchant-call-failed.ts`. It reads a status of 200 and a body
+(the JSON text or the parsed object) without any settlement hash: any of the
+eight failed-call codes with a well-formed `payment.tx_hash`,
+`payment_in_flight`, `payment_used_for_other_product`, or an unknown settled
+wrapper in the kit's shape (a non-empty `error` and a well-formed
+`payment.tx_hash`), whatever transaction it names. `payment_already_delivered`, a known
+code with a missing or malformed `payment.tx_hash`, any other status and any
+other body are not refused.
+
+- `HavenClient.reportX402MerchantOutcome` (the SDK's `reportMerchantOutcome`)
+  reads `merchantBody` and `merchantResponse`, each by itself, after the
+  status-contradiction checks and before the status read, and throws
+  `HavenApiError` 400 with body `{ error_code: 'merchant_answer_not_a_delivery',
+  merchant_answer, call_failed }`. No request is made.
+- `haven_report_x402_outcome` maps that error to `ACCEPTED_OUTCOME_IS_CALL_FAILED`
+  when the answer is a failed call it can hand back (the same classifier as the
+  `call_failed` report, against the folded evidence's hash, and at most 4096
+  characters): `next_tool` is the same tool and `next_arguments` are the same
+  call with `outcome: "call_failed"`, the answer as `merchant_body`, the
+  evidence as sent and the payment header. Otherwise
+  `ACCEPTED_OUTCOME_NOT_A_DELIVERY`, naming `haven_get_payment_status`. The
+  folded evidence is not posted on either.
+- `POST /machine-payments/evidence` refuses a `merchantResponse` that is such
+  an answer, with `merchantStatus` 200 or absent: 400 `error_code:
+  merchant_answer_not_a_delivery`, checked with the input gates before the
+  payment is read, so no evidence row, no settlement hash and no erc7710
+  confirmation is written.
+
+An `accepted` report with no body cannot be refused, and the backend sees only
+`merchantResponse` (the SDK does not post `merchantBody` on `accepted`).
+
 **What is live since #2292: a way for the agent to say what happened.** The
 derivation above is deliberately server-side, and stays so — case 2 has to
 fire for an agent that never came back, which no client-written signal can
@@ -1415,7 +1541,9 @@ read `confirmed` / `payment_confirmed` / `none` for that whole window. Not a
 wrong status — an unobservable one.
 
 `haven_report_x402_outcome` (hosted MCP) and
-`HavenClient.reportX402MerchantOutcome` (SDK) close that. `rejected` posts the
+`HavenClient.reportX402MerchantOutcome` (SDK) close that. Since #5199 there is
+a third outcome, `call_failed`, described under *A third state* above; the two
+original ones are unchanged. `rejected` posts the
 same `POST /machine-payments/reconciliation-events` the SDK path posts, so
 case 1 fires on the next status call; `accepted` posts `POST
 /machine-payments/evidence`, which upgrades `proof_status` to
@@ -2287,6 +2415,30 @@ Read this before the mechanism below, because the table describes how a client
 > Prefer erc7710 whenever the account is on the delegation rail and the merchant
 > advertises `extra.assetTransferMethod: "erc7710"`; fall back to the EIP-3009
 > bridge otherwise.
+
+**The rule is decided among the merchant's options on the agent's chain
+(#5205, #5207).** A 402 can offer more than one network; the SDK selectors are
+positional and take no chain, so every surface narrows `accepts` to the agent's
+chain before anything is selected, capped, stored or passed on
+(`challengeOnAgentChain` / `quoteOnAgentChain` in
+`packages/sdk/src/x402-chain.ts`). #5205 narrowed the hosted quote and pay
+tools; #5207 moved the decision itself into the SDK and narrowed the published
+local `@haven_ai/mcp` tools and the SDK client's own pay methods (`fetch`,
+`payX402Quote`, `authorizeX402`, `createX402Intent`, `prepareX402Erc7710`,
+`settleX402Erc7710`, `resumeAuthorizedX402`, `resumeX402Payment`) the same way,
+so the hosted `cap-price.ts` functions are now thin wrappers over the one copy.
+When the agent was read, the challenge sent to `POST /x402` and stored with the
+payment carries only entries on the agent's chain, which is what a signer
+re-selecting by position reads. When the read failed and the merchant's payable
+entries are all on one chain, the challenge is passed on unchanged, as before
+#5205: the backend's network check still decides, and a positional selection
+still lands on that chain's entry. A merchant with no payable option on the
+agent's chain is a stop or a refusal at the quote and a refusal at pay, before
+any intent; another chain's erc7710 entry is never preferred over a standard
+entry on the agent's own chain. A resume narrows by the FUNDED payment's chain
+(`status.chainId`), never by an agent read — the money has already moved, so
+the payment's own chain is the only authority on which entry its header may be
+built from.
 
 The reason is structural: erc7710 has no funding leg, so the stranded-delegate-
 funds class ([#713](https://github.com/d-hinders/Haven-AI/issues/713) — hot

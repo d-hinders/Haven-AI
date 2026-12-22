@@ -9,6 +9,7 @@
  * type checks).
  */
 import {
+  findMerchantSettlementFacts,
   findReconciliationEvent,
   hasMerchantResponseEvidence,
   findReconciliationIntent,
@@ -16,8 +17,23 @@ import {
   type ReconciliationPaymentRow,
 } from '../../infra/repositories/machine-payments.js'
 import type { MppHandlerResult } from './types.js'
+/**
+ * The event types an agent may report.
+ *
+ * - `merchant_retry_rejected_after_payment`: the merchant refused the paid
+ *   retry, so the funding leg's money is stranded on the agent's delegate
+ *   wallet and a sweep recovers it.
+ * - `merchant_call_failed_after_settlement` (#5199): the merchant took the
+ *   payment and then failed to deliver the call it paid for. The money is with
+ *   the merchant, not on the delegate, so nothing here is swept: this type is
+ *   deliberately absent from every stranded-funds read (`has_stranded_funds`,
+ *   `funded_but_unsettled`) and is not closed by a sweep or by a settlement
+ *   proof. Both types show as `needs_attention`.
+ */
+export const MERCHANT_CALL_FAILED_AFTER_SETTLEMENT = 'merchant_call_failed_after_settlement'
 export const RECONCILIATION_EVENT_TYPES = new Set([
   'merchant_retry_rejected_after_payment',
+  MERCHANT_CALL_FAILED_AFTER_SETTLEMENT,
 ])
 
 export async function handleReconciliationEvent(
@@ -83,15 +99,61 @@ export async function handleReconciliationEvent(
   // SDK's own `recordRetryRejected` swallows failures, so nothing on that
   // path changes behaviour — it simply stops writing a flag that contradicts
   // the evidence row it wrote a moment earlier.
+  // #5199: the type describes a merchant's answer to a paid x402 request, so
+  // it is refused on any other rail.
+  if (eventType === MERCHANT_CALL_FAILED_AFTER_SETTLEMENT && rail !== 'x402') {
+    return {
+      statusCode: 409,
+      body: {
+        error: 'merchant_call_failed_after_settlement is recorded for x402 payments only',
+        payment_id: payment.id,
+        event_type: eventType,
+      },
+    }
+  }
+
+  // #5199: the event says the merchant took the payment, and the owner's views
+  // then say the money is with the merchant. The report is the agent's account
+  // of the merchant's own answer, which is untrusted, so it is recorded only
+  // when Haven itself knows the merchant was paid: on erc7710 a confirmed
+  // payment IS the merchant's settlement; on eip3009 the delegate-to-merchant
+  // transfer must have been verified on-chain and recorded. A payment with no
+  // recorded scheme fails closed. The client reports the merchant's settlement
+  // hash first (`POST /machine-payments/evidence` with that hash, which verifies
+  // it and leaves the proof status alone), then this event.
+  if (eventType === MERCHANT_CALL_FAILED_AFTER_SETTLEMENT) {
+    const facts = await findMerchantSettlementFacts(payment.id, agentId)
+    const settled =
+      facts?.settlement_scheme === 'erc7710' ||
+      (facts?.settlement_scheme === 'eip3009' && typeof facts.verified_merchant_settlement_tx_hash === 'string')
+    if (!settled) {
+      return {
+        statusCode: 409,
+        body: {
+          error:
+            'merchant_call_failed_after_settlement is recorded only for a payment whose merchant settlement ' +
+            'Haven has verified. Report the merchant\'s settlement transaction hash first, then this event.',
+          error_code: 'merchant_settlement_not_verified',
+          payment_id: payment.id,
+          event_type: eventType,
+        },
+      }
+    }
+  }
+
+  // #5199: the same holds for `merchant_call_failed_after_settlement`. A
+  // recorded merchant response says the call was delivered; "the call failed"
+  // reported after it contradicts that record and is refused the same way.
   if (
-    eventType === 'merchant_retry_rejected_after_payment' &&
+    (eventType === 'merchant_retry_rejected_after_payment' ||
+      eventType === MERCHANT_CALL_FAILED_AFTER_SETTLEMENT) &&
     (await hasMerchantResponseEvidence(payment.id, agentId))
   ) {
     return {
       statusCode: 409,
       body: {
         error:
-          'A merchant response is already recorded for this payment, so a rejection is not ' +
+          'A merchant response is already recorded for this payment, so a rejection or a failed call is not ' +
           'recorded over it. If the resource was genuinely not delivered, review the payment in ' +
           'Haven rather than reporting again.',
         payment_id: payment.id,

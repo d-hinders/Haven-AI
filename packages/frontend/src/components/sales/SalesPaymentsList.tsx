@@ -25,19 +25,22 @@ import {
   isStripeHeld,
   payerSubline,
   salesAmountText,
-  salesFiatAmount,
-  usdcOf,
   type SalesMoney,
   type SalesPayment,
 } from '@/lib/sales'
 import type { UseSalesPaymentsResult } from '@/hooks/useSalesPayments'
 
-/** The amount props a ledger row takes, in the display currency's mode. */
+/**
+ * The amount props a ledger row takes, in the display currency's mode.
+ *
+ * #5193: a row is a FEED, so the one rule is asked per value — a row already on
+ * screen never changes format when a later page brings a sub-cent one. The
+ * figure is formatted here (unsigned: the sign comes from the row's direction)
+ * and handed to `Amount` as a string, as the USDC mode already did.
+ */
 function rowAmount(raw: string, money: SalesMoney) {
-  const fiat = salesFiatAmount(usdcOf(raw), money)
   // A row is never marked "≈" (the kinds table, #4963).
-  if (fiat !== null) return { value: '', fiat: { amount: fiat, currency: money.currency } }
-  return { value: salesAmountText(raw, money).replace(/ USDC$/, ''), asset: 'USDC' }
+  return { value: salesAmountText(raw.trim().replace(/^-/, ''), money) }
 }
 
 /**
@@ -126,15 +129,17 @@ export interface SalesListControls {
 }
 
 /**
- * The payments list under the breakdowns: the list controls (#4960: search,
+ * The payments list under the by-day chart: the list controls (#4960: search,
  * and the Product, Payer and Recorded facets, in the shared `ListToolbar`),
  * the day-grouped ledger inside one Card, "Show N more" paging that asks for
  * exactly the next cursor, and the sentence that points to Transactions.
  *
  * The count is the read's own `total` for the filter set, beside the period's
- * unfiltered total while a filter is on ("12 of 60 payments"); the summary
- * line's Revenue reads the filtered summary, so line, rows and figures above
- * describe one set. With a filter on and nothing matching, the standard
+ * unfiltered total while a filter is on ("12 of 60 payments"). Under a filter
+ * or a search the summary line also states Revenue, read from the filtered
+ * summary, so line, rows and figures above describe one set; unfiltered it
+ * states the count alone, because the Revenue tile already says the rest
+ * (#5187). With a filter on and nothing matching, the standard
  * no-match state stands in for the rows, under the toolbar that set it.
  */
 export function SalesPaymentsList({
@@ -154,7 +159,7 @@ export function SalesPaymentsList({
   list: UseSalesPaymentsResult
   /** The period's payments with no filter; null while unread. Only asked for while `filtered`. */
   periodTotal: number | null
-  /** The filtered summary's Revenue, as text; null while it loads. */
+  /** The filtered summary's Revenue, as text; null while it loads. Shown only while `filtered`. */
   revenueText: string | null
   /** "{in Haven} in Haven · {in Stripe} in Stripe" when the period has Stripe-held sales (#4981); null when it has none. */
   splitText?: string | null
@@ -199,7 +204,7 @@ export function SalesPaymentsList({
         searchEpoch={controls.searchEpoch}
         count={count}
         summary={
-          revenueText !== null ? (
+          filtered && revenueText !== null ? (
             <span className="v2-tabular" data-testid="sales-payments-summary">
               Revenue {revenueText}
               {splitText ? <> ({splitText})</> : null}

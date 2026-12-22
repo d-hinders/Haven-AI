@@ -92,6 +92,12 @@ export interface SqliteConsumedPaymentStore extends ConsumedPaymentStore {
   findByTxHash(txHash: string): Promise<ConsumedPaymentRecord | null>
   /** True while the file can take a write; for the readiness route. */
   isWritable(): boolean
+  /**
+   * How many payment records the store holds. A diagnostic for tests and for an
+   * operator asking whether a deployment has taken any payment; it reads one
+   * row count and writes nothing.
+   */
+  count(): number
   close(): void
 }
 
@@ -138,12 +144,23 @@ interface Row {
   failure_reason: string | null
   upstream_status: number | null
   sale_reported: number
+  first_path: string | null
 }
 
 const RECORD_COLUMNS =
   'key, state, product_id, chain, payer, amount, valid_before, reserved_at, merchant_reference, ' +
   'authorization_digest, tx_hash, settled_at, forwarding_started_at, forward_count, delivered_at, ' +
-  'failed_at, failure_reason, upstream_status, sale_reported'
+  'failed_at, failure_reason, upstream_status, sale_reported, first_path'
+
+/**
+ * #5197: the columns added to `payments` since the first schema, in the order
+ * they were added. A new store gets them in `CREATE TABLE`; an existing store
+ * gets each one it lacks with `ALTER TABLE … ADD COLUMN`, which appends, so
+ * both end with the same columns in the same order. Every entry is nullable
+ * with no default: an older image reads and writes a store that has them,
+ * because it names its columns and never these.
+ */
+const ADDED_COLUMNS: ReadonlyArray<{ name: string; ddl: string }> = [{ name: 'first_path', ddl: 'first_path TEXT' }]
 
 function toRecord(row: Row): ConsumedPaymentRecord {
   return {
@@ -166,6 +183,7 @@ function toRecord(row: Row): ConsumedPaymentRecord {
     ...(row.failure_reason !== null ? { failureReason: row.failure_reason } : {}),
     ...(row.upstream_status !== null ? { upstreamStatus: Number(row.upstream_status) } : {}),
     saleReported: row.sale_reported === 1,
+    ...(row.first_path !== null ? { firstPath: row.first_path } : {}),
   }
 }
 
@@ -244,9 +262,19 @@ export function openSqliteConsumedPaymentStore(path: string, options: SqliteStor
           failed_at TEXT,
           failure_reason TEXT,
           upstream_status INTEGER,
-          sale_reported INTEGER NOT NULL DEFAULT 0
+          sale_reported INTEGER NOT NULL DEFAULT 0,
+          ${ADDED_COLUMNS.map((column) => column.ddl).join(',\n          ')}
         )
       `)
+      // #5197: a store made by an earlier image is upgraded in place, in the
+      // same startup transaction: every payment is kept, and a column it lacks
+      // is added empty. `CREATE TABLE IF NOT EXISTS` above did nothing to it.
+      const present = new Set(
+        (db.prepare('PRAGMA table_info(payments)').all() as Array<{ name: string }>).map((column) => column.name),
+      )
+      for (const column of ADDED_COLUMNS) {
+        if (!present.has(column.name)) db.exec(`ALTER TABLE payments ADD COLUMN ${column.ddl}`)
+      }
       db.exec(`
         CREATE TABLE IF NOT EXISTS siwx_nonces (
           key TEXT PRIMARY KEY,
@@ -277,8 +305,8 @@ export function openSqliteConsumedPaymentStore(path: string, options: SqliteStor
   const prepare = (sql: string): StatementSync => db.prepare(sql)
   const insert = prepare(`
     INSERT INTO payments (key, state, product_id, chain, payer, amount, valid_before, reserved_at,
-      merchant_reference, authorization_digest, reservation_token_hash, forward_count, sale_reported)
-    VALUES (?, 'settling', ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0)
+      merchant_reference, authorization_digest, reservation_token_hash, forward_count, sale_reported, first_path)
+    VALUES (?, 'settling', ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?)
     ON CONFLICT(key) DO NOTHING
   `)
   const select = prepare(`SELECT ${RECORD_COLUMNS} FROM payments WHERE key = ?`)
@@ -337,6 +365,8 @@ export function openSqliteConsumedPaymentStore(path: string, options: SqliteStor
     UPDATE siwx_nonces SET retired = 1 WHERE key = ? AND nonce = ? AND retired = 0 AND expires_ms > ?
   `)
   const probe = prepare('BEGIN IMMEDIATE')
+  /** #5130: the store's row count, for the diagnostic `count()`. */
+  const countAll = prepare('SELECT COUNT(*) AS n FROM payments')
   let closed = false
 
   function read(key: string): ConsumedPaymentRecord | null {
@@ -405,6 +435,7 @@ export function openSqliteConsumedPaymentStore(path: string, options: SqliteStor
         input.merchantReference,
         input.authorizationDigest,
         hashToken(reservationToken),
+        input.path ?? null,
       )
       if (Number(result.changes) === 1) return { reserved: true, reservationToken }
       const record = read(input.key)
@@ -483,6 +514,10 @@ export function openSqliteConsumedPaymentStore(path: string, options: SqliteStor
       } catch {
         return false
       }
+    },
+
+    count() {
+      return (countAll.get() as { n: number }).n
     },
 
     close() {

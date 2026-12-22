@@ -4,7 +4,7 @@ status: current
 covers:
   - packages/sdk/src/merchant-egress.ts
   - packages/sdk/src/merchant-discovery.ts
-last-verified: "2026-10-22"
+last-verified: "2026-12-10"
 ---
 
 # Hosted merchant egress — the string-level policy
@@ -131,9 +131,13 @@ A **public host name whose DNS answer points at a private address is not
 blocked.** This is a string-level policy; it never resolves DNS. Closing that
 needs the resolution-time checks parked in #3742–#3744. Status-code and
 timing oracles on allowed hosts also remain: the hosted error mapping returns
-only the status code (the narrow `merchant_not_ready` 503 shape is the one
-body that surfaces), but an allowed hostile host can still observe that it
-was contacted.
+only the status code, with two narrow body shapes excepted. The
+`merchant_not_ready` 503 surfaces its `reason_code` (the merchant's own string,
+as sent), its numeric `settlements_remaining` and `fail_floor`, and its retry
+hint. The merchant kit's `sell_check_refused` 400
+surfaces its `code`, and only when it is one of `not_found`, `not_allowed` or
+`unavailable` (#5198); nothing else of that body is returned. An allowed
+hostile host can still observe that it was contacted.
 
 ## CASP note
 

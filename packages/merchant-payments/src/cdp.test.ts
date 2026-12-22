@@ -9,6 +9,7 @@ import { generateKeyPairSync, randomBytes } from 'node:crypto'
 import { createPublicClient, custom, getAddress, toHex, type Address, type Hex } from 'viem'
 import { base } from 'viem/chains'
 import {
+  CDP_ACCEPTANCE_BOUND_SECONDS,
   CDP_CALL_TIMEOUT_MS,
   CDP_SECRET_CANNOT_SIGN,
   CHAIN_READ_TIMEOUT_MS,
@@ -135,6 +136,64 @@ describe('every chain read is bounded (#4890)', () => {
   it('the facilitator timeouts keep their message', async () => {
     const error = await withCdpTimeout('settle', 5, () => new Promise(() => {})).catch((err: unknown) => err)
     expect((error as CdpTimeoutError).message).toBe('Coinbase facilitator settle did not answer within 5 ms')
+  })
+})
+
+/** A client whose node answers the head and records every `eth_getLogs` range it is asked for. */
+function recordingClient(): { client: ChainReadClient; ranges: Array<{ fromBlock: bigint; toBlock: bigint }> } {
+  const ranges: Array<{ fromBlock: bigint; toBlock: bigint }> = []
+  const transport = custom(
+    {
+      async request({ method, params }: { method: string; params?: unknown }) {
+        if (method === 'eth_getBlockByNumber') return block()
+        if (method === 'eth_getLogs') {
+          const filter = (params as unknown[])[0] as { fromBlock: Hex; toBlock: Hex }
+          ranges.push({ fromBlock: BigInt(filter.fromBlock), toBlock: BigInt(filter.toBlock) })
+          return []
+        }
+        throw new Error(`stub node: unexpected ${method}`)
+      },
+    },
+    { retryCount: 0 },
+  )
+  return { client: createPublicClient({ chain: base, transport }) as ChainReadClient, ranges }
+}
+
+describe('the bounded recovery search (#5132)', () => {
+  // NOW = 1_800_000_000n, LATEST = 30_000_000n, 2 s a block.
+  const blockAt = (unixSeconds: bigint): bigint => LATEST - (NOW - unixSeconds) / 2n
+  const BOUND = CDP_ACCEPTANCE_BOUND_SECONDS
+
+  it('validAfter 0: starts at the block for validBefore - 1,200 s, less the margin', async () => {
+    const { client, ranges } = recordingClient()
+    const reader = createCdpChainReader(client, { usdcAddress: USDC, acceptanceBoundSeconds: BOUND })
+    await reader.findAuthorizationOutcome(PARAMS)
+    expect(ranges.length).toBeGreaterThan(0)
+    expect(ranges[0]!.fromBlock).toBe(blockAt(PARAMS.validBefore - BOUND) - 150n)
+    expect(ranges.at(-1)!.toBlock).toBe(LATEST)
+    // The whole range is well inside the 21,600-block cap, so it is searched in full.
+    expect(ranges.at(-1)!.toBlock - ranges[0]!.fromBlock).toBeLessThanOrEqual(21_600n)
+  })
+
+  it('a validAfter later than validBefore - 1,200 s: starts where it does today', async () => {
+    const { client, ranges } = recordingClient()
+    const reader = createCdpChainReader(client, { usdcAddress: USDC, acceptanceBoundSeconds: BOUND })
+    const params = { ...PARAMS, validAfter: NOW - 600n }
+    await reader.findAuthorizationOutcome(params)
+    expect(ranges[0]!.fromBlock).toBe(blockAt(params.validAfter) - 150n)
+    expect(ranges.at(-1)!.toBlock - ranges[0]!.fromBlock).toBeLessThanOrEqual(21_600n)
+  })
+
+  it('without the bound the signed window is searched, as before: validAfter 0 is clamped to the cap', async () => {
+    const { client, ranges } = recordingClient()
+    await createCdpChainReader(client, { usdcAddress: USDC }).findAuthorizationOutcome(PARAMS)
+    expect(ranges[0]!.fromBlock).toBe(LATEST - 21_600n)
+  })
+
+  it('the reader carries the bound it was built with, and none when it was not', () => {
+    const { client } = recordingClient()
+    expect(createCdpChainReader(client, { usdcAddress: USDC, acceptanceBoundSeconds: BOUND }).acceptanceBoundSeconds).toBe(BOUND)
+    expect(createCdpChainReader(client, { usdcAddress: USDC }).acceptanceBoundSeconds).toBeUndefined()
   })
 })
 

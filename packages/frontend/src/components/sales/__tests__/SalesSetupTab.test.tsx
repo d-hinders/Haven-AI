@@ -69,6 +69,18 @@ const ACCOUNT = {
 
 const ADDRESS_LABEL = 'Product list address (optional)'
 
+/**
+ * #5191: how many times the pilot sentence appears in the page's prose. The
+ * copied prompt text (`seller-setup-kit-prompt-text`, revealed only when a copy
+ * fails) carries it by design — it is not prose on the page — so it is removed
+ * before counting.
+ */
+function pilotSentenceCount(): number {
+  const root = document.body.cloneNode(true) as HTMLElement
+  root.querySelectorAll('[data-testid="seller-setup-kit-prompt-text"]').forEach((el) => el.remove())
+  return (root.textContent ?? '').split('During the pilot the merchant kit runs on Base Sepolia only').length - 1
+}
+
 /** Renders the tab and lets the keys read settle, so no state update lands outside the test. */
 async function renderTab(value: UseMerchantCatalogueResult, onShowAddress = vi.fn(), account = ACCOUNT) {
   render(
@@ -123,6 +135,8 @@ describe('the seller definition (#4985)', () => {
     expect(definition.textContent).not.toContain('written permission')
     expect(definition.querySelector('a[href*="paywall-proxy/README.md"]')).toBeTruthy()
     expect(definition.querySelector('a[href*="12-merchant-kit.md#selling-without-the-kit"]')).toBeTruthy()
+    // #5191: the prompt block no longer repeats it, so the page states it once.
+    expect(pilotSentenceCount()).toBe(1)
 
     const receiving = screen.getByRole('heading', { name: 'Receiving address', level: 2 })
     expect(definition.compareDocumentPosition(receiving) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
@@ -230,6 +244,12 @@ describe('the coding-agent prompts (#4985, #5010)', () => {
     // #5009: the first step runs the container image (#5007), never a clone.
     expect(copied).toContain('ghcr.io/d-hinders/haven-paywall-proxy')
     expect(copied).not.toContain('git clone')
+    // #5191: the line above the copy control says what the prompt is for; the
+    // pilot sentence stays under the definition only.
+    const kitBlock = screen.getByTestId('seller-setup-kit-prompt')
+    expect(kitBlock.querySelector('p')?.textContent).toBe('Set up the merchant kit with your coding agent.')
+    expect(kitBlock.textContent).not.toContain('During the pilot the merchant kit runs on Base Sepolia only')
+    expect(pilotSentenceCount()).toBe(1)
     // The prompt is not printed: only the labelled copy control is on screen.
     expect(screen.queryByTestId('seller-setup-kit-prompt-text')).toBeNull()
   })
@@ -262,6 +282,10 @@ describe('the coding-agent prompts (#4985, #5010)', () => {
     const revealed = await screen.findByTestId('seller-setup-kit-prompt-text')
     expect(revealed.textContent).toContain(ACCOUNT.account_address)
     expect(revealed.textContent).not.toContain('sk_merchant_')
+    // #5191: the copied prompt carries the pilot sentence by design (step 3);
+    // it is not prose on the page, so the page still states it once.
+    expect(revealed.textContent).toContain('During the pilot the merchant kit runs on Base Sepolia only')
+    expect(pilotSentenceCount()).toBe(1)
   })
 
   it('reveals the own-server prompt when the clipboard refuses it', async () => {
@@ -278,16 +302,20 @@ describe('the coding-agent prompts (#4985, #5010)', () => {
     expect(screen.queryByTestId('seller-setup-kit-prompt-text')).toBeNull()
   })
 
-  it('on a Base Sales account offers neither prompt, and shows the Base Sepolia pilot line', async () => {
+  it('on a Base Sales account offers neither prompt, and says the prompts are for Base Sepolia', async () => {
     await renderTab(catalogue(), vi.fn(), { ...ACCOUNT, chain_id: 8453 })
     expect(screen.queryByTestId('seller-setup-prompts')).toBeNull()
     expect(screen.queryByTestId('seller-setup-kit-prompt')).toBeNull()
     expect(screen.queryByTestId('seller-setup-own-server-prompt')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Copy setup prompt' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Copy own-server prompt' })).toBeNull()
-    expect(screen.getByTestId('seller-setup-pilot-only').textContent).toContain(
-      'During the pilot the merchant kit runs on Base Sepolia only',
-    )
+    // #5191: the block no longer repeats the pilot sentence the definition
+    // already states above it; it says what the prompts are for instead.
+    const pilotOnly = screen.getByTestId('seller-setup-pilot-only')
+    expect(pilotOnly.textContent).toContain('Setup prompts are for Base Sepolia during the pilot.')
+    expect(pilotOnly.textContent).not.toContain('During the pilot the merchant kit runs on Base Sepolia only')
+    expect(pilotOnly.querySelector('a')?.textContent).toBe('Read the kit setup guide')
+    expect(pilotSentenceCount()).toBe(1)
   })
 })
 

@@ -46,6 +46,13 @@ export async function verifyCdpAuthorization(params: {
   merchantAddress: Address
   expectedAmount: bigint
   asset: PaymentAsset
+  /**
+   * #5132: the merchant's own bound on forward validity, in seconds — the
+   * reader's `acceptanceBoundSeconds`, passed through so the window check
+   * measures the range the search will cover. Absent, the signed window is
+   * checked, as before (the demo merchant).
+   */
+  acceptanceBoundSeconds?: bigint
 }): Promise<{
   authorization: Eip3009Authorization
   signature: Hex
@@ -71,9 +78,11 @@ export async function verifyCdpAuthorization(params: {
     params.asset,
     { allowExpired: true },
   )
-  // Review of #4851: refuse, before any chain read or CDP call, a window the
-  // recovery search could not cover in full — see the constant.
-  assertCdpWindowSearchable(authorization)
+  // Review of #4851: refuse, before any chain read or CDP call, a range the
+  // recovery search could not cover in full — see the constant. #5132: a
+  // merchant that bounds the search from its acceptance bound passes a long
+  // signed window here, because the range it will search is the bound.
+  assertCdpWindowSearchable(authorization, { acceptanceBoundSeconds: params.acceptanceBoundSeconds })
   return { authorization, signature, quoted, expired }
 }
 
@@ -197,13 +206,13 @@ export async function readAuthorizationUsed(cdp: CdpSettlementConfig, payer: Add
 /**
  * The authorization is used on-chain. `authorizationState` says the same for
  * a payment, a CANCELLED authorization and a nonce spent by another
- * authorization, so USDC's `AuthorizationUsed` event inside this
- * authorization's own validity window decides (`findAuthorizationOutcome`):
+ * authorization, so USDC's `AuthorizationUsed` event inside the searched range
+ * decides (`findAuthorizationOutcome`):
  * - found, and its transaction paid this merchant the price → served, with
  *   that transaction as the reference;
- * - found, paying anything else, or the whole window empty → refused: this
- *   payment cannot have landed outside its window, so nothing was paid here;
- * - the search failed with a read error, or the window was too long to search
+ * - found, paying anything else, or the whole range empty → refused: nothing
+ *   was paid here;
+ * - the search failed with a read error, or the range was too long to search
  *   in full → served with no reference. A buyer whose money may have moved is
  *   never refused, and this is the answer the own-key path gives to any used
  *   nonce (#1519).
@@ -213,6 +222,13 @@ export async function readAuthorizationUsed(cdp: CdpSettlementConfig, payer: Add
  *   let a payer who cancelled the nonce and signed a long window be served by
  *   making the search slow, which is the hole the window limit closed (#4851).
  *   The design answers this case with 503 `settlement_unknown` (#4889 §6).
+ *
+ * #5132: the range is the signed window, or — for a merchant that bounds the
+ * search from its acceptance bound — the later of `validAfter` and
+ * `validBefore - bound`. An empty bounded range does not prove the
+ * authorization was never used, only that no transfer for it was found in the
+ * time this merchant could have settled it; the refusal says that, and the
+ * residual (a transfer before the range) is accepted by the owner.
  */
 export async function recoverUsedAuthorization(p: {
   cdp: CdpSettlementConfig
@@ -251,10 +267,18 @@ export async function recoverUsedAuthorization(p: {
     })
   }
   if (outcome?.kind === 'not_in_window') {
+    // #5132: a bounded search covers only the time this merchant could have
+    // settled the payment, so an empty result must not claim the authorization
+    // was never used to pay it — only that no transfer was found in that time.
+    const bounded = p.cdp.chain.acceptanceBoundSeconds !== undefined
     throw new PaymentError(
-      `Authorization ${nonce} is marked used on-chain, but no transfer for it happened inside its validity ` +
-        'window: it was cancelled, or its nonce was spent by another authorization. Nothing was paid here; ' +
-        'nothing is delivered.',
+      bounded
+        ? `Authorization ${nonce} is marked used on-chain, but no transfer for it was found in the time this ` +
+            'proxy could have settled it: it was cancelled, or its nonce was spent by another authorization. ' +
+            'Nothing was paid here; nothing is delivered.'
+        : `Authorization ${nonce} is marked used on-chain, but no transfer for it happened inside its validity ` +
+            'window: it was cancelled, or its nonce was spent by another authorization. Nothing was paid here; ' +
+            'nothing is delivered.',
       'facilitator_refused',
     )
   }

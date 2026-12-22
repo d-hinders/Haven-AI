@@ -58,6 +58,7 @@
 import {
   AgentPaymentFailureCode,
   AgentPaymentNextAction,
+  HavenApiError,
   HavenClient,
   HavenPaymentStateError,
   selectErc7710PaymentOption,
@@ -71,8 +72,13 @@ import {
   type MerchantEgressPolicy,
   isSecureX402RetryTarget,
   isZeroSettlementTxHash,
+  MERCHANT_CHECK_REFUSED_AFTER_FUNDING_NOTE,
+  merchantCallFailedAfterSettlementFor,
+  merchantCheckRefusalMeaning,
   parseMerchantSettlement,
+  X402UnexpectedStatusError,
   type EvidenceReportOutcome,
+  type MerchantCheckRefusalCode,
   type HavenAgent,
   type X402RetryTarget,
   type X402PaymentRequired,
@@ -85,9 +91,12 @@ import type { HostedToolHandlers, HostedToolName } from './contracts.js'
 import { parseStrict } from './parsing.js'
 import { delegationAllowanceBlock } from './support/allowance-block.js'
 import {
+  AGENT_CHAIN_REFUSAL_CODES,
   CAP_WARNING_TEXT,
   humanToAtomic,
+  challengeOnAgentChain,
   priceSelectedOption,
+  quoteOnAgentChain,
   quoteWarnings,
   readMaxAmountCap,
 } from './support/cap-price.js'
@@ -108,7 +117,7 @@ import {
   refusalNextStep,
   taskBudgetNextStep,
 } from './support/guidance.js'
-import { buildX402SigningContext, coerceJsonField } from './support/mcp-context.js'
+import { buildX402SigningContext, coerceJsonField, merchantCheckRefusedErrorFor, merchantNotReadyErrorFor } from './support/mcp-context.js'
 import { refuseUnshareableCheckoutDetails } from './support/checkout-details.js'
 import {
   isPendingApproval,
@@ -149,6 +158,11 @@ function erc7710OutcomeRefusal(
   if (!(err instanceof HavenPaymentStateError)) return null
   const state = err.state as { settlementScheme?: string | null; status?: string; paymentId?: string }
   if (state.settlementScheme !== 'erc7710' || state.status === 'confirmed') return null
+  // #5199: not for `call_failed`. The step below names
+  // haven_report_settlement_evidence, which on an unconfirmed erc7710 payment
+  // confirms it AND records a merchant response, after which a failed call can
+  // no longer be recorded. The SDK's own refusal is passed on instead.
+  if (args.outcome === 'call_failed') return null
   const paymentId = state.paymentId ?? args.payment_id
   if (args.outcome === 'rejected') {
     return new HostedToolError({
@@ -204,8 +218,190 @@ function erc7710OutcomeRefusal(
  * add. Rejected outcomes, erc7710 payments, a non-eip3009/unknown scheme, and
  * a payment whose settlement is already recorded all keep the old answer.
  */
+/**
+ * #5199: what the agent is told once a failed call is recorded. Haven's own
+ * words: nothing of the merchant's body is repeated.
+ */
+const CALL_FAILED_RECORDED_REASON =
+  'Recorded. The merchant took this payment and then answered that its call failed, so nothing was ' +
+  'delivered. The money is with the merchant, not on the delegate wallet: do NOT sweep for it and do ' +
+  'NOT pay again for the same purchase. Tell the user, who can ask the merchant for the call or a refund. ' +
+  "merchant_call_failed is the merchant's own code, not something Haven verified; the settlement is. " +
+  'If you have not presented the payment again yet and the answer carried sign_in_with_x, you may: sign ' +
+  'it with haven_sign_siwx (url = the URL you called) and send the same request again with the same ' +
+  'payment header plus the SIGN-IN-WITH-X header, at most twice and only to that URL. If that delivers, ' +
+  'report "accepted" and this record is closed.'
+
+/**
+ * #5199: verify and record the folded settlement evidence BEFORE a
+ * `call_failed` report. Returns `null`, posting nothing, when the hash is the
+ * payment's own funding transaction: that post goes through the evidence
+ * attach path and writes a merchant response, which is the delivered record a
+ * failed call must not get, and which makes the event unrecordable. (On
+ * erc7710 the funding transaction IS the settlement and Haven already knows
+ * it, so nothing needs reporting.) For any other hash the payment header is
+ * forwarded as its nonce proof.
+ */
+async function reportFoldedEvidenceFirst(
+  haven: HavenClient,
+  paymentId: string,
+  evidence: { settlementTxHash: string; source: ReportedSettlementEvidence['source'] },
+  paymentHeader: string | undefined,
+): Promise<ReportedSettlementEvidence | null> {
+  const anchor = (await haven.getPaymentStatus(paymentId)).txHash
+  if (!anchor || anchor.toLowerCase() === evidence.settlementTxHash.toLowerCase()) return null
+  const outcome = await haven.reportSettlementEvidence(
+    paymentId,
+    evidence.settlementTxHash,
+    paymentHeader ? { paymentHeader } : {},
+  )
+  return {
+    settlement_tx_hash: evidence.settlementTxHash,
+    source: evidence.source,
+    recorded: outcome.outcome === 'confirmed',
+    outcome: outcome.outcome,
+    ...(outcome.outcome !== 'confirmed' && outcome.statusCode !== undefined ? { status_code: outcome.statusCode } : {}),
+    ...(outcome.outcome === 'refused' && outcome.reason ? { refusal_reason: outcome.reason } : {}),
+    ...(isMissingProofHeaderRefusal(outcome) ? { code: SETTLEMENT_PROOF_HEADER_MISSING_CODE } : {}),
+  }
+}
+
+/**
+ * #5199: Haven refused a `call_failed` report because it does not know the
+ * payment's settlement. The agent is told which of four things happened, from
+ * what this call itself learned, instead of a bare 409: the settlement is not
+ * visible yet (try again), the proof header was missing, Haven refused the
+ * evidence (its own reason is carried), or no evidence that could be checked
+ * came with the call (none at all, or only the payment's own hash).
+ */
+function callFailedSettlementRefusal(
+  err: unknown,
+  paymentId: string,
+  evidence: ReportedSettlementEvidence | null,
+): HostedToolError | null {
+  if (!(err instanceof HavenApiError) || err.statusCode !== 409) return null
+  if ((err.body as { error_code?: unknown } | undefined)?.error_code !== 'merchant_settlement_not_verified') return null
+  const why =
+    evidence === null
+      ? 'No settlement evidence that Haven could check came with this call: pass payment_response (the raw PAYMENT-RESPONSE header) or settlement_tx_hash, and payment_header (the header you retried the merchant with).'
+      : evidence.outcome === 'retryable'
+        ? "Haven could not see the merchant's settlement transaction yet. This is usually a matter of seconds: call this tool again with the same arguments. The status read named here shows merchant_settlement_recorded once Haven has it."
+        : evidence.code === SETTLEMENT_PROOF_HEADER_MISSING_CODE
+          ? 'The settlement was not recorded because payment_header was missing: call this tool again with payment_header set to the exact header you retried the merchant with.'
+          : `Haven refused the settlement evidence, so it was not recorded${evidence.refusal_reason ? ` (${evidence.refusal_reason})` : ''}.`
+  return new HostedToolError({
+    code: 'CALL_FAILED_SETTLEMENT_NOT_VERIFIED',
+    message:
+      `Payment ${paymentId}: the failed call was NOT recorded. Haven records it only for a payment whose ` +
+      `settlement with the merchant it has verified. ${why} Nothing here was recorded as delivered. Do not sweep and do not pay again.`,
+    statusCode: 409,
+    paymentId,
+    nextStep: refusalNextStep({
+      nextAction: AgentPaymentNextAction.CheckStatusLater,
+      ...paymentStatusHandoff(paymentId),
+    }),
+  })
+}
+
+/**
+ * #5241: the longest `merchant_body` `haven_report_x402_outcome` accepts
+ * (`contracts.ts`). A body longer than this cannot be handed back.
+ */
+const REPORT_MERCHANT_BODY_MAX_LENGTH = 4096
+
+/**
+ * #5241: the answer an `accepted` report refused as not a delivery can be
+ * handed back with, as a `call_failed` report, or `null`. Chosen up front from
+ * what the call itself carried; `acceptedNotADeliveryHandoff` builds the step.
+ *
+ * Handed back only when the answer the call carried
+ * is a failed call that the report will record as it stands: read by the same
+ * classifier, against the same settlement hash, and short enough for
+ * `merchant_body`. The handed-back arguments are this call's own: the answer
+ * (as `merchant_body`, or the `merchant_response` object as JSON when only
+ * that was sent), the evidence as sent, and the payment header. Not carried:
+ * `delivery_reference`, `purchase_group_id` and `merchant_response`, which a
+ * `call_failed` report does not use. Otherwise (a call still in flight, a
+ * payment for another product, an unknown settled answer, or a failed call
+ * that cannot be handed back) the status read, never a payment tool or the
+ * sweep.
+ */
+function callFailedAnswerToHandBack(
+  args: Record<string, any>,
+  evidence: { settlementTxHash: string } | null,
+): string | null {
+  const answer: string | undefined =
+    typeof args.merchant_body === 'string'
+      ? args.merchant_body
+      : args.merchant_response !== undefined
+        ? JSON.stringify(args.merchant_response)
+        : undefined
+  if (answer === undefined || answer.length > REPORT_MERCHANT_BODY_MAX_LENGTH) return null
+  return merchantCallFailedAfterSettlementFor(args.merchant_status, answer, evidence?.settlementTxHash) !== null
+    ? answer
+    : null
+}
+
+/** #5241: the handoff for the answer chosen by `callFailedAnswerToHandBack` (`null`: the status read). */
+function acceptedNotADeliveryHandoff(callFailedAnswer: string | null, args: Record<string, any>): HostedHandoff {
+  if (callFailedAnswer === null) return paymentStatusHandoff(args.payment_id)
+  return {
+    nextTool: 'haven_report_x402_outcome',
+    nextArguments: {
+      payment_id: args.payment_id,
+      outcome: 'call_failed',
+      merchant_status: args.merchant_status,
+      merchant_body: callFailedAnswer,
+      ...(args.settlement_tx_hash ? { settlement_tx_hash: args.settlement_tx_hash } : {}),
+      ...(args.payment_response ? { payment_response: args.payment_response } : {}),
+      ...prefillablePaymentHeader(args.payment_header),
+    },
+  }
+}
+
+/**
+ * #5241: Haven refused an `accepted` report because the merchant's answer is
+ * not a delivery (the SDK's `merchant_answer_not_a_delivery`, raised before
+ * anything is read or written). Two codes, by the handoff chosen above:
+ * `ACCEPTED_OUTCOME_IS_CALL_FAILED` hands back the same call as `call_failed`;
+ * `ACCEPTED_OUTCOME_NOT_A_DELIVERY` names the status read. The merchant's
+ * code is from the SDK's closed set (or `unknown_settled_answer`); nothing
+ * else of the body is repeated.
+ */
+function acceptedNotADeliveryRefusal(
+  err: unknown,
+  args: Record<string, any>,
+  evidence: { settlementTxHash: string } | null,
+): HostedToolError | null {
+  if (args.outcome !== 'accepted') return null
+  if (!(err instanceof HavenApiError) || err.statusCode !== 400) return null
+  const body = err.body as { error_code?: unknown; merchant_answer?: unknown } | undefined
+  if (body?.error_code !== 'merchant_answer_not_a_delivery') return null
+  const paymentId: string = args.payment_id
+  const merchantAnswer = typeof body.merchant_answer === 'string' ? body.merchant_answer : 'unknown_settled_answer'
+  const callFailedAnswer = callFailedAnswerToHandBack(args, evidence)
+  const callFailed = callFailedAnswer !== null
+  return new HostedToolError({
+    code: callFailed ? 'ACCEPTED_OUTCOME_IS_CALL_FAILED' : 'ACCEPTED_OUTCOME_NOT_A_DELIVERY',
+    message:
+      `Payment ${paymentId}: outcome "accepted" was refused and nothing was recorded. The merchant's answer ` +
+      `(${merchantAnswer}) is about a settled payment and is not a delivery. ` +
+      (callFailed
+        ? 'It says the call this payment paid for failed: report it with outcome "call_failed", as next_arguments ' +
+          'carry it (the same answer and evidence). '
+        : 'Read the payment status; do not report this answer as "accepted" again. ') +
+      'Do not sweep and do not pay again.',
+    statusCode: 400,
+    paymentId,
+    nextStep: refusalNextStep({
+      nextAction: callFailed ? AgentPaymentNextAction.RetryWithExplicitContext : AgentPaymentNextAction.CheckStatusLater,
+      ...acceptedNotADeliveryHandoff(callFailedAnswer, args),
+    }),
+  })
+}
+
 function reportOutcomeHandoff(
-  outcome: 'accepted' | 'rejected',
+  outcome: 'accepted' | 'rejected' | 'call_failed',
   offerSettlementEvidence: boolean,
   paymentId: string,
   // #3727: the folded evidence's result, when the caller supplied evidence.
@@ -221,6 +417,16 @@ function reportOutcomeHandoff(
 ): HostedHandoff {
   if (outcome === 'rejected') {
     return { nextTool: 'haven_sweep_delegate', nextArguments: {} }
+  }
+  // #5199: the merchant took the payment and its call failed. The money is
+  // with the merchant, so this never hands off to the sweep, and the
+  // settlement was verified before the record, so no evidence tool follows.
+  if (outcome === 'call_failed') {
+    return {
+      nextTool: null,
+      nextToolOmittedReason:
+        'the merchant took the payment and its call failed; the money is with the merchant, so no Haven tool recovers it',
+    }
   }
   if (settlementEvidence) return evidenceHandoff(settlementEvidence, paymentId, paymentHeader)
   if (offerSettlementEvidence) {
@@ -545,6 +751,32 @@ function probeRefusal(code: string, message: string, why: ProbeRefusalReason): H
   })
 }
 
+/**
+ * #5198: the sentence a rejected outcome report leads with when the merchant's
+ * answer was a merchant kit check refusal (#5184), else the empty string, so
+ * every other rejected report reads byte for byte as before. Built from the
+ * closed-set code only: the body is relayed by the agent and is untrusted, and
+ * the SDK's classifier returns nothing else from it. The recovery guidance
+ * that follows is unchanged. It does not say the merchant did not settle: the
+ * answer is relayed and Haven has not read the chain.
+ */
+function checkRefusalSentence(code: MerchantCheckRefusalCode | null | undefined): string {
+  if (!code) return ''
+  return (
+    `The merchant's pre-payment check refused this request (code: ${code}): ` +
+    `${merchantCheckRefusalMeaning(code)}. ${MERCHANT_CHECK_REFUSED_AFTER_FUNDING_NOTE} `
+  )
+}
+
+/** #5198: the probe's bounded answer as JSON, or `undefined` when it is not JSON. Never throws. */
+function probeBodyJson(bytes: Uint8Array): unknown {
+  try {
+    return JSON.parse(new TextDecoder().decode(bytes))
+  } catch {
+    return undefined
+  }
+}
+
 /** Reads at most `max` bytes; `null` when the body is larger. */
 async function readBounded(response: Response, max: number): Promise<Uint8Array<ArrayBuffer> | null> {
   const declared = Number(response.headers.get('content-length') ?? NaN)
@@ -651,6 +883,14 @@ export async function probeX402Challenge(
     )
   }
   if (response.status !== 402) {
+    // #5198: the kit's pre-payment check refusal (#5184) is not a malformed
+    // request, so "check the url, method, headers and body" is the wrong
+    // advice for it. The body is kept only long enough to classify it: the
+    // same classifier the quote uses, which reads the status, the `error` and
+    // the closed-set `code` and nothing else. Every other non-402 answer keeps
+    // the refusal below, and no body is returned to the agent either way.
+    const checkRefused = merchantCheckRefusedErrorFor(response.status, probeBodyJson(bytes))
+    if (checkRefused) throw checkRefused
     throw probeRefusal(
       'X402_PROBE_NOT_PAYMENT_REQUIRED',
       `The merchant answered the unpaid request with HTTP ${response.status}, not 402 Payment Required, so there is nothing to pay. ` +
@@ -934,8 +1174,47 @@ export function createPlainHttpX402Handlers(
         (error: unknown) => ({ agent: undefined as HavenAgent | undefined, error }),
       )
       try {
-        const quote: X402Quote = await haven.quoteX402(args.url, init)
+        const fetchedQuote: X402Quote = await haven.quoteX402(args.url, init)
         const { agent, error: agentError } = await agentRead
+        // #5205: the quote is re-described for the AGENT'S chain before any
+        // field is read from it. A merchant that offers Base and Base Sepolia
+        // in one 402 used to be quoted at its FIRST entry whichever chain the
+        // agent is on; the budget pre-check then skipped on the chain
+        // mismatch and the result named the pay tool for a payment the
+        // backend refuses.
+        //
+        // No entry on the agent's chain, or a multi-chain challenge with the
+        // agent unread, is a STOP in this tool's own shape: a quote result
+        // with `safe_to_continue: false`, no next tool and no prefilled cap,
+        // like the over-budget and price-mismatch stops below. The challenge
+        // itself is left out — nothing in it is payable by this agent, and
+        // handing it back would invite a payment_required-mode pay call that
+        // can only be refused.
+        let quote: X402Quote
+        try {
+          quote = quoteOnAgentChain(fetchedQuote, agent)
+        } catch (err) {
+          if (
+            err instanceof HostedToolError &&
+            err.nextStep &&
+            (err.code === AGENT_CHAIN_REFUSAL_CODES.noOptionOnAgentChain ||
+              err.code === AGENT_CHAIN_REFUSAL_CODES.agentChainUnknown)
+          ) {
+            return {
+              success: true,
+              data: {
+                rail: fetchedQuote.rail,
+                resource_url: fetchedQuote.resourceUrl,
+                request_url: fetchedQuote.request.url,
+                quote_stop_cause: err.code,
+                ...(agent ? { agent_chain_id: agent.chainId } : {}),
+                ...err.nextStep,
+                reason: err.message,
+              },
+            }
+          }
+          throw err
+        }
         // #2999: the same #2991 prediction the two MCP quote tools carry,
         // built from the identical selector via the shared support helper —
         // never derived here, so this can never disagree with what
@@ -1154,6 +1433,31 @@ export function createPlainHttpX402Handlers(
         // but nothing in Haven produces that header anymore (the mpp_demo
         // route it identified is retired) — fall through to the generic
         // error rather than suggesting the now-deleted haven_quote_mpp.
+        //
+        // #5174: the merchant's OWN machine-readable "cannot settle right now"
+        // refusal — the kit's `503 { error: 'merchant_not_ready', reason_code,
+        // retry_after_s }` — is reported as itself, exactly as the MCP-merchant
+        // path reports it (`merchantNotReadyErrorFor`, checked before the
+        // discovery heuristic there). Before this, the shape fell into
+        // `normalizeError`'s generic 5xx branch: `API_ERROR` with "re-call the
+        // same tool once", which the merchant refuses again until its upstream
+        // recovers, and the reason code and retry hint were dropped. The
+        // classifier is the SAME one, not a copy, so the two surfaces cannot
+        // drift; it returns null for every other 503 (a load balancer, an HTML
+        // outage page, a non-JSON body), which keeps today's answer for those.
+        // Nothing was funded, signed or created: the quote never reaches
+        // `POST /x402`.
+        const merchantNotReady = merchantNotReadyErrorFor(err)
+        if (merchantNotReady) return normalizeError(merchantNotReady)
+        // #5198: the kit's pre-payment check refusal (#5184) — `400 { error:
+        // 'sell_check_refused', code }` — is reported as itself, with the
+        // merchant's closed-set code. Before this it was the generic 4xx: "the
+        // request was refused; correct it". The request was well formed; the
+        // merchant declined this target. Null for every other answer.
+        if (err instanceof X402UnexpectedStatusError) {
+          const checkRefused = merchantCheckRefusedErrorFor(err.statusCode ?? 0, err.body)
+          if (checkRefused) return normalizeError(checkRefused)
+        }
         return normalizeError(err)
       }
     },
@@ -1170,7 +1474,8 @@ export function createPlainHttpX402Handlers(
       // #3739: the mode is selected by whether payment_required is present.
       // Absent → REQUEST MODE: this handler probes the request itself and
       // builds the payment from the 402 it fetched. Present → today's
-      // payment_required mode, byte-for-byte below.
+      // payment_required mode below (narrowed to the agent's chain since
+      // #5205, like request mode).
       const requestMode = args.payment_required === undefined
       let payReq: X402PaymentRequired | null = null
       if (!requestMode) {
@@ -1349,6 +1654,13 @@ export function createPlainHttpX402Handlers(
             (a) => a,
             () => undefined,
           )
+          // #5205: narrowed to the agent's chain BEFORE the scheme is
+          // selected, the cap is asserted, and the challenge is handed to
+          // createX402Intent / prepareX402Erc7710 — both of which re-select by
+          // position from what they are given and store it for the signer,
+          // which re-selects by position again. From here on `payReq` carries
+          // only entries on the agent's chain.
+          payReq = challengeOnAgentChain(payReq, prefetchedAgent)
           const selection = selectX402SettlementScheme(payReq.accepts, {
             delegationRail: prefetchedAgent?.executionRail === 'delegation',
           })
@@ -1698,6 +2010,26 @@ export function createPlainHttpX402Handlers(
         // anything is written — a malformed or self-contradictory call
         // refuses here and leaves no partial record.
         const evidence = resolveSettlementEvidence(args)
+        // #5199: a `call_failed` report is recorded only for a payment whose
+        // settlement Haven has verified, so the folded evidence goes FIRST
+        // here: verified and recorded through the same seam as below, before
+        // the report. It does not mark the payment as delivered (a settlement
+        // proves the merchant took the money, not that it served the call).
+        // A report with no evidence, or one whose hash does not verify, is
+        // then refused by Haven with `merchant_settlement_not_verified`, and
+        // that refusal is what the agent sees.
+        // The answer is classified HERE first, with the same classifier the
+        // report uses, so that a call the report will refuse (the wrong body,
+        // the wrong status, a body naming another transaction than the
+        // evidence) posts nothing before it is refused.
+        let callFailedEvidence: ReportedSettlementEvidence | null = null
+        const classified =
+          args.outcome === 'call_failed'
+            ? merchantCallFailedAfterSettlementFor(args.merchant_status, args.merchant_body ?? null, evidence?.settlementTxHash)
+            : null
+        if (evidence && classified) {
+          callFailedEvidence = await reportFoldedEvidenceFirst(haven, args.payment_id, evidence, args.payment_header)
+        }
         const report = await haven
           .reportX402MerchantOutcome({
             paymentId: args.payment_id,
@@ -1715,9 +2047,19 @@ export function createPlainHttpX402Handlers(
             // per-merchant map on the backend). Both optional.
             ...(args.purchase_group_id ? { purchaseGroupId: args.purchase_group_id } : {}),
             ...(args.merchant_response ? { merchantResponse: args.merchant_response } : {}),
+            // #5199: the body must name the same transaction as the evidence.
+            ...(args.outcome === 'call_failed' && evidence ? { receiptSettlementTxHash: evidence.settlementTxHash } : {}),
           })
           .catch((err: unknown) => {
-            throw erc7710OutcomeRefusal(err, args, evidence) ?? err
+            throw (
+              erc7710OutcomeRefusal(err, args, evidence) ??
+              (args.outcome === 'call_failed' ? callFailedSettlementRefusal(err, args.payment_id, callFailedEvidence) : null) ??
+              // #5241: an `accepted` report whose answer is not a delivery,
+              // refused by the SDK before anything was read or written. The
+              // folded evidence below is then not posted either.
+              acceptedNotADeliveryRefusal(err, args, evidence) ??
+              err
+            )
           })
         // #3727: on an accepted outcome, record the folded evidence through
         // the SAME seam `haven_report_settlement_evidence` uses — one call
@@ -1732,7 +2074,7 @@ export function createPlainHttpX402Handlers(
         // acceptance. The three-outcome contract (`confirmed` / `retryable`
         // / `refused`) is that tool's; a refused hash names the same
         // on-chain mismatch it always did.
-        let settlementEvidence: ReportedSettlementEvidence | null = null
+        let settlementEvidence: ReportedSettlementEvidence | null = callFailedEvidence
         // #4530: the header this call actually FORWARDED as the #3925 nonce
         // proof — undefined when it forwarded none. The retryable handoff
         // prefills THIS, never the raw argument, so a header the handler
@@ -1775,7 +2117,7 @@ export function createPlainHttpX402Handlers(
               ? { code: SETTLEMENT_PROOF_HEADER_MISSING_CODE }
               : {}),
           }
-        } else if (evidence) {
+        } else if (evidence && report.outcome === 'rejected') {
           settlementEvidence = {
             settlement_tx_hash: evidence.settlementTxHash,
             source: evidence.source,
@@ -1827,6 +2169,9 @@ export function createPlainHttpX402Handlers(
           ...(report.outcome === 'rejected'
             ? { merchant_reported_error: report.merchantReportedError ?? null }
             : {}),
+          // #5199: the merchant's own code for why the paid call was not
+          // delivered, from the SDK's closed set. Present on this outcome only.
+          ...(report.outcome === 'call_failed' ? { merchant_call_failed: report.merchantCallFailed ?? null } : {}),
           // #3727: present only when the caller supplied evidence — calls
           // without evidence answer the pre-existing shape, byte for byte.
           ...(settlementEvidence ? { settlement_evidence: settlementEvidence } : {}),
@@ -1839,11 +2184,17 @@ export function createPlainHttpX402Handlers(
             // AgentPaymentNextAction.AwaitingSettlementEvidence's published
             // meaning (an erc7710 payment past its settlement window with no
             // verified evidence) is never reused for a different fact.
+            // #5199: a recorded failed call is always stop_and_tell_user. The
+            // status re-read is not consulted for it: an open rejection event
+            // on the same payment would answer sweep_stranded_funds, beside a
+            // reason that says do not sweep.
             nextAction:
-              status?.nextAction ??
-              (report.outcome === 'rejected'
-                ? AgentPaymentNextAction.SweepStrandedFunds
-                : AgentPaymentNextAction.None),
+              report.outcome === 'call_failed'
+                ? AgentPaymentNextAction.StopAndTellUser
+                : (status?.nextAction ??
+                  (report.outcome === 'rejected'
+                    ? AgentPaymentNextAction.SweepStrandedFunds
+                    : AgentPaymentNextAction.None)),
             // #3727: the handoff comes from the outcome + folded-evidence
             // result — a confirmed record names no tool, a retryable one
             // re-names the evidence tool with the hash prefilled, and a
@@ -1864,8 +2215,10 @@ export function createPlainHttpX402Handlers(
             ),
             safeToContinue: true,
             reason:
-              report.outcome === 'rejected'
-                ? settlementEvidence
+              report.outcome === 'call_failed'
+                ? CALL_FAILED_RECORDED_REASON
+                : report.outcome === 'rejected'
+                ? checkRefusalSentence(report.merchantCheckRefusal) + (settlementEvidence
                   ? 'Recorded. The merchant refused the paid retry, so the funding may be stranded on ' +
                     'the delegate wallet — recover it with haven_sweep_delegate. Do NOT pay again for ' +
                     'the same purchase. The settlement evidence you attached was not used: it is only ' +
@@ -1874,7 +2227,7 @@ export function createPlainHttpX402Handlers(
                   : 'Recorded. The merchant refused the paid retry, so the funding may be stranded on ' +
                     'the delegate wallet — recover it with haven_sweep_delegate. Do NOT pay again for ' +
                     'the same purchase. merchant_reported_error, when set, is the ' +
-                    "merchant's own claim, not something Haven verified."
+                    "merchant's own claim, not something Haven verified.")
                 : settlementEvidence
                   ? evidenceReason(settlementEvidence)
                   : offerSettlementEvidence

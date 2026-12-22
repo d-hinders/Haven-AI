@@ -38,7 +38,7 @@ function status(overrides: Partial<SetupStatusResponse> = {}): SetupStatusRespon
         reset_period_min: 1440,
       },
     ],
-    connector_package: '@haven_ai/connect@alpha',
+    connector_package: '@haven_ai/connect@latest',
     install_status: {},
     approval: { account_tx_hash: null, tx_hash: null, status: 'not_started' },
     ...overrides,
@@ -135,6 +135,25 @@ describe('prefillFromStatus (#4710)', () => {
     )
     expect(prefill.amount).toBe('12.5')
     expect(prefill.resetPeriodMin).toBe(60)
+  })
+
+  // #5195 step 1b: a PREFILL. It stays exact and unpadded, and never passes
+  // through the rounded display formatter (which would read 1.2399 / 250.00).
+  it.each([
+    ['1239999', '1.239999'],
+    ['250000000', '250'],
+    ['187500000', '187.5'],
+    ['1234000', '1.234'],
+    ['10', '0.00001'],
+  ])('EXACT, unchanged: the prefill for %s atomic is %s', (allowance_amount, exact) => {
+    const prefill = prefillFromStatus(
+      status({
+        agent_budget: [
+          { token_address: '0x0000000000000000000000000000000000000000', token_symbol: 'USDC', allowance_amount, reset_period_min: 60 },
+        ],
+      }),
+    )
+    expect(prefill.amount).toBe(exact)
   })
 
   it('leaves the amount empty when the setup asked for no budget', () => {

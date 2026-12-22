@@ -146,6 +146,23 @@ describe('the panel, by variant', () => {
     expect(within(header).getByText('0.42 USDC')).toBeTruthy()
   })
 
+  // #5193: the mark must be a CHILD of the figure span, so it inherits the
+  // figure's size and tone. Round 1 moved it to a bare sibling span with no
+  // classes, which rendered it at the inherited body size in default ink — no
+  // baseline covers a converted panel, so only this test can catch it.
+  it('draws the ≈ mark inside the figure span, keeping the figure’s size and tone (#5193)', async () => {
+    mockCurrency.mockReturnValue('SEK')
+    serve({ ...base, usdc_rates: { usd: 0.9998, eur: 0.92, sek: 10 } })
+    await open()
+    const header = screen.getByTestId('sales-payment-header')
+    const mark = within(header).getByTitle("Converted at today's rate")
+    const figure = mark.parentElement!
+    expect(figure.textContent).toBe('\u2248 +4,20\u00a0kr')
+    expect(figure.className).toContain('text-2xl')
+    expect(figure.className).toContain('text-[var(--v2-success)]')
+    expect(figure.className).toContain('v2-tabular')
+  })
+
   it('converts EUR the same way', async () => {
     mockCurrency.mockReturnValue('EUR')
     serve({ ...base, usdc_rates: { usd: 0.9998, eur: 0.5, sek: 10 } })

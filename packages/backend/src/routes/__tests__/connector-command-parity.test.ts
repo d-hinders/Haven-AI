@@ -31,7 +31,7 @@ const CLI_SRC = join(__dirname, '../../../../cli/src')
 
 /** The pin. The CLI's `connect-runner.test.ts` splits this exact string. */
 const PINNED_COMMAND =
-  'npx -y @haven_ai/connect@alpha --setup hv_setup_abc123 --api https://api.haven.example --ack-local-tools'
+  'npx -y @haven_ai/connect@latest --setup hv_setup_abc123 --api https://api.haven.example --ack-local-tools'
 
 describe('connector command parity (#2527)', () => {
   it('builds the pinned shape the CLI test is written against', () => {

@@ -29,7 +29,7 @@ covers:
   - packages/backend/src/modules/accounting/fortnox-connector.ts
   - packages/backend/src/modules/accounting/accounted-connector.ts
   - packages/backend/src/modules/accounting/igdrasil-connector.ts
-last-verified: "2026-11-22"
+last-verified: "2026-12-21"
 ---
 
 # Checkout details: how a merchant asks and how Haven answers
@@ -327,7 +327,7 @@ longer header name. No address the shape allows reaches it.
 ### The paid request's headers stay under 16 KB
 
 The ceiling is 16,384 bytes, Node's default `maxHeaderSize`, the 16 KB the
-transport names at `packages/sdk/src/mcp-merchant-transport.ts` line 779. The
+transport names at `packages/sdk/src/mcp-merchant-transport.ts` line 846. The
 headers that matter are `PAYMENT-SIGNATURE`, which echoes the merchant's whole
 `extensions` including this request entry, plus this answer.
 
@@ -474,16 +474,16 @@ the request and refuses before payment when a required field cannot be shared.
 
 | Path | Decision | Where the answer is attached |
 |---|---|---|
-| SDK `fetch` (`packages/sdk/src/client.ts`, line 1764) | **Supported in this epic.** | `merchantCompletion.retryRequest`, the one seam `fetch`, `payX402Quote` and `resumeX402Payment` all reach. |
-| SDK `payX402Quote` (`packages/sdk/src/client.ts`, line 1479) | **Supported in this epic.** | The same seam. |
-| SDK `resumeX402Payment` (`packages/sdk/src/client.ts`, line 1638) | **Supported in this epic**, with the funded-payment rule in section 5. | The same seam, after the resume re-signs the payment header. |
-| Local MCP tools (`packages/mcp/src/tools.ts`, lines 879, 1043 and 1057) | **Supported in this epic.** | They call `haven.fetch` and `haven.payX402Quote`, so they reach the same seam. |
-| Hosted MCP-merchant completion (`packages/mcp-server/src/tools/paid-mcp-completion.ts`, lines 760 to 762, into `completeX402MerchantCall` at `packages/sdk/src/client.ts` line 1825) | **Supported in this epic.** | Haven's server sends the paid request itself and adds the header to the request it sends. |
+| SDK `fetch` (`packages/sdk/src/client.ts`, line 1828) | **Supported in this epic.** | `merchantCompletion.retryRequest`, the one seam `fetch`, `payX402Quote` and `resumeX402Payment` all reach. |
+| SDK `payX402Quote` (`packages/sdk/src/client.ts`, line 1547) | **Supported in this epic.** | The same seam. |
+| SDK `resumeX402Payment` (`packages/sdk/src/client.ts`, line 1751) | **Supported in this epic**, with the funded-payment rule in section 5. | The same seam, after the resume re-signs the payment header. |
+| Local MCP tools (`packages/mcp/src/tools.ts`, lines 903, 1084 and 1098) | **Supported in this epic.** | They call `haven.fetch` and `haven.payX402Quote`, so they reach the same seam. |
+| Hosted MCP-merchant completion (`packages/mcp-server/src/tools/paid-mcp-completion.ts`, line 905, into `completeX402MerchantCall` at `packages/sdk/src/client.ts` line 1977) | **Supported in this epic.** | Haven's server sends the paid request itself and adds the header to the request it sends. |
 | Hosted plain-HTTP pay tool (`packages/mcp-server/src/tools/plain-http-x402.ts`, the `haven_pay_x402_quote` tool) | **Supported in this epic.** | None here: it refuses before any intent. The answer is attached by the state-direct `haven_submit` below. |
 | Hosted state-direct path (`packages/mcp-server/src/tools/state-direct-recovery.ts`, the `haven_submit` tool) | **Supported in this epic**, on both schemes. | Haven's server adds the header to the `retry_headers` it returns on erc7710, and returns it as `additional_retry_headers` on EIP-3009 (the signer builds that scheme's `retry_headers`); the agent sends the paid request itself. |
 | Hosted `haven_resume_x402_payment` | **Not supported, because** it resumes from the same resume state as the local `payment_id` resume, which carries no merchant `extensions`. Its description says a resume sends no answer. | None. The funded payment is delivered as today. |
 | A resume by `payment_id` alone (the local `haven_resume_x402_payment { payment_id }`, which reads `GET /payments/:id/resume_state`) | **Not supported, because** the stored resume state rebuilds `paymentRequired` without the merchant's `extensions`, so there is no request to answer or refuse. A resume from a preserved `resume_state` that carries the challenge is supported. | None. The funded payment is delivered as today. |
-| SDK tool adapter `authorize_x402_payment` (`packages/sdk/src/client.ts`, line 2286) and `resume_x402_payment` (line 2309) | **Not supported, because** they rebuild the challenge from tool arguments with `toolX402PaymentRequired`, which carries no `extensions` (`packages/sdk/src/tool-adapter.ts` has no `extensions` at all), so they can neither answer nor refuse. | None. The purchase is paid as today. |
+| SDK tool adapter `authorize_x402_payment` (`packages/sdk/src/client.ts`, line 2483) and `resume_x402_payment` (line 2505) | **Not supported, because** they rebuild the challenge from tool arguments with `toolX402PaymentRequired`, which carries no `extensions` (`packages/sdk/src/tool-adapter.ts` has no `extensions` at all), so they can neither answer nor refuse. | None. The purchase is paid as today. |
 | An integrator calling `POST /x402/authorize` directly | **Not supported, because** the request carries the payment requirements the integrator supplies, not the merchant's challenge, so Haven never sees the merchant's request. | None. The purchase is paid as today. |
 | An installed client older than #4872 | **Not supported, because** it does not know the extension: it echoes the entry and sends no answer. | None. The purchase is paid as today. |
 
@@ -504,8 +504,8 @@ so the scheme does not gate them.
 ### Today's tax header, for contrast
 
 The tax header is attached only where the local SDK holds the agent's key and
-the payment is EIP-3009 (`packages/sdk/src/merchant-completion.ts`, lines 281
-to 299). The checkout-details attach site is the same seam, with a different
+the payment is EIP-3009 (`packages/sdk/src/merchant-completion.ts`, lines 458
+to 465). The checkout-details attach site is the same seam, with a different
 condition: the challenge asked for a field and the answer is available. The
 hosted paths attach it in the server, not in the SDK.
 
@@ -517,8 +517,8 @@ request, which is sent after funding.
 
 | Path | Where the check runs | What happens |
 |---|---|---|
-| SDK `fetch` and `payX402Quote` | Before `authorizeX402` (lines 1764 and 1479). | A required field that cannot be shared throws `CheckoutDetailsUnavailableError`. No payment is created and no funds move. |
-| SDK `resumeX402Payment` | Before the paid request, after the payment is already funded (line 1638). | The resume reports the refusal and does not send the paid request. The payment stays funded but undelivered. |
+| SDK `fetch` and `payX402Quote` | Before `authorizeX402` (lines 1828 and 1547). | A required field that cannot be shared throws `CheckoutDetailsUnavailableError`. No payment is created and no funds move. |
+| SDK `resumeX402Payment` | Before the paid request, after the payment is already funded (line 1751). | The resume reports the refusal and does not send the paid request. The payment stays funded but undelivered. |
 | Hosted MCP-merchant completion | In `haven_pay_mcp_tool` and `haven_prepare_catalog_purchase` (`packages/mcp-server/src/tools/catalog-purchase.ts`), after the quote, cap and scheme and before `prepareX402Erc7710` or `createX402Intent`; again in `haven_settle_mcp_tool` before the funding relay (EIP-3009, with the real header block) or before the settlement child is submitted (erc7710, availability; the block right after submit); in `haven_complete_mcp_tool` after the funding wait. | Before the intent and before the relay or submit: nothing is created or spent. After an erc7710 submit: the settlement is never sent, so nothing is redeemed (`unsent`, start a new purchase). On complete: funded but not delivered (`funded`, complete again once fixed, or verify then sweep). |
 | Hosted state-direct (plain HTTP) | In `haven_pay_x402_quote`, after the cap and scheme and before `prepareX402Erc7710` or `createX402Intent`; again in `haven_submit` before the funding relay (EIP-3009, availability and the estimated block) or before the settlement child is submitted (erc7710, availability; the real block right after the submit). | Before the intent and before the relay or submit: nothing is created or spent (`before_payment`, which on `haven_submit` stands only while the intent is still `pending_signature`, as on settle). After an erc7710 submit: no `payment_header` is returned, so nothing can be redeemed (`unsent`). An EIP-3009 `haven_submit` of the decomposed MCP-tool flow refuses before the relay too, where it used to be decided only after funding by `haven_complete_mcp_tool`. When the stored-challenge read itself fails, the submit refuses as `challenge_unreadable` only for a payment whose challenge asked for a required detail (#5030); every other payment proceeds as today. |
 
@@ -631,7 +631,7 @@ personal data and the audit trail does not need them.
 ### How the owner removes it
 
 - `DELETE /user/company-details` (`packages/backend/src/routes/owner-company-details.ts`,
-  line 170) removes the stored details. It is deliberately not gated by the
+  line 205) removes the stored details. It is deliberately not gated by the
   feature flag: erasure is the owner's, always.
 - The per-agent sharing switch is turned off in the agent's settings (#4871).
   Turning it off stops future answers.
@@ -642,12 +642,12 @@ personal data and the audit trail does not need them.
 
 A merchant that prints the details on its receipt returns them to Haven. The
 SDK reports the merchant's receipt after the paid request
-(`reportMerchantReceipt` in `packages/sdk/src/merchant-completion.ts`, lines
-470 to 499), and the hosted MCP-merchant completion does the same
-(`packages/sdk/src/client.ts`, line 2063).
+(`reportMerchantReceipt` in `packages/sdk/src/merchant-completion.ts`, line
+778), and the hosted MCP-merchant completion does the same
+(`packages/sdk/src/client.ts`, line 2240).
 
 Haven stores it in `merchant_receipts` (`INSERT_MERCHANT_RECEIPT_SQL` in
-`packages/backend/src/infra/repositories/machine-payments.ts`, line 1189; first
+`packages/backend/src/infra/repositories/machine-payments.ts`, line 1347; first
 write wins, and a stored receipt is immutable). It is attached as a PDF in
 every accounting connection the owner has: Fortnox, Accounted and Igdrasil
 (`merchantReceiptDocument` in `packages/backend/src/modules/accounting/fortnox-connector.ts`,

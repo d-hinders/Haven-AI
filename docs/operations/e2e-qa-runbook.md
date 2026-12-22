@@ -94,7 +94,7 @@ deliberately, not an unreachable one.
    block now says so.
 3. **Run the connector for a delegation account** in that environment (`npx -y <connector_package> …`,
    where `<connector_package>` is the value that environment's own setup response returns — since
-   #2422 the dist-tag is per-deployment (`HAVEN_CONNECTOR_CHANNEL`) and `@alpha` only in
+   #2422 the dist-tag is per-deployment (`HAVEN_CONNECTOR_CHANNEL`) and `@latest` only in
    production — or the pasted prompt). Expect: credentials written under
    `~/.haven/agents/<slug-or-id>/`, the agent's own pair — `haven-<slug>` /
    `haven-signer-<slug>`, named from the agent's display name by default

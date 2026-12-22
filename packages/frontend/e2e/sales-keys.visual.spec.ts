@@ -60,8 +60,18 @@ const SCENARIOS: Scenario[] = [
       const list = page.getByTestId('sales-keys-list')
       await expect(list).toContainText('sk_merchant_4f2a…')
       await expect(list).toContainText('Never used')
+      // #5191: the revoked key is folded behind the disclosure, closed by
+      // default. Open it to assert the badge, then close it again so the
+      // capture photographs the state a reader lands on.
+      await expect(list.getByText('Revoked', { exact: true })).toHaveCount(0)
+      await list.getByRole('button', { name: 'Show 1 revoked' }).click()
       await expect(list.getByText('Revoked', { exact: true })).toHaveCount(1)
-      await expect(list.getByRole('button', { name: 'Revoke' })).toHaveCount(2)
+      await list.getByRole('button', { name: 'Hide 1 revoked' }).click()
+      await expect(list.getByText('Revoked', { exact: true })).toHaveCount(0)
+      // `exact` (#5191): Playwright's `name` is a case-insensitive substring
+      // match by default, so "Revoke" would also match the disclosure row's
+      // "Show 1 revoked".
+      await expect(list.getByRole('button', { name: 'Revoke', exact: true })).toHaveCount(2)
     },
   },
   {

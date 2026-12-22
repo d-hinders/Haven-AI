@@ -30,8 +30,10 @@
  *   `BalanceFreshnessIndicator`** — the same #3295 contract the hero had.
  */
 
+import { useEffect } from 'react'
 import { ArrowDown, ArrowUp } from 'lucide-react'
 import { useCountUp } from '@/hooks/useCountUp'
+import { markEntered } from '@/lib/entry-latch'
 import { Button } from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
 import { StatTile } from '@/components/ui/StatTile'
@@ -43,7 +45,7 @@ import { Amount } from '@/components/haven'
 import { BalanceFreshnessIndicator } from '@/components/haven'
 import PasskeyOtherDeviceNotice from '@/components/PasskeyOtherDeviceNotice'
 import { PageHeader } from '@haven_ai/ui/PageHeader'
-import { formatFiat, currencyLocale, SUB_CENT_THRESHOLD } from '@/lib/format'
+import { formatFiatAt, formatFiatDisplay, fiatDecimals, isSubCent, currencyLocale, SUB_CENT_THRESHOLD } from '@/lib/format'
 import { UNPRICED_TOTALS_NOTE } from '@/lib/money-flow-tally'
 import {
   buildDashboardSummary,
@@ -81,7 +83,9 @@ function formatPercent(value: number, currency: 'USD' | 'EUR' | 'SEK'): string {
 
 function formatSignedCurrency(value: number, currency: 'USD' | 'EUR' | 'SEK'): string {
   const sign = value > 0 ? '+' : value < 0 ? '-' : ''
-  return `${sign}${formatFiat(Math.abs(value), currency)}`
+  // #5194: per value through the shared formatter, so a change under half a
+  // cent reads `+$0.0030` and not `+$0.00`.
+  return `${sign}${formatFiatDisplay(Math.abs(value), currency)}`
 }
 
 /**
@@ -150,7 +154,7 @@ function sparklineAriaLabel(points: SparklinePoint[], currency: 'USD' | 'EUR' | 
   }
   const first = measured[0]
   const last = measured[measured.length - 1]
-  return `Balance over the last 30 UTC days, from ${formatFiat(first.value as number, currency)} to ${formatFiat(last.value as number, currency)}.`
+  return `Balance over the last 30 UTC days, from ${formatFiatDisplay(first.value as number, currency)} to ${formatFiatDisplay(last.value as number, currency)}.`
 }
 
 export interface MoneyPanelProps {
@@ -262,10 +266,26 @@ export default function MoneyPanel({
   // a return from another page and any update while open show the number
   // straight away, and so does reduced motion. The decision waits for the
   // first loaded balance, never a loading placeholder.
+  //
+  // #5195: a total that needs four decimals (under half a cent) does not
+  // count up: it is shown at once. Handed no user, the hook snaps and marks
+  // nothing, so the effect below uses the entrance up instead, as a zero
+  // first balance does: funding later in this tab snaps too.
+  const totalNeedsFour = fiatDecimals(totalFiat) === 4
+  const totalReady = !loading && !unavailable
   const animatedTotal = useCountUp(totalFiat, {
-    enabled: !loading && !unavailable,
-    userId: countUpUserId,
+    enabled: totalReady,
+    userId: totalNeedsFour ? null : countUpUserId,
   })
+  useEffect(() => {
+    if (totalReady && totalNeedsFour && countUpUserId) markEntered('count-up', countUpUserId)
+  }, [totalReady, totalNeedsFour, countUpUserId])
+  // Otherwise every frame prints at two decimals, as before #5195: a frame
+  // under half a cent on the way to $12.00 reads `$0.00`, never four decimals
+  // or the floor string (the zero keeps `formatFiatAt` off its "<" branch).
+  const totalText = totalNeedsFour
+    ? formatFiatDisplay(totalFiat, currency)
+    : formatFiatAt(isSubCent(animatedTotal) ? 0 : animatedTotal, currency, 2)
 
   // #4167's primary-button rule: Send primary once funded (and while the
   // state is unknown — null never reads as empty); Receive primary and Send
@@ -372,6 +392,14 @@ export default function MoneyPanel({
   // periods and rank moves), then everything else (other agents, agents
   // since removed) in one neutral segment, as shares of what the list
   // itself adds up to.
+  // #5194: the rows below are one column (right-aligned figures), so they
+  // decide together over the rows rendered: four decimals on every row when
+  // any of them is under half a cent. The headline above is standalone.
+  const rowDecimals = fiatDecimals([
+    ...topAgents.map((row) => row.value),
+    ...(otherAgentCount > 0 ? [otherAgentValue] : []),
+    ...(showUnattributed ? [unattributedValue] : []),
+  ])
   const restValue = otherAgentValue + (showUnattributed ? unattributedValue : 0)
   const splitTotal = topAgents.reduce((sum, row) => sum + row.value, 0) + restValue
   const splitSegments =
@@ -459,7 +487,7 @@ export default function MoneyPanel({
                 <span className="min-w-0 truncate">{row.name}</span>
               </dt>
               <dd className="v2-tabular shrink-0">
-                <Amount amount={row.value} currency={currency} approx={row.approx} />
+                <Amount amount={row.value} currency={currency} approx={row.approx} decimals={rowDecimals} />
               </dd>
             </div>
           ))}
@@ -472,7 +500,7 @@ export default function MoneyPanel({
                 </span>
               </dt>
               <dd className="v2-tabular shrink-0">
-                <Amount amount={otherAgentValue} currency={currency} />
+                <Amount amount={otherAgentValue} currency={currency} decimals={rowDecimals} />
               </dd>
             </div>
           ) : null}
@@ -483,7 +511,7 @@ export default function MoneyPanel({
                 <span className="min-w-0 truncate">Agents since removed</span>
               </dt>
               <dd className="v2-tabular shrink-0">
-                <Amount amount={unattributedValue} currency={currency} approx={spendApprox} />
+                <Amount amount={unattributedValue} currency={currency} approx={spendApprox} decimals={rowDecimals} />
               </dd>
             </div>
           ) : null}
@@ -561,7 +589,7 @@ export default function MoneyPanel({
                 </p>
               ) : (
                 <p className="mt-2 text-4xl font-semibold tracking-tight text-[var(--v2-ink)] v2-tabular">
-                  {formatFiat(animatedTotal, currency)}
+                  {totalText}
                 </p>
               )}
               {isTestNetwork && !loading && !unavailable ? (

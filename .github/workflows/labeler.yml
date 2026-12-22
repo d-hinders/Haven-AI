@@ -5,6 +5,17 @@ name: PR labeler
 # visible on every PR. Config: .github/labeler.yml. Additive (sync-labels: false)
 # — never strips a manually-applied label. See docs/contributing/ship-playbooks/README.md.
 
+# ## Allowed by an Actions policy (owner, 2026-12-03)
+#
+# GitHub blocks `pull_request_target` in affected public repositories, this
+# one included, unless an Actions policy allows it. This file is one of the
+# paths in the repository policy *Allow pull_request_target for gate
+# workflows* (Settings -> Actions -> Policies). Renaming this file, adding
+# another `pull_request_target` workflow, or adding a trigger event here needs
+# the owner to update that policy. Without it the run ends `startup_failure`
+# with no jobs and reports no check. See
+# docs/contributing/autonomous-pr-loop.md, One-time GitHub setup.
+
 on:
   pull_request_target:
     types: [opened, synchronize, reopened]

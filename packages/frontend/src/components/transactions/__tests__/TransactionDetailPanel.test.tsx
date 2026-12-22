@@ -105,6 +105,15 @@ const KINDS = {
     paymentFlowStatus: 'needs_attention',
     paymentAttentionReason: 'merchant_retry_rejected_after_payment',
   }),
+  // #5199: the merchant took the payment and its call failed.
+  callFailed: tx({
+    ...x402Base,
+    // Nothing was delivered, so there is no delivery reference to show.
+    deliveryReference: null,
+    settlementTxHash: null,
+    paymentFlowStatus: 'needs_attention',
+    paymentAttentionReason: 'merchant_call_failed_after_settlement',
+  }),
   onChainFailed: tx({ initiatedBy: 'human', isError: true }),
   contactSend: tx({ initiatedBy: 'human' }),
   deposit: tx({ direction: 'in', from: SENDER, to: ACCOUNT }),
@@ -279,6 +288,20 @@ describe('TransactionDetailPanel — structure per kind', () => {
         'A payment was funded on-chain but didn’t reach the merchant, leaving money in your agent’s wallet.',
       ),
     ).toBeInTheDocument()
+    expect(within(header()).getByRole('link', { name: 'Open agent' })).toHaveAttribute('href', '/agents/agent-1')
+  })
+
+  it('#5199 the merchant took the payment and its call failed: its own sentence, never the stranded-funds one', () => {
+    renderPanel(KINDS.callFailed)
+    expect(within(header()).getByText('Needs attention')).toBeInTheDocument()
+    expect(
+      within(header()).getByText(
+        'This payment reached the merchant, but the merchant’s call failed and nothing was delivered. The money is with the merchant, so ask them for the call or a refund.',
+      ),
+    ).toBeInTheDocument()
+    // The money is not in the agent's wallet, and the panel must not say it is.
+    expect(within(header()).queryByText(/in your agent’s wallet/)).toBeNull()
+    expect(within(header()).queryByText('This payment needs your attention.')).toBeNull()
     expect(within(header()).getByRole('link', { name: 'Open agent' })).toHaveAttribute('href', '/agents/agent-1')
   })
 
@@ -488,6 +511,7 @@ describe('TransactionDetailPanel — every field is still reachable', () => {
     x402LegacyProof: ['Network', 'Payment ID', 'Settlement method', 'Delivered', 'Merchant address', 'Your account', 'Token contract', 'Transaction', 'Settlement transaction'],
     x402Unrecorded: ['Network', 'Payment ID', 'Settlement method', 'Delivered', 'Merchant address', 'Your account', 'Token contract', 'Transaction'],
     needsAttention: ['Network', 'Payment ID', 'Settlement method', 'Delivered', 'Merchant address', 'Your account', 'Token contract', 'Transaction'],
+    callFailed: ['Network', 'Payment ID', 'Settlement method', 'Merchant address', 'Your account', 'Token contract', 'Transaction'],
     onChainFailed: ['Network', 'To address', 'Your account', 'Token contract', 'Transaction'],
     contactSend: ['Network', 'To address', 'Your account', 'Token contract', 'Transaction'],
     deposit: ['Network', 'From address', 'Your account', 'Token contract', 'Transaction'],

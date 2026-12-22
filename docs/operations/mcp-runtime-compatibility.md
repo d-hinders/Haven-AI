@@ -6,6 +6,7 @@ covers:
   - packages/mcp/**
   - packages/connect/**
   - packages/signer/**
+  - packages/sdk/src/siwx.ts
   - packages/mcp-server/src/tools.ts
   - packages/mcp-server/src/connector-channel.ts
   - packages/backend/src/__tests__/connector-upgrade-command-parity.test.ts
@@ -23,6 +24,7 @@ covers:
   - packages/sdk/src/account-reads.ts
   - packages/sdk/src/agent-guidance.ts
   - packages/sdk/src/client.ts
+  - packages/sdk/src/x402-chain.ts
   - packages/sdk/src/node-version.ts
   - packages/sdk/src/connector-channel.ts
   - packages/sdk/src/mcp-merchant-transport.ts
@@ -87,8 +89,232 @@ covers:
   - scripts/ci/check-stale-client-compat.mjs
   - packages/mcp-server/src/next-arguments-corpus.json
   - packages/mcp-server/src/tool-contract-snapshot.test.ts
-last-verified: "2026-11-26"
+last-verified: "2026-12-21"
 ---
+
+> **Contract change (#5256, 2026-12-22): a merchant's example body is marked,
+> and the local runtime quotes a plain-HTTP row before paying.**
+> `haven_discover_tools` (both runtimes) and the hosted `CATALOG_ENTRY_UNUSABLE`
+> refusal for a plain-HTTP row gain an optional `example_arguments`, the names
+> of the arguments whose values are the merchant's example. It is `["body"]`
+> for a row with an example body and absent for every other row. It sits beside
+> `suggested_arguments` / `next_arguments`, so those are still accepted by the
+> named tool as they are. The local hint for a plain-HTTP row names
+> `haven_quote_x402` instead of `haven_pay_x402`, with the same arguments; the
+> pay tool itself is unchanged. The `haven_discover_tools` description gains the
+> exception to "VERBATIM" (`tools-list.snapshot.json`,
+> `local-tool-contract.golden.json`, `description-size.test.ts` round 39 and the
+> parity manifest move for it), so the hosted contract fingerprint moves. Both
+> servers' `instructions` state the same rule, and the local ones send a
+> plain-HTTP catalogue entry through the quote. No
+> tool, input schema, strict-input entry, `next-arguments-corpus.json` row,
+> expected-context version or consent hash changes.
+> Skew: the hosted server has it when it deploys. An installed local runtime
+> keeps the old hint, with no marker, until a release. An older client that does
+> not know the field sees one more key and nothing else.
+> `last-verified` is not re-stamped: this block is the scope.
+>
+> **Contract change (#5252, 2026-12-22): the catalogue refusal for a
+> plain-HTTP row hands off the whole declared call.**
+> `packages/mcp-server/src/tools/**` is on this contract's cover list.
+> `haven_quote_catalog_purchase` and `haven_prepare_catalog_purchase` still
+> refuse such a row with `CATALOG_ENTRY_UNUSABLE` and `next_tool`
+> `haven_quote_x402`; `next_arguments` was `{ url }` and is now the call the
+> discovery hint gives for the row: `url`, `method` when the row declares one,
+> and `headers` with `body` when it has an example body. A row that declares
+> neither still gets `{ url }`. `next-arguments-corpus.json` gains one row for
+> the new fixture site; its fields are ones `haven_quote_x402` already
+> accepts. `tools-list.snapshot.json`, the strict-input list, the
+> expected-context version and the consent hash are unchanged. The bundled
+> skill's catalogue step says the same, and reaches installed clients with the
+> next release; the older text ("the entry's resource URL as `url`") tells the
+> agent to act on `next_arguments` first, so it is incomplete, not harmful.
+> `last-verified` is not re-stamped: this block is the scope.
+
+> **Contract change (#5241, 2026-12-21): an `accepted` outcome whose answer
+> is not a delivery is refused.** `packages/sdk/src/merchant-completion.ts`
+> and `packages/mcp-server/src/tools/**` are on this contract's cover list.
+>
+> **The hosted tool.** `haven_report_x402_outcome` with `outcome: "accepted"`
+> is refused, before anything is read or written and with its folded evidence
+> not posted, when `merchant_body` or `merchant_response` is a merchant kit
+> answer about a settled payment that is not a delivery: one of the eight
+> failed-call answers with a well-formed `payment.tx_hash`,
+> `payment_in_flight`, `payment_used_for_other_product`, or a settled wrapper
+> under an unknown, non-empty `error` with a well-formed `payment.tx_hash`. Two new refusal codes, both 400, both saying
+> nothing was recorded and not to sweep or pay again:
+> `ACCEPTED_OUTCOME_IS_CALL_FAILED` (a failed call that the `call_failed`
+> report would record as it stands: `next_tool` is `haven_report_x402_outcome`,
+> `next_arguments` the same call with `outcome: "call_failed"`, the answer as
+> `merchant_body`, `settlement_tx_hash` / `payment_response` as sent and
+> `payment_header`) and `ACCEPTED_OUTCOME_NOT_A_DELIVERY` (anything else:
+> `haven_get_payment_status`). `payment_already_delivered`, a known code with
+> a missing or malformed hash, a plain 2xx body and no body at all are
+> answered as before. No tool, argument, schema or description changes:
+> `tools-list.snapshot.json` is unchanged; `next-arguments-corpus.json` gains
+> one row per refusal. The strict-input list, the expected-context version and
+> the consent hash are unchanged. `check-stale-client-compat` flags the new
+> `call_failed` handback against `origin/main` until promotion; that is
+> expected: `origin/main` does not have the `call_failed` value yet, and the
+> value and this handback ship in the same promotion.
+>
+> **The local runtime and any SDK caller.** `reportX402MerchantOutcome` throws
+> `HavenApiError` 400 with body `{ error_code: 'merchant_answer_not_a_delivery',
+> merchant_answer, call_failed }` for such a report, before any request. The
+> local runtime's own paid requests are unchanged. Local SDKs published before
+> #5199 still record the kit's failed answer as accepted on their own path;
+> only an SDK release changes that.
+>
+> **The backend.** `POST /machine-payments/evidence` refuses a
+> `merchantResponse` that is such an answer, with `merchantStatus` 200 or
+> absent: 400 `error_code: merchant_answer_not_a_delivery`, before the payment
+> is read, so nothing is written and no erc7710 intent is confirmed. Every
+> other attach is unchanged. `last-verified` is not re-stamped: this block is
+> the scope.
+
+> **Contract change (#5199 step 2, 2026-12-21): the SDK presents a settled
+> payment again, and the sign-in composer moves to the SDK.**
+> `packages/signer/**`, `packages/mcp-server/src/tools/**` and `packages/mcp/**`
+> (through the SDK it runs) are on this contract's cover list.
+>
+> **The signer.** `packages/signer/src/siwx.ts` no longer holds the challenge
+> validator and the message composer: they moved, unchanged, to
+> `packages/sdk/src/siwx.ts`, and the signer re-exports them and rethrows a
+> refusal as its own `HavenSiwxRefusedError` with the same message.
+> `haven_sign_siwx` behaves as before: same input, same refusals and code,
+> same composed bytes, same audit entry. Its description, the strict-input
+> list, the expected-context versions and the consent hash are unchanged. The
+> signer's suite passes without an edit.
+>
+> **The local runtime and any SDK caller that holds the payer's key.** A paid
+> request that is answered "the payment settled and the call was not
+> delivered" is now followed, in the same call, by at most two retries: the
+> same request with the same payment header and a `SIGN-IN-WITH-X` proof over
+> the answer's challenge. The SDK signs that proof itself, with the delegate
+> key, for the https URL it just paid and for no other origin. This is a
+> signature the SDK did not make before. It moves no money, and no new consent
+> is asked (owner decision 2 on #5199). Two gates stand before it: Haven must
+> have recorded the failed call, which needs a settlement it verified; and the
+> challenge must have the shape a merchant kit proxy issues (six fields and
+> the chain, a `domain` equal to the host just paid and a `uri` equal to its
+> origin and path, a nonce of 16 to 64 lower-case hex digits, plain UTC
+> timestamps). The tools return what they
+> returned: the merchant's answer, which is now the delivered one when a retry
+> delivers and otherwise the same 200 as before. A retry's own answer is never
+> returned, so a paid request never comes back as a refusal because of a
+> retry. Such a call can take longer: up to two more requests to the merchant,
+> and a wait of at most 15 seconds before each when the merchant is at
+> capacity, so up to 30 seconds, on top of the settlement report's own retries
+> of about 7 seconds.
+>
+> **The hosted tools.** No tool, argument or schema changes. The answer of a
+> recorded `call_failed` outcome gains guidance in its `reason`: sign the
+> challenge with `haven_sign_siwx`, send the same request again with the same
+> payment header, at most twice and only to that URL, and report `accepted` if
+> it delivers. `tools-list.snapshot.json` and `next-arguments-corpus.json` are
+> unchanged. The skill text carries the same guidance.
+>
+> **The backend.** A merchant response recorded for a payment now closes an
+> open `merchant_call_failed_after_settlement` event on it, so the status
+> answer of such a payment goes back to the plain confirmed one, with
+> `delivered`. `last-verified` is not re-stamped: this block is the scope.
+
+> **Contract change (#5199, 2026-12-21): `haven_report_x402_outcome` gains the
+> outcome `call_failed`.** `packages/mcp-server/src/tools/**` and
+> `packages/backend/src/modules/payments/agent-payment-status.ts` are on this
+> contract's cover list.
+>
+> **The hosted tool.** `outcome` accepts a third value, `call_failed`, for a
+> merchant answer of 200 whose body says the payment settled and the call was
+> not delivered. `merchant_body` must be that body, or the call is refused
+> before any write. The folded evidence fields (`payment_response`,
+> `settlement_tx_hash`, `payment_header`) are verified and recorded FIRST on
+> this outcome, then the event is reported; on `accepted` the order is
+> unchanged. The answer carries `merchant_call_failed` (the merchant's code,
+> from a closed set), names no tool, and answers next action
+> `stop_and_tell_user`, whatever the status re-read says. The answer is
+> classified before anything is posted, with the evidence's hash: a body that
+> names another transaction is refused too. The evidence is not posted when
+> its hash is the payment's own funding transaction, since that post records a
+> merchant response. Haven's 409 `merchant_settlement_not_verified` becomes the
+> typed refusal `CALL_FAILED_SETTLEMENT_NOT_VERIFIED`, whose message says which
+> of four things happened (no evidence, not visible yet, no `payment_header`,
+> evidence Haven refused, with its reason) and which names
+> `haven_get_payment_status`.
+> `tools-list.snapshot.json` changes: the enum and the description
+> (description budget round 38). `next-arguments-corpus.json` gains one row,
+> for that refusal. No tool is added, no argument is added or renamed, and the
+> strict-input list, the expected-context version and the consent hash are
+> unchanged. A client holding the older tool list never sends the new value,
+> and nothing it sends is answered differently.
+>
+> **Two limits on erc7710.** A `call_failed` report for an erc7710 payment
+> that is not confirmed yet is refused with the SDK's own "no confirmed
+> funding transaction" error and names no tool: the evidence tool the other
+> outcomes are sent to would confirm the payment and record a merchant
+> response, after which a failed call cannot be recorded. And the merchant kit
+> does not speak erc7710, so this path is reachable only with another merchant
+> that answers in the kit's shape.
+>
+> **The local runtime.** `haven_pay_x402`, `haven_pay_x402_quote` and
+> `haven_resume_x402_payment` return the merchant's answer as before. What
+> changes is what the SDK under them writes to Haven for such an answer: the
+> settlement hash and the event, in place of an accepted delivery.
+>
+> **The status answer.** For a payment carrying the event, the `message` now
+> has two wordings. When Haven knows of the settlement it says so as its own
+> fact, says the failed call is the merchant's answer as the agent reported it,
+> and says there is nothing to sweep. Otherwise it is the wording of the block
+> below. The backend now refuses the event unless it knows of the settlement,
+> so the first wording is the one a reported event gets. `last-verified` is not
+> re-stamped: this block is the scope.
+
+> **Contract change (#5199, 2026-12-20): a payment status answer for a payment
+> the merchant took and whose call failed.**
+> `packages/backend/src/modules/payments/agent-payment-status.ts` is on this
+> contract's cover list.
+>
+> A confirmed x402 payment that carries an open
+> `merchant_call_failed_after_settlement` reconciliation event now answers
+> next action `stop_and_tell_user`, with the phase the plain mapping gives a
+> confirmed payment (`payment_confirmed`), no `delivered` field, and a
+> `message` that says the merchant answered that it took the payment and its
+> call failed, that Haven has not verified this, and not to pay again. No such
+> event existed before, so no payment changes its answer today. What the new
+> answer prevents: an EIP-3009 payment with no verified merchant settlement and
+> no recorded merchant response answers `funded_but_unsettled` /
+> `retry_original_x402_request` once the merchant-report grace window has
+> passed, which re-signs a fresh authorization; with this event open it does
+> not. The stranded-funds answer (`sweep_stranded_funds`) comes first when its
+> own event is open on the same payment and no verified merchant settlement
+> outranks it.
+>
+> The same predicate gates `GET /x402/:id/sign-context`
+> (`modules/x402/sign-context.ts`), so that route now refuses a re-sign for
+> such a payment. That is a restriction on a signing read, and it is intended.
+> It is tested at the predicate, not through the route.
+>
+> No wire value is added: the phase, the next action and the `message` field
+> all exist. No tool name, argument, input schema, strict-input list,
+> expected-context version, consent hash, `tools-list.snapshot.json` entry or
+> `next-arguments-corpus.json` row changes. No runtime writes the event yet
+> (the SDK and the agent tools follow under #5199), so no deployed runtime
+> meets this answer until then. `last-verified` is not re-stamped: this block
+> is the scope.
+
+> **No contract change (#5109, 2026-11-30): the runbook sends every passkey
+> step to the user's default browser.** `packages/sdk/src/agent-guidance.ts` is
+> on this contract's cover list. § The sequence gains one rule — never do a
+> passkey step in your own or an embedded browser; open the link in the user's
+> default browser (`open "<url>"`, `xdg-open "<url>"`, `start "" "<url>"`,
+> quoted because the signup link carries `&`) when you have a shell on their
+> machine, otherwise send the link — and § If you cannot open a browser now says
+> it is for an agent with no browser at all, so it no longer reads as permission
+> for one that has a browser. No tool name, argument, input schema, strict-input
+> list, expected-context version, consent hash, `tools-list.snapshot.json` entry
+> or `next-arguments-corpus.json` row changes: the runbook is prose, and no
+> command, flag, runtime-detection rule or upgrade hint moves. `last-verified`
+> is not re-stamped: this block is the scope.
 
 > **Contract change (#4808, 2026-11-11): the local MCP's settlement-evidence
 > message.** `packages/mcp/src/tools.ts` is on this contract's cover list.
@@ -608,7 +834,7 @@ last-verified: "2026-11-26"
 > - **Hosted delivery picks this up on deploy.**
 > - **Local MCP users need an `@haven_ai/mcp` release** and **connect users an
 >   `@haven_ai/connect` release** — both pin `@haven_ai/sdk` exactly
->   (`packages/mcp/package.json:57`, `packages/connect/package.json:58`), so
+>   (`packages/mcp/package.json:58`, `packages/connect/package.json:58`), so
 >   upgrading the SDK alone does nothing for them.
 > - **An already installed `SKILL.md` stays stale until reinstalled** (the
 >   skill's plain-HTTP settlement guidance now points at
@@ -783,6 +1009,42 @@ will actually select for THIS account, computed by the identical selector,
 versus `accepted_scheme` which only ever describes the merchant's offer. All
 three now go through the same `settlementPredictionFields` support helper, so
 none can disagree with the others on an identical accepts[]/agent pair.
+Since #5205 the "agent" half of that pair includes the agent's chain. A 402
+can offer more than one network, and the six **hosted** quote and pay tools
+(`haven_quote_x402`, `haven_pay_x402_quote`, `haven_quote_mcp_tool`,
+`haven_quote_catalog_purchase`, `haven_pay_mcp_tool`,
+`haven_prepare_catalog_purchase`) narrow `accepts[]` to the agent's chain
+before anything is selected, capped, pre-checked, stored or sent. Additive
+shape: two new failure `code`s on the standard envelope,
+`X402_NO_OPTION_ON_AGENT_CHAIN` (400, `stop_and_tell_user`, no next tool) and
+`X402_AGENT_CHAIN_UNKNOWN` (503, one retry of the same call: the agent read
+failed and the challenge spans two payable chains). `haven_quote_x402` answers
+both as a quote stop instead (`safe_to_continue: false`, no next tool, no
+prefilled cap), with the code in a new `quote_stop_cause` field and no
+`payment_required`. When the agent was read, the challenge sent to
+`POST /x402` and stored with a hosted payment carries only entries on the
+agent's chain; when the read failed and the merchant's payable entries are all
+on one chain, it is passed on unchanged, as before. No tool argument changed, no capability
+handshake, and the Supported Runtime Manifest table is untouched. A signer
+from before #5205 builds the right header for a hosted payment because its
+positional selection lands on the agent-chain entry of the stored challenge; a signer with #5205 also selects the entry on the
+funded network itself.
+
+Since #5207 there is no local skew left on this rule. The published local
+`@haven_ai/mcp` tools and the SDK client's own pay methods (`fetch`,
+`payX402Quote`, `authorizeX402`, `createX402Intent`, `prepareX402Erc7710`,
+`settleX402Erc7710`, `resumeAuthorizedX402`, `resumeX402Payment`) narrow the
+same way, and the decision — the narrowing helpers, the two refusal codes and
+the refusal text — lives once in `packages/sdk/src/x402-chain.ts`, which all
+three surfaces import; the hosted `cap-price.ts` functions are thin wrappers
+that re-shape the typed refusal into a `HostedToolError`. The local
+`haven_quote_x402` answers the two codes on the standard envelope rather than
+as a quote stop, and reads the agent for the chain decision only when the
+challenge spans more than one payable chain (a single-network challenge makes
+no read, exactly as before). A resume narrows by the FUNDED payment's chain,
+never by an agent read: the money has already moved, so the payment's own
+`chainId` is the only authority on which entry its header may be built from.
+
 Another deliberate local/hosted skew, same shape as the one above: this is
 response shaping specific to the hosted capability modules
 (`buildMcpToolQuoteResponse`, and the hosted `haven_quote_x402` handler
@@ -799,6 +1061,16 @@ argument, ordering or existing field changed. The local surface gets them only
 from an SDK that carries the helper (published `@haven_ai/mcp` pins its SDK
 exactly, so after a release). The description gains one guidance sentence;
 `description-size.test.ts` was re-derived for it (round 26).
+
+As of #5249, the hint `haven_discover_tools` gives for a plain-HTTP row carries
+the whole call on both surfaces: `url`, `method` when the row declares one, and
+for a row with an example body the `body` (a JSON string) with `headers: {
+"Content-Type": "application/json" }`. The hosted hint (`haven_quote_x402`)
+carried `method` and `body` since #3769 and gains the header; the local hint
+(`haven_pay_x402`, until #5256) was the `url` alone. No tool, argument or description moved.
+Skew: the hosted server has it as soon as it deploys; a published local runtime
+keeps suggesting the `url` alone until a release, so on it a POST listing is
+still called with GET unless the agent adds the method, body and header itself.
 
 One **deliberate local/hosted skew**, recorded because this table exists to
 catch exactly that: the **local stdio** `haven_quote_x402` returns the SDK's
@@ -889,15 +1161,15 @@ doc that carries an argument rather than a number.
 | Component | Supported version |
 | --- | --- |
 | Node.js | >= 22.0.0 (`engines` floor; repo development and CI pin LTS 24 via `.nvmrc`) |
-| `@haven_ai/connect` | `0.15.0-alpha.0` |
-| `@haven_ai/mcp` | `0.15.0-alpha.0` |
-| `@haven_ai/sdk` | `0.15.0-alpha.0` |
-| `@haven_ai/signer` | `0.15.0-alpha.0` |
+| `@haven_ai/connect` | `0.16.0-alpha.0` |
+| `@haven_ai/mcp` | `0.16.0-alpha.0` |
+| `@haven_ai/sdk` | `0.16.0-alpha.0` |
+| `@haven_ai/signer` | `0.16.0-alpha.0` |
 | Codex Desktop / Codex CLI | local stdio MCP via `~/.codex/config.toml` |
 | Claude Code | local stdio MCP via `claude mcp add-json --scope user` |
 
-**This table describes the PRODUCTION channel — the `alpha` and `latest`
-dist-tags — and only that.** Since [#2421](https://github.com/d-hinders/Haven-AI/issues/2421) a push
+**This table describes the PRODUCTION channel — the `latest` dist-tag — and
+only that.** Since [#2421](https://github.com/d-hinders/Haven-AI/issues/2421) a push
 to `dev` also publishes a snapshot of all five packages under the **`dev`**
 dist-tag at `0.0.0-dev.<YYYYMMDDHHMM>.<shortsha>`, so `npx @haven_ai/connect@dev`
 installs a different set of versions from the ones above. That is not drift and
@@ -913,7 +1185,7 @@ this table is not stale when it happens:
   constant together. `npx @haven_ai/connect@dev --version` prints the snapshot
   version, and the signer and SDK it installs carry it too.
 - `0.0.0-` sorts below every real version, and the two channels cannot cross:
-  a snapshot can reach neither `alpha` nor `latest`, and the `main` path
+  a snapshot cannot reach `latest`, and the `main` path
   refuses a `0.0.0-dev.*` version outright. The enforcement points are named in
   the header comment of `.github/workflows/publish.yml`.
 
@@ -941,37 +1213,34 @@ choose `npm publish --tag`:
 
 | version | channel |
 | --- | --- |
-| `0.1.34-alpha.0` | `alpha` |
+| `0.15.0-alpha.0` | `latest` |
 | `0.0.0-dev.<ts>.<sha>` | `dev` |
-| `0.2.0` | `latest` |
+| `0.16.0` | `latest` |
 
-Read as one sentence: a prerelease publishes under its own prerelease label, a
-stable version under `latest`.
+Read as one sentence: a dev-channel snapshot publishes under `dev`, and every
+production version — prerelease or stable — publishes under `latest`.
 
-**That is the `--tag` this table is about, and #2536 did not change it.** What
-#2536 added is a SECOND tag move afterwards: a prod-channel prerelease also
-gets `latest` pointed at it, so a bare `npm install` / `npx` — which resolves
-`latest` and never the highest version number — stops serving a build from
-months ago. The prerelease tag stays, so `@alpha` still resolves, and
-`HAVEN_CONNECTOR_CHANNEL` (the tag the packages tell a user to re-run) is
-derived from `--tag` and is therefore untouched. The table above remains the
-rule for `npm publish --tag`; it is not the whole set of tags a released
-version ends up carrying.
+**That is the whole rule since #5138, and it is one tag per version.** Until
+#5138 a prerelease published under its own label (`alpha`) and a SECOND tag move
+afterwards pointed `latest` at it, so a bare `npm install` / `npx` — which
+resolves `latest` and never the highest version number — stopped serving a build
+from months ago. The second move needed a long-lived npm token, because OIDC
+authorises `npm publish` and nothing else; npm revokes bypass-2FA granular tokens
+in January 2027, so the durable answer was to stop needing two tags. Every
+production version now publishes straight to `latest`, `HAVEN_CONNECTOR_CHANNEL`
+(the tag the packages tell a user to re-run) is derived from the same rule, and
+there is no second mutation, no second job and no token.
 
-**That second move did not actually work until #2647, and it now lives in a
-different job.** #2536 put `npm dist-tag add` inside the publish job, which
-authenticates by npm Trusted Publishing (OIDC) — a credential that authorises
-`npm publish` and nothing else. The 0.1.35-alpha.0 release was the first
-promotion to execute it: all five packages published under `alpha`, and all
-five tag moves failed E401, leaving `latest` on `0.1.34-alpha.0`. The repair
-moves the tag mutation into a separate `main`-only `promote-tags` job holding a
-long-lived granular token, scoped by the `npm-production-tags` GitHub
-Environment. Two consequences for a reader of this table: the `--tag` rule
-above is still exactly as stated and still runs on the OIDC credential, and a
-promotion can now be **half green** — packages published, `latest` not moved —
-which reads as a failed `promote-tags` job rather than a failed publish. The
-token expires 2026-12-06 and npm offers no non-expiring option, so that is a
-dated maintenance obligation, not a solved problem.
+**The road there is worth knowing, because two earlier mechanisms failed.** #2536
+put `npm dist-tag add` inside the publish job, which authenticates by npm Trusted
+Publishing (OIDC) — a credential that authorises `npm publish` and nothing else.
+The 0.1.35-alpha.0 release was the first promotion to execute it: all five
+packages published under `alpha`, and all five tag moves failed E401, leaving
+`latest` on `0.1.34-alpha.0`. #2647 then moved the mutation into a separate
+`main`-only job holding a long-lived granular token, scoped by a GitHub
+Environment — which worked, but left a credential with an expiry and a promotion
+that could be **half green** (packages published, `latest` not moved). #5138
+removed both by publishing under `latest` directly.
 
 Two guards keep the `--tag` halves honest, and they
 fail differently. `scripts/release-bump.test.mjs` **executes** the workflow's
@@ -1338,7 +1607,7 @@ the time; three since #3689, which added the user-chosen `--name`/`--replace`
 re-run after a `wiring_collision`).
 
 **OpenClaw needed a published connector, and now has one.** The `openclaw`
-alias lives in `runtime-registry.ts`, and `npx @haven_ai/connect@alpha`
+alias lives in `runtime-registry.ts`, and `npx @haven_ai/connect@latest`
 resolves to whatever is on npm — so the alias shipped only with release
 `0.1.29-alpha.0`. Note what that required: a Railway/Vercel deploy is NOT
 enough, because `publish.yml` skips any version already on npm, so an alias
@@ -2071,22 +2340,22 @@ applies identically to its 3009 shape (the erc7710 shape carries no
 `signer_compatibility`, like `haven_pay_mcp_tool`'s — the signer's own
 signing-time refusal is the guard there, as everywhere).
 
-**The `@alpha` in that remediation is the PRODUCTION channel, and since #2422 it
+**The `@latest` in that remediation is the PRODUCTION channel, and since #2422 it
 is not universal (epic #2420).** The backend now derives the connector it hands
-out from `HAVEN_CONNECTOR_CHANNEL` (default `alpha`; setting it on the shared dev
+out from `HAVEN_CONNECTOR_CHANNEL` (default `latest`; setting it on the shared dev
 environment is an owner step whose ordering and verification are in
 [`package-dev-channel.md`](package-dev-channel.md) § *Operator checklist* — this
 doc records neither that it has been done nor that it has not), so on a
 non-production deployment the correct rerun
 names that backend's own channel — its setup response reports it in
-`connector_package`. The strings above are unchanged and still say `@alpha`,
+`connector_package`. The strings above are unchanged and still say `@latest`,
 because they are baked into `packages/sdk` and `packages/signer` at build time
-and this repository's production release channel really is `alpha`.
+and this repository's production release channel really is `latest`.
 
 **#2423 has since landed, and it did NOT make those hints environment-derived** —
 a published tarball cannot read a deployment's environment. It made them derive
 from a build-time constant that mirrors the npm dist-tag the build was published
-under, so an `alpha` build still says `@alpha` (byte-identically to the strings
+under, so a `latest` build still says `@latest` (byte-identically to the strings
 above) and a build published on another channel says that channel. See
 *The connector channel is a fifth bump-managed constant* earlier in this
 document for the mechanism. The runtime-environment half applies only to the two
@@ -2177,6 +2446,31 @@ These are hosted surface changes. The local runtime has no twins: its `haven_sub
   - The skill text splits the post-retry step by scheme.
   - An older skill still teaches `haven_report_x402_outcome` on erc7710; that call now gets a refusal that names the right tool.
 
+### A merchant kit check refusal is reported as `MERCHANT_CHECK_REFUSED` (#5198)
+
+Hosted and local behaviour, plus one additive failure code. A merchant kit proxy (`packages/paywall-proxy`) whose product declares a pre-payment check (#5184) answers `400 { error: 'sell_check_refused', code }`, with `code` one of `not_found`, `not_allowed` or `unavailable`. Haven's buyer tools now report it as itself:
+
+- **Before any payment.** `haven_quote_x402` and `haven_pay_x402_quote` (request mode, its own unpaid request) answer `MERCHANT_CHECK_REFUSED`, status 400, `next_action: stop_and_tell_user`, no tool named. The message carries the merchant's code and says the call created no payment and funded nothing. `unavailable` reads as "try again later" and sets `retry_with_new_quote: true`; `not_found` and `not_allowed` read as final for this target and do not set it. Before this the quote answered `API_ERROR` and the pay tool `X402_PROBE_NOT_PAYMENT_REQUIRED`, whose message told the agent to check the url, method, headers and body.
+- **The paid request, hosted.** `haven_report_x402_outcome` with `outcome: rejected` and the merchant's body is still a success payload: its `reason` now leads with the merchant's code and "A merchant kit answers this before it verifies or settles a payment; Haven has not verified that.", followed by the reason it had before, unchanged. The next step and `merchant_reported_error` (the body's `error`, here `sell_check_refused`, since #4552) are unchanged.
+- **The paid request, local.** The SDK's own paid retry (`@haven_ai/mcp`'s `haven_pay_x402`) raises the existing after-funding refusal; its message names the code with the same sentence, and its body carries `merchant_check_refusal` beside the captured merchant answer (`merchant_body`), which that refusal has always carried.
+- **Local runtime, before payment.** `@haven_ai/mcp`'s `haven_quote_x402` and `haven_pay_x402` answer the same code with the same sentence on the unpaid request; the decision and the wording are the SDK's, shared by both runtimes. For `haven_pay_x402` this turns what was a success payload holding the merchant's HTTP 400 into a failure.
+- **Not reported as a refusal:** the `429 rate_limited` of a used-up check allowance, an unknown `code`, the same body under another status, and any other 4xx. Each keeps its previous answer.
+- **What Haven writes is built from the code alone.** The `message` of the pre-payment answers and the sentence added to the report's `reason` and to the after-funding message take one of three codes and nothing else from the merchant's body; the pre-payment answers return no other part of it. On the report path the body is relayed by the agent and is untrusted.
+- **Skew:**
+  - `MERCHANT_CHECK_REFUSED` is a new value of the published failure-code enum (`AGENT_PAYMENT_FAILURE_CODE_VALUES`, `x-enumDescriptions`). No tool, input schema or consent-hash change.
+  - An older hosted server or local runtime keeps the previous answers above; nothing breaks, the agent is told less.
+  - A client that validates `code` against an older copy of the enum sees an unknown value. The envelope's `message`, `next_action` and `next_tool_omitted_reason` carry everything needed to act without it.
+  - An older skill text has no entry for the code; the message says what to do.
+  - It ships in the release after 0.15.0-alpha.0.
+
+### The plain-HTTP quote reports the merchant's `merchant_not_ready` 503 as `MERCHANT_NOT_READY` (#5174)
+
+Hosted behaviour, refusals only. `haven_quote_x402` now maps a merchant's own `503 { error: 'merchant_not_ready', reason_code, retry_after_s }` — the shape the merchant kit (`packages/paywall-proxy`) sends while its upstream refuses the merchant's key, with `reason_code: upstream_auth_refused` or `upstream_payment_required` — to `MERCHANT_NOT_READY`, the code the MCP-merchant path has answered since #2979. The message carries the reason code and the retry hint, `next_action` is `stop_and_tell_user`, `retry_with_new_quote` is `true`, and no payment is created (the quote never reaches `POST /x402`). Before this the same answer was `API_ERROR` / 503 / `retry_with_explicit_context` — "re-call the same tool once" — with the reason code and the retry hint dropped, so an agent re-quoted a merchant that had already said it would refuse again. A 503 that is NOT this shape (a load balancer, an HTML outage page, a non-JSON body) keeps the old answer. The classifier is the same function the MCP path uses (`merchantNotReadyErrorFor`), not a copy. No tool, schema, description or consent-hash change; a client that branched on `API_ERROR` from this tool sees the new code. The request-mode probe of `haven_pay_x402_quote` (`url` instead of `payment_required`) still answers `X402_PROBE_NOT_PAYMENT_REQUIRED` for the same 503 — that path is unchanged.
+
+### `haven_complete_mcp_tool` names the wire header per x402 version (#5096)
+
+Hosted text only. The description's first sentence said the signed payment header goes out under "both x402 wire names", which has not been true for a v2 payload since #2341 and #4754: delivery sends `PAYMENT-SIGNATURE` alone for erc7710 and for x402 v2, and both names only for v1. It now reads "(PAYMENT-SIGNATURE; X-PAYMENT too only for x402 v1)", the wording `haven_pay_x402_quote` already uses. Four words in the same description were dropped ("decomposed", "merchant", "x402" in "On a settled x402 payment", "the") to keep the description budget unchanged. No tool, schema, behaviour or consent-hash change. The contract fingerprint moves, as on any description change, so an agent whose session predates the deploy is told once to reconnect (*Hosted tool lists*, above).
+
 ### A stateless MCP server is payable (#5089)
 
 Hosted behaviour, plus additive SDK surface. `haven_quote_mcp_tool`, `haven_quote_catalog_purchase`, `haven_pay_mcp_tool` and `haven_prepare_catalog_purchase` no longer refuse a merchant whose `initialize` returns a valid JSON-RPC result with no `Mcp-Session-Id`; the unpaid probe and the paid retry of `haven_settle_mcp_tool` / `haven_complete_mcp_tool` to it carry `Accept: application/json, text/event-stream`. A 200 that is not an `initialize` result, a JSON-RPC error and a failed call keep the unchanged refusal ("The merchant did not establish an MCP session before the x402 quote. No payment was created.", 502) and the #1271 discovery retry. SDK: `McpMerchantTransport.handshake()` / `withMcpHeaders()` are new; `initialize()` still answers no session, so the local `fetch()` pays a stateless server as standard x402; it now also sends `notifications/initialized` to it. No tool, schema, description or consent-hash change; no signer change. Detail: `docs/architecture/04-x402-payment-sequence.md`, *Hosted Paid-MCP-Tool Flow*.
@@ -2215,8 +2509,8 @@ moved is the reason and the words:
 - `POST /machine-payments/budget-precheck` and both x402 legs (erc7710 and the
   EIP-3009 funding leg) now answer `delegation_expired` with *"this budget ended
   on `<YYYY-MM-DD>`; ask the owner to set a new one"*
-  (`modules/budget-scope/refusal-body.ts:257-272`,
-  `modules/x402/delegation-authorize.ts:483,699`).
+  (`modules/budget-scope/refusal-body.ts:290-324`,
+  `modules/x402/delegation-authorize.ts:490,721`).
 - The expired-row read is narrow and lives in
   `modules/budget-scope/expired-budget.ts`; it is consulted ONLY on paths that
   were already refusing, never on a live one (#3919).
@@ -2268,7 +2562,7 @@ on the strength of reported client metadata would let a false positive block a
 working payment, which is strictly worse than the reactive state — and the
 signing-time guard above already fails closed, so nothing is unguarded. Both
 surfaces name the same fix (update `@haven_ai/signer`; rerun
-`npx @haven_ai/connect@alpha`), so an agent that meets either says the same
+`npx @haven_ai/connect@latest`), so an agent that meets either says the same
 thing to the user — and since #1309 that is not just true of the prose: the
 quote's `signer_compatibility.fallback` and the signer's own structured
 refusal `fallback` field are the SAME string
@@ -2354,7 +2648,7 @@ code, expected-context version or signing wire format changes. The
 named in the notice are pinned to what `@haven_ai/signer` emits
 (`sign-context.ts`) by a cross-package test
 (`hosted-signer-integration.test.ts`). No gate upgrades existing installs —
-at the time, production ran the signer at `@haven_ai/connect@alpha`'s exact pin
+at the time, production ran the signer at `@haven_ai/connect@latest`'s exact pin
 (`0.4.0-alpha.0`) — which is why the recovery route, not an update prompt, is
 the compatibility story. Merging to `dev` waited for the promotion carrying
 #3271 to publish a connect/signer pair that includes the direct sign-context;
@@ -2848,7 +3142,7 @@ mapper onto the same step is its own change.
   There is no silent npx fallback anymore. The install budget is 10 minutes
   with console heartbeats; on failure, address the cause (network, npm cache)
   and rerun the connector command your backend hands out (its `connector_package`;
-  `@alpha` in production — see the version-skew section above, #2422).
+  `@latest` in production — see the version-skew section above, #2422).
 - **Claude Code does not show Haven:** run `claude mcp get haven` and confirm
   it points at the wrapper path. If `add-json` is unavailable, the connector
   falls back to `claude mcp add --scope user -- <wrapper>`.
@@ -2894,7 +3188,7 @@ mapper onto the same step is its own change.
   Claude Code truncates server instructions at about 2,048 (pinned by the
   hosted server's own tests).
 - **`--doctor` / `--repair` (#1589):** a stuck setup is diagnosable without a
-  hand-built MCP client: `npx @haven_ai/connect@alpha --doctor --runtime
+  hand-built MCP client: `npx @haven_ai/connect@latest --doctor --runtime
   <runtime>` checks config, credentials, the pinned signer runtime, the hosted
   MCP, and runs the live signer handshake (reporting its compat versions),
   printing one repair action per failure and exiting non-zero. `--repair`
@@ -3059,7 +3353,7 @@ mapper onto the same step is its own change.
   the machine that runs it. **Two phases, because the owner's dashboard sits
   between them** — every backend re-key route is owner-authenticated and
   explicitly refuses an agent credential, so the connector never calls them:
-  1. `npx @haven_ai/connect@alpha --rekey [--name <slug>]` reads the stored
+  1. `npx @haven_ai/connect@latest --rekey [--name <slug>]` reads the stored
      credentials, confirms with Haven that this agent is re-keyable (refusing a
      legacy-rail or revoked one the way the backend would), generates a fresh
      keypair **locally**, and prints its public address to paste into the agent

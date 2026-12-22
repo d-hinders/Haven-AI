@@ -18,8 +18,9 @@
  * #3824's `approxAmount`), the caller passes the unsigned magnitude and the
  * currency it is denominated in, and the component formats through
  * `formatFiatDisplay` (`lib/format.ts`: `formatFiat`, plus exactly 4 decimals
- * for a non-zero figure under a cent — "<$0.0001" when even that would show
- * 0.0000; owner decision 2026-10-22, superseding #3897's "<$0.01") — the one
+ * for a non-zero figure under half a cent — "<$0.0001" when even that would
+ * show 0.0000; owner decision 2026-10-22, superseding #3897's "<$0.01"; the
+ * two-or-four rule for a booked figure since #5194) — the one
  * formatter, so a SEK figure on one screen cannot disagree with the same
  * figure on the next. It never converts
  * and never fetches a rate: the sign comes only from `direction` (a negative
@@ -34,13 +35,23 @@
  * callers pass `approx` from the one rule, `shouldMarkApprox` in
  * `@haven_ai/core` (#4165) — never on a list row, never for USDC in USD.
  *
+ * ## `approx` in token mode (#5193)
+ *
+ * A caller that formats the figure itself (the Sales payment panel's
+ * `salesAmountText`) still needs the mark, and it must be a CHILD of the
+ * figure span so it inherits the figure's size and tone — a bare sibling span
+ * renders at the inherited body size in default ink. So `approx` is on both
+ * modes, and the mark is always drawn inside the one span that carries
+ * `SIZE_CLASS[size]` and the tone. The rule is unchanged: the caller passes
+ * `shouldMarkApprox`'s answer, never a raw provenance flag.
+ *
  * Unknown is its own state: `null` (or a non-finite value) renders an em
  * dash in secondary ink — never `0,00 kr`, which would state a valuation
  * where none exists. Existing token-mode callers turned unknown into zero;
  * this mode must not.
  */
 
-import { formatFiatDisplay } from '@/lib/format'
+import { formatFiatDisplay, type FiatDecimals } from '@/lib/format'
 import type { ReactNode } from 'react'
 
 const SIZE_CLASS = {
@@ -64,6 +75,12 @@ interface TokenAmountProps {
    * figures such as budgets and balances.
    */
   direction?: AmountDirection
+  /**
+   * `≈` before the sign, drawn INSIDE the figure span so it inherits the
+   * figure's size and tone (#5193). Pass `shouldMarkApprox`'s answer, never a
+   * raw provenance flag (#4165).
+   */
+  approx?: boolean
   /** Failed transactions render danger — the only red money ever gets. */
   failed?: boolean
   /**
@@ -87,6 +104,14 @@ interface CurrencyAmountProps {
   currency: AmountCurrency
   /** `≈` before the sign — pass `shouldMarkApprox`'s answer, never a raw provenance flag (#4165). */
   approx?: boolean
+  /**
+   * A COLUMN's decimal count (#5194): pass `fiatDecimals` of every value in
+   * the column so the decimal points line up. It can only raise precision —
+   * at 4 this figure prints four decimals; at 2 or absent it decides for
+   * itself, so a figure under half a cent never reads `0.00`. Omit for a
+   * standalone figure or a feed row.
+   */
+  decimals?: FiatDecimals
   direction?: AmountDirection
   failed?: boolean
   size?: keyof typeof SIZE_CLASS
@@ -105,8 +130,13 @@ export function Amount(props: AmountProps) {
   const sign = direction === 'in' ? '+' : direction === 'out' ? '-' : ''
 
   let body: string
-  let approxMark: ReactNode = null
   let unknown = false
+  // #5193: the mark is drawn inside the figure span in BOTH modes, so it
+  // inherits the figure's size and tone. A sibling span would render at the
+  // inherited body size in default ink.
+  const approxMark: ReactNode = props.approx ? (
+    <span title="Converted at today's rate">{'\u2248 '}</span>
+  ) : null
   if ('amount' in props) {
     if (props.amount === null || !Number.isFinite(props.amount)) {
       // Unknown is its own quiet state — secondary ink, no sign, never zero.
@@ -118,12 +148,7 @@ export function Amount(props: AmountProps) {
       // formatted through its absolute value: no double sign. A non-zero
       // figure under a cent reads 4 decimals, "<$0.0001" below 0.00005 —
       // never "$0.00" (owner decision 2026-10-22, superseding #3897).
-      body = formatFiatDisplay(Math.abs(props.amount), props.currency)
-      if (props.approx) {
-        approxMark = (
-          <span title="Converted at today's rate">{'\u2248 '}</span>
-        )
-      }
+      body = formatFiatDisplay(Math.abs(props.amount), props.currency, props.decimals)
     }
   } else {
     body = props.symbol ? `${props.value} ${props.symbol}` : props.value
@@ -133,7 +158,7 @@ export function Amount(props: AmountProps) {
     // #4400: a money figure never wraps, whatever its container — the rule
     // lives here, not in each caller's cell; the layout gives the figure room.
     <span className={`v2-tabular whitespace-nowrap font-semibold ${SIZE_CLASS[size]} ${tone} ${className}`.trim()}>
-      {approxMark}
+      {unknown ? null : approxMark}
       {unknown ? null : sign}
       {body}
     </span>

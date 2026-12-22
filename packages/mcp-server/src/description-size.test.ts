@@ -569,11 +569,29 @@ const PRE_TRIM_BASELINE_BYTES = 30_609
  * the cap is RAISED to the measured value, as rounds 26–36 did for a
  * description an issue requires. No tool was added — 29 holds. Shrink-only
  * from here.
+ *
+ * **Re-derived — round 38, #5199 (2026-12-21).** `haven_report_x402_outcome`
+ * gains a third outcome, `call_failed`: a 200 whose body says the payment
+ * settled and the call was not delivered. Its description gains three lines
+ * saying what such a body looks like, what to pass, that Haven verifies the
+ * settlement first, and that the agent must never sweep for it (the one
+ * action the existing `rejected` text would otherwise suggest). A first draft
+ * at +307 was cut to +279 UTF-8 bytes; 33,374 total; the cap is RAISED to the
+ * measured value, as rounds 26–37 did for a description an issue requires. No
+ * tool was added — 29 holds. Shrink-only from here.
+ *
+ * **Re-derived — round 39, #5256 (2026-12-22).** `haven_discover_tools` told
+ * the agent to send `suggested_arguments` VERBATIM, and for a plain-HTTP row
+ * the body in them is the merchant's example. It gains the exception: the
+ * values named in `example_arguments` are replaced before quoting. +183 UTF-8
+ * bytes; 33,557 total; the cap is RAISED to the measured value, as rounds
+ * 26–38 did for a description an issue requires. No tool was added — 29 holds.
+ * Shrink-only from here.
  */
-const MAX_TOTAL_BYTES = 33_095
-// Mean pin: round 37 (#5035): 33,095 / 29 = 1141.2068…, pinned at the
-// two-decimal ceiling (1141.21). Shrink-only from here.
-const MAX_MEAN_BYTES = 1141.21
+const MAX_TOTAL_BYTES = 33_557
+// Mean pin: round 39 (#5256): 33,557 / 29 = 1157.1379…, pinned at the
+// two-decimal ceiling (1157.14). Shrink-only from here.
+const MAX_MEAN_BYTES = 1157.14
 
 describe('tool description payload (#1591)', () => {
   it(`served descriptions average ≤${MAX_MEAN_BYTES} UTF-8 bytes (pre-trim total was ${PRE_TRIM_BASELINE_BYTES})`, () => {
@@ -584,6 +602,19 @@ describe('tool description payload (#1591)', () => {
     // The same bound stated absolutely against the integer total, so the two
     // can never disagree (and no float rounding can split them).
     expect(total).toBeLessThanOrEqual(MAX_TOTAL_BYTES)
+  })
+
+  it('tells the agent to replace a merchant\'s example before quoting (#5256)', () => {
+    // The snapshots accept any wording; this is the sentence the marker depends on.
+    expect(toolDescriptions.haven_discover_tools).toContain('suggested_arguments VERBATIM')
+    expect(toolDescriptions.haven_discover_tools).toContain(
+      'except values named in example_arguments: those are the merchant\'s example',
+    )
+    expect(toolDescriptions.haven_discover_tools).toContain('put in what the user asked for BEFORE quoting')
+    expect(HOSTED_INSTRUCTIONS.replace(/\s+/g, ' ')).toContain(
+      'When a catalog hint or refusal carries example_arguments, the values it names are the merchant\'s example: ' +
+        'keep the fields and put in what the user asked for BEFORE you quote',
+    )
   })
 
   it('no agent-visible description or instruction contains internal issue archaeology (#N)', () => {

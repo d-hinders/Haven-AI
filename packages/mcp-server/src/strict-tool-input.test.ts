@@ -906,7 +906,7 @@ describe('hosted identity gate — nothing runs before the agent read succeeds',
    * backend, so the copy is the fixture; what matters is that the two differ.
    */
   const AGENT_KEY_DOCS =
-    'Present it as `Authorization: Bearer sk_agent_…` or `X-API-Key`. Run `npx @haven_ai/connect@alpha` to provision one; see /openapi.json.'
+    'Present it as `Authorization: Bearer sk_agent_…` or `X-API-Key`. Run `npx @haven_ai/connect@latest` to provision one; see /openapi.json.'
   const AGENT_MISSING_KEY_BODY = {
     error: 'Missing or invalid API key',
     hint: `This route needs an agent API key, not an owner session. ${AGENT_KEY_DOCS}`,

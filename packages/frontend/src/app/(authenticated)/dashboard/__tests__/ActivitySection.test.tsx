@@ -80,6 +80,26 @@ describe('ActivitySection badges only when something is off (#3897)', () => {
   })
 })
 
+describe('ActivitySection — a feed decides per row (#5194)', () => {
+  it('prints a row under half a cent at four decimals beside a row at two', () => {
+    const { container } = renderSection({
+      activity: [
+        group({ approxAmount: '0.0031', approxCurrency: 'USD' }),
+        group({
+          approxAmount: '12.5000',
+          approxCurrency: 'USD',
+          agentId: 'agent-2',
+          latestAt: new Date(Date.now() - 60_000).toISOString(),
+        }),
+      ],
+    })
+    expect(screen.getByText('-$0.0031')).toBeInTheDocument()
+    // A feed is not a column: the row beside it keeps two decimals.
+    expect(screen.getByText('-$12.50')).toBeInTheDocument()
+    expect(container.textContent).not.toContain('12.5000')
+  })
+})
+
 describe('ActivitySection (#3810)', () => {
   it('renders one "×40" row for a group of 40, titled by the merchant site', () => {
     renderSection({ activity: [group({ count: 40, sumAtomic: '500000000' })] })
@@ -293,8 +313,9 @@ describe('ActivitySection (#3810)', () => {
 
     // Both rows sit under ONE heading — the server already grouped per
     // user-local day, so the client only names the bucket. Anchored so the
-    // amounts ("50 kr") cannot read as a date.
-    const headingPattern = /^(Today|Yesterday|\d{1,2} \w{3})$/
+    // amounts ("50 kr") cannot read as a date. The month is three or four
+    // letters: en-GB prints September as "Sept" (#5222).
+    const headingPattern = /^(Today|Yesterday|\d{1,2} \w{3,4})$/
     expect(screen.getAllByText(headingPattern)).toHaveLength(1)
     expect(screen.getByText('a.example')).toBeInTheDocument()
     expect(screen.getByText('b.example')).toBeInTheDocument()
@@ -435,7 +456,9 @@ describe('the shared day helpers match the dropped local copies (#4225)', () => 
       ],
     })
 
-    const headingPattern = /^(Today|Yesterday|\d{1,2} \w{3})$/
+    // `\w{3,4}`: en-GB prints September as "Sept", so a three-letter month
+    // failed whenever two days ago fell in September (#5222).
+    const headingPattern = /^(Today|Yesterday|\d{1,2} \w{3,4})$/
     const headings = screen.getAllByText(headingPattern)
     expect(headings).toHaveLength(2)
     // First day: plain label — the Activity card's own tinted Card.Header
@@ -456,7 +479,7 @@ describe('the shared day helpers match the dropped local copies (#4225)', () => 
     // With one day, the band is skipped entirely — the Activity card's own
     // tinted Card.Header sits directly above, and the heading keeps the
     // pre-#4225 plain-label styling via band={false}.
-    const heading = screen.getAllByText(/^(Today|Yesterday|\d{1,2} \w{3})$/)
+    const heading = screen.getAllByText(/^(Today|Yesterday|\d{1,2} \w{3,4})$/)
     expect(heading).toHaveLength(1)
     expect(heading[0].tagName).toBe('P')
     expect(heading[0].className).toContain('text-[var(--v2-ink-3)]')

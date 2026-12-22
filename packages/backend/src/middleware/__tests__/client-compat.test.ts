@@ -287,7 +287,7 @@ describe('hint', () => {
     recommended: '0.2.0',
     min_version: null,
     required: false,
-    upgrade_command: 'npm install @haven_ai/sdk@alpha',
+    upgrade_command: 'npm install @haven_ai/sdk@latest',
     notes_url: null,
   }
 
@@ -320,9 +320,9 @@ describe('upgradeCommandFor', () => {
     // install; the doctor works as pasted and prints the targeted repair line.
     expect(upgradeCommandFor('@haven_ai/signer', 'dev')).toBe('npx -y @haven_ai/connect@dev --doctor')
     expect(upgradeCommandFor('@haven_ai/mcp', 'dev')).toBe('npx -y @haven_ai/connect@dev --doctor')
-    expect(upgradeCommandFor('@haven_ai/connect', 'alpha')).toBe('npx -y @haven_ai/connect@alpha --doctor')
-    expect(upgradeCommandFor('@haven_ai/cli', 'alpha')).toBe('npx -y @haven_ai/cli@alpha')
-    expect(upgradeCommandFor('@haven_ai/sdk', 'alpha')).toBe('npm install @haven_ai/sdk@alpha')
+    expect(upgradeCommandFor('@haven_ai/connect', 'latest')).toBe('npx -y @haven_ai/connect@latest --doctor')
+    expect(upgradeCommandFor('@haven_ai/cli', 'latest')).toBe('npx -y @haven_ai/cli@latest')
+    expect(upgradeCommandFor('@haven_ai/sdk', 'latest')).toBe('npm install @haven_ai/sdk@latest')
   })
 })
 
@@ -365,7 +365,7 @@ describe('agentPairSuffix (#3799 — the pair-specific upgrade hint)', () => {
 
   it('clientUpdateHint appends the suffix only onto the connector doctor form', () => {
     const hint = clientUpdateHint({ ...behind, package: '@haven_ai/mcp' }, { mcp_server_name: 'haven-research' })
-    expect(hint.upgrade_command).toBe('npx -y @haven_ai/connect@alpha --doctor --name research')
+    expect(hint.upgrade_command).toBe('npx -y @haven_ai/connect@latest --doctor --name research')
     expect(hint.upgrade_command).not.toMatch(/ --doctor$/)
     // The parity guard lives on core's bare command — the suffix is
     // backend-only, so core and /discovery stay untouched.

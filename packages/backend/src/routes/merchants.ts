@@ -123,9 +123,10 @@ export default async function merchantRoutes(app: FastifyInstance): Promise<void
     const offers: CatalogListingEntry[] = operator.map((row) =>
       serialize(row),
     )
-    // The ingestion half: verified submissions attached to this merchant,
-    // never chain-filtered (routes/catalog.ts says why).
-    const ingestion = await listVerifiedCatalogSubmissionsForMerchant(merchant.id)
+    // The ingestion half: verified submissions attached to this merchant. An
+    // MCP one is never chain-filtered (routes/catalog.ts says why); a
+    // plain-HTTP one is shown on the same chains as the operator half (#5249).
+    const ingestion = await listVerifiedCatalogSubmissionsForMerchant(merchant.id, chainIds)
     offers.push(...ingestion.map(serializeIngestion))
 
     // #3331: where this merchant is paid on each listed chain. Public like

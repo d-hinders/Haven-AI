@@ -47,6 +47,7 @@ import { Amount, type AmountCurrency } from '@/components/haven/Amount'
 import { BudgetMeter, NoticeRow, truncateAddress } from '@/components/haven'
 import { timeAgo, timeUntil } from '@/lib/format'
 import { budgetCaption, budgetPeriodWords, budgetReservedNote, type BudgetCaption } from '@/lib/budget-caption'
+import { budgetFigureAtomic } from '@/lib/budget-figure'
 import type { DashboardAgentStats } from '@/types/dashboard'
 
 interface TokenOption {
@@ -357,6 +358,7 @@ export default function DelegationBudgetCard({
     const t = tokens.find((x) => x.address.toLowerCase() === row.token_address.toLowerCase())
     let amount = ''
     try {
+      // amount-format: grant prefill: the exact budget the owner re-signs, never rounded
       amount = formatUnits(BigInt(row.budget_atomic), t?.decimals ?? 18)
     } catch {
       // A malformed stored amount leaves the field empty rather than
@@ -940,9 +942,12 @@ function SpendingHeading({
 
 /**
  * The Stop confirm's spend phrase, from the row's own formatted values.
- * Known token, listed period: the owner's "1 USDC/day" slash form. Anything
- * else falls back to the row's own label without the slash — "1 USDC every
- * 3600s", or "5 per day" when the token is unknown.
+ * Known token, listed period: the slash form the owner asked for as
+ * "1 USDC/day", which prints `1.00 USDC/day` since #5195 step 1b (the amount
+ * is the row's own string, rounded down at two decimals or four). Anything
+ * else falls back to the row's own label without the slash — "1.00 USDC
+ * every 2 hours", or the raw atomic amount and the period ("5000000 per
+ * day") when the token is unknown.
  */
 function spendPhrase(amount: string | bigint, t: TokenOption | undefined, periodLabel: string): string {
   const noun = t ? periodNounFromLabel(periodLabel) : null
@@ -990,7 +995,7 @@ function ReplacedBudgetNotice({
   const t = tokens.find((x) => x.address.toLowerCase() === budget.token_address.toLowerCase())
   let amount: string
   try {
-    amount = t ? formatUnits(BigInt(budget.budget_atomic), t.decimals) : budget.budget_atomic
+    amount = t ? budgetFigureAtomic('budget', budget.budget_atomic, t.decimals) : budget.budget_atomic
   } catch {
     amount = budget.budget_atomic
   }
@@ -1078,7 +1083,10 @@ function BudgetRow({
   passkeyElsewhere: boolean
 }) {
   const t = tokens.find((x) => x.address.toLowerCase() === budget.token_address.toLowerCase())
-  const amount = t ? formatUnits(BigInt(budget.budget_atomic), t.decimals) : budget.budget_atomic
+  // One string for the row title, the menu's aria-label and the Stop confirm
+  // (owner decision 2026-12-21, #5195: the confirm names the budget exactly as
+  // its row does; the signature carries no amount). Rounded down.
+  const amount = t ? budgetFigureAtomic('budget', budget.budget_atomic, t.decimals) : budget.budget_atomic
   const periodLabel = budgetPeriodWords(budget.period_seconds)
 
   // #3717: Stop ends an irreversible on-chain budget, so it explains itself
@@ -1365,7 +1373,7 @@ function budgetCaptionFor(
  */
 function TaskBudgetRow({ taskBudget, tokens }: { taskBudget: TaskBudget; tokens: TokenOption[] }) {
   const t = tokens.find((x) => x.address.toLowerCase() === taskBudget.token_address.toLowerCase())
-  const max = t ? formatUnits(BigInt(taskBudget.max_atomic), t.decimals) : taskBudget.max_atomic
+  const max = t ? budgetFigureAtomic('budget', taskBudget.max_atomic, t.decimals) : taskBudget.max_atomic
   const parts = [`up to ${max} ${t?.symbol ?? ''}`.trim(), `ends ${timeUntil(taskBudget.expires_at * 1000)}`]
   if (taskBudget.recipient_address) parts.push(`to ${truncateAddress(taskBudget.recipient_address)}`)
   // `density="flush"` (Row.tsx's own #3204 note: an appended padding class
@@ -1394,7 +1402,7 @@ function subBudgetEndText(b: { is_live?: boolean; status: string; expires_at: nu
 function SubBudgetTreeRow({ tree, tokens }: { tree: SubBudgetTree; tokens: TokenOption[] }) {
   const parent = tree.parent_child_sub_budget
   const t = tokens.find((x) => x.address.toLowerCase() === parent.token_address.toLowerCase())
-  const amount = t ? formatUnits(BigInt(parent.period_amount_atomic), t.decimals) : parent.period_amount_atomic
+  const amount = t ? budgetFigureAtomic('budget', parent.period_amount_atomic, t.decimals) : parent.period_amount_atomic
   const parentParts = [
     `${amount} ${t?.symbol ?? ''}`.trim(),
     subBudgetEndText(parent),
@@ -1418,7 +1426,7 @@ function SubBudgetTreeRow({ tree, tokens }: { tree: SubBudgetTree; tokens: Token
 /** One grant to a sub-agent (#3330) — the leaf of a sub-budget tree. */
 function SubBudgetGrantRow({ grant, tokens }: { grant: SubBudgetTree['grants'][number]; tokens: TokenOption[] }) {
   const t = tokens.find((x) => x.address.toLowerCase() === grant.token_address.toLowerCase())
-  const amount = t ? formatUnits(BigInt(grant.period_amount_atomic), t.decimals) : grant.period_amount_atomic
+  const amount = t ? budgetFigureAtomic('budget', grant.period_amount_atomic, t.decimals) : grant.period_amount_atomic
   const parts = [
     `up to ${amount} ${t?.symbol ?? ''}`.trim(),
     subBudgetEndText(grant),
@@ -1444,7 +1452,7 @@ function SubBudgetGrantRow({ grant, tokens }: { grant: SubBudgetTree['grants'][n
  */
 function ReceivedBudgetGrantRow({ grant, tokens }: { grant: ReceivedSubBudgetGrant; tokens: TokenOption[] }) {
   const t = tokens.find((x) => x.address.toLowerCase() === grant.token_address.toLowerCase())
-  const amount = t ? formatUnits(BigInt(grant.period_amount_atomic), t.decimals) : grant.period_amount_atomic
+  const amount = t ? budgetFigureAtomic('budget', grant.period_amount_atomic, t.decimals) : grant.period_amount_atomic
   const statusNote = receivedGrantStatusNote(grant)
   const parts = [`${amount} ${t?.symbol ?? ''}`.trim(), subBudgetEndText(grant)]
   if (statusNote) parts.push(statusNote)

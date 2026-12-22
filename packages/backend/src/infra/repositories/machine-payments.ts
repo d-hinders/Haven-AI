@@ -736,6 +736,34 @@ export async function findReconciliationIntent(
 // #2055: `FIND_RECONCILIATION_APPROVAL_SQL` / `findReconciliationApproval`
 // are gone with `approval_requests` (see the evidence-read note above).
 
+/**
+ * #5199: what Haven itself knows about whether a payment's merchant was paid.
+ * `settlement_scheme` is recorded at authorize; `verified_merchant_settlement_tx_hash`
+ * is written only after the delegate-to-merchant transfer was verified
+ * on-chain (the same value the status read's `hasVerifiedMerchantSettlement`
+ * keys on).
+ */
+export const FIND_MERCHANT_SETTLEMENT_FACTS_SQL = `SELECT machine_metadata->>'settlement_scheme' AS settlement_scheme,
+              machine_metadata->>'merchant_settlement_tx_hash' AS verified_merchant_settlement_tx_hash
+       FROM payment_intents
+       WHERE id = $1 AND agent_id = $2
+       LIMIT 1`
+
+export interface MerchantSettlementFacts {
+  settlement_scheme: string | null
+  verified_merchant_settlement_tx_hash: string | null
+}
+
+/** `agentId` is REQUIRED: the read is scoped to the calling agent's own payment. */
+export async function findMerchantSettlementFacts(
+  paymentId: string,
+  agentId: string,
+  db: Executor = pool,
+): Promise<MerchantSettlementFacts | null> {
+  const result = await db.query<MerchantSettlementFacts>(FIND_MERCHANT_SETTLEMENT_FACTS_SQL, [paymentId, agentId])
+  return result.rows[0] ?? null
+}
+
 function reconciliationEventUpsertSql(conflictColumn: 'payment_intent_id'): string {
   return `INSERT INTO machine_payment_reconciliation_events (
         agent_id, user_id, payment_intent_id, approval_request_id, rail, event_type, tx_hash,
@@ -902,6 +930,30 @@ export async function resolveReconciliationForPayment(
   db: Executor = pool,
 ): Promise<void> {
   await db.query(RESOLVE_RECONCILIATION_FOR_INTENT_SQL, [paymentId, agentId])
+}
+
+/**
+ * #5199 step 2: a merchant response was recorded for this payment, so an open
+ * `merchant_call_failed_after_settlement` event on it is closed: the call that
+ * had failed was delivered after all (the buyer presented the payment again).
+ * Its own statement and its own caller, apart from the stranded-funds resolve
+ * above: that one runs on a settlement proof too, which says the merchant was
+ * paid and nothing about delivery, and must leave this event open.
+ */
+export const RESOLVE_CALL_FAILED_FOR_INTENT_SQL = `UPDATE machine_payment_reconciliation_events
+       SET status = 'resolved',
+           updated_at = NOW()
+       WHERE payment_intent_id = $1
+         AND agent_id = $2
+         AND status = 'open'
+         AND event_type = 'merchant_call_failed_after_settlement'`
+
+export async function resolveCallFailedForPayment(
+  paymentId: string,
+  agentId: string,
+  db: Executor = pool,
+): Promise<void> {
+  await db.query(RESOLVE_CALL_FAILED_FOR_INTENT_SQL, [paymentId, agentId])
 }
 
 export const RESOLVE_STRANDED_EVENTS_FOR_AGENT_SQL = `UPDATE machine_payment_reconciliation_events

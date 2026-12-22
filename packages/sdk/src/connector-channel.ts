@@ -1,18 +1,17 @@
 /**
  * The npm dist-tag the published Haven packages tell a user to re-run (#2423,
- * slice 3 of epic #2420).
+ * slice 3 of epic #2420; moved to `latest` by #5138).
  *
  * ## Why a constant and not a literal
  *
  * Roughly a dozen user- and agent-facing strings across `@haven_ai/sdk`,
  * `@haven_ai/signer`, `@haven_ai/connect` and the hosted MCP server say some
- * form of "re-run `npx @haven_ai/connect@alpha`". Every one of them was a
- * hard-coded literal, which is correct only for a build published under the
- * `alpha` dist-tag. Once `dev`-branch snapshots publish under a `dev` tag
- * (#2421), a snapshot build telling its tester to re-run `@alpha` would hand
- * them the production connector — silently replacing the very build they are
- * testing. So the tag becomes one build-time constant and every hint derives
- * from it.
+ * form of "re-run `npx @haven_ai/connect@latest`". Every one of them was a
+ * hard-coded literal, which is correct only for a build published under one
+ * dist-tag. Once `dev`-branch snapshots publish under a `dev` tag (#2421), a
+ * snapshot build telling its tester to re-run `@latest` would hand them the
+ * production connector — silently replacing the very build they are testing.
+ * So the tag becomes one build-time constant and every hint derives from it.
  *
  * ## Who writes it
  *
@@ -22,13 +21,18 @@
  *
  * | version | dist-tag / channel |
  * |---|---|
- * | `0.1.34-alpha.0` | `alpha` |
+ * | `0.15.0-alpha.0` | `latest` |
  * | `0.0.0-dev.202609021200.abc1234` | `dev` |
- * | `0.2.0` | `latest` |
+ * | `0.16.0` | `latest` |
  *
- * One rule, two consumers. `scripts/ci/connector-channel-agreement.test.mjs`
- * executes the workflow's own shell and the bump script's own function over the
- * same version table and fails if they ever disagree.
+ * One rule, two consumers. `scripts/release-bump.test.mjs` executes the
+ * workflow's own shell and the bump script's own function over the same version
+ * table and fails if they ever disagree.
+ *
+ * #5138 removed the second production tag: a prerelease used to publish under
+ * `alpha` and a second job moved `latest` onto it with a long-lived npm token.
+ * Every production version now publishes straight to `latest`, so `@latest` is
+ * the only production channel and there is no second mutation to keep in sync.
  *
  * ## Build-time here, run-time there
  *
@@ -61,7 +65,7 @@ export const CONNECTOR_PACKAGE_NAME = '@haven_ai/connect'
  * way it owns `CONNECTOR_VERSION` and its siblings, and
  * `scripts/release-bump.test.mjs` fails if the two drift.
  */
-export const HAVEN_CONNECTOR_CHANNEL = 'alpha'
+export const HAVEN_CONNECTOR_CHANNEL = 'latest'
 
 /**
  * A channel is a bare npm dist-tag: lowercase, starts with a letter, and may
@@ -122,8 +126,8 @@ export function connectorSpec(channel: string = HAVEN_CONNECTOR_CHANNEL): string
 /**
  * The re-run command every hint embeds.
  *
- * `connectorRerunCommand()` → `npx @haven_ai/connect@alpha`
- * `connectorRerunCommand('--doctor')` → `npx @haven_ai/connect@alpha --doctor`
+ * `connectorRerunCommand()` → `npx @haven_ai/connect@latest`
+ * `connectorRerunCommand('--doctor')` → `npx @haven_ai/connect@latest --doctor`
  *
  * `args` is appended verbatim so each call site keeps its own flags and its own
  * surrounding sentence. The wording of those sentences is deliberately NOT

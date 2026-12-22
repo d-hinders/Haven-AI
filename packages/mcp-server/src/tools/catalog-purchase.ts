@@ -27,16 +27,18 @@
  * `serializeMcpTransport` — are imported from that shared ownership, never
  * copied here.
  *
- * Two helpers it calls are NOT shared, and stay in support anyway:
- * `quoteMcpToolCall` and `getUsableCatalogMcpEntry` have this capability as
- * their only consumer, which by the epic's own rule would make them ours. The
+ * Four helpers it calls are NOT shared, and stay in support anyway:
+ * `quoteMcpToolCall`, `getUsableCatalogMcpEntry`, `plainHttpCatalogCall` and `exampleArgumentsOf`
+ * have this capability as their only consumer, which by the epic's own rule would make them ours. The
  * argument for leaving them is recorded per-export in
  * `tools/support/shared-helper-ownership.test.ts`, not hand-waved here — in
  * short, `quoteMcpToolCall` is the wrapper around the #1271/#1301 bounded
  * same-origin discovery perimeter and moving it forks a pattern
  * `packages/mcp` also implements, and `getUsableCatalogMcpEntry`'s refusal
  * shape is pinned by #2811's resume tests, which could not import it from
- * here without breaking the dependency rule above.
+ * here without breaking the dependency rule above. `plainHttpCatalogCall`
+ * (#5252) and `exampleArgumentsOf` (#5256) sit beside that refusal, which
+ * builds its handoff with them and may not import from here.
  */
 import {
   AgentPaymentNextAction,
@@ -55,11 +57,12 @@ import { parseStrict } from './parsing.js'
 import { delegationAllowanceBlock } from './support/allowance-block.js'
 import {
   priceSelectedOption,
+  quoteOnAgentChain,
   quoteWarnings,
   readMaxAmountCap,
   requireSettleableSelection,
 } from './support/cap-price.js'
-import { getUsableCatalogMcpEntry } from './support/catalog-entry.js'
+import { exampleArgumentsOf, getUsableCatalogMcpEntry, plainHttpCatalogCall } from './support/catalog-entry.js'
 import { refuseUnshareableCheckoutDetails } from './support/checkout-details.js'
 import { resolveCatalogCallArguments } from './support/catalog-arguments.js'
 import { DELEGATION_EXPIRED_OMITTED_REASON, HostedToolError, runTool } from './support/errors.js'
@@ -123,14 +126,8 @@ function discoveryHintFor(entry: {
   bodyExample?: Record<string, unknown> | null
 }): DiscoveryHint {
   if (entry.protocol !== 'mcp') {
-    // #3769: a GET-only hint for a POST-declared resource described a call
-    // the merchant cannot answer usefully (Anchor's token price answers a
-    // GET 402 but its paid call is a POST with a {symbol} body). The hint
-    // carries the declared shape; a row that declares none stays GET-only.
-    const args: { url: string; method?: string; body?: string } = { url: entry.resourceUrl }
-    if (entry.httpMethod) args.method = entry.httpMethod
-    if (entry.bodyExample) args.body = JSON.stringify(entry.bodyExample)
-    return { suggested_tool: 'haven_quote_x402', suggested_arguments: args }
+    const call = plainHttpCatalogCall(entry)
+    return { suggested_tool: 'haven_quote_x402', suggested_arguments: call, ...exampleArgumentsOf(call) }
   }
   if (entry.status === 'degraded') {
     return {
@@ -281,7 +278,9 @@ export function createCatalogPurchaseHandlers(
           // probe purely as a delegateAddress hint for createX402Intent. A
           // prefetch failure is IGNORED here — createX402Intent then runs its
           // own internal fetch and fails exactly as it always did, so error
-          // shape and ordering are unchanged.
+          // shape and ordering are unchanged. One exception since #5205: a
+          // challenge spanning two payable chains with the agent unread is
+          // refused (X402_AGENT_CHAIN_UNKNOWN) instead of guessing an entry.
           // #1456: yields the AGENT, not just its delegate address — the
           // settlement-scheme rule needs the account's rail, and #1348 pins
           // this path to exactly ONE agent round-trip. A second GET for one
@@ -290,13 +289,16 @@ export function createCatalogPurchaseHandlers(
             (a) => a,
             () => undefined,
           )
-          const { quote, merchantUrl } = await quoteMcpToolCall(haven, {
+          const { quote: fetchedQuote, merchantUrl } = await quoteMcpToolCall(haven, {
             merchantUrl: args.merchant_url as string,
             toolName: args.tool_name as string,
             toolArguments: (args.arguments as Record<string, unknown> | undefined) ?? {},
             idempotencyKey: args.idempotency_key as string | undefined,
           })
           const prefetchedAgent = await agentPrefetch
+          // #5205: re-described for the agent's chain before anything reads it —
+          // see `quoteOnAgentChain`.
+          const quote = quoteOnAgentChain(fetchedQuote, prefetchedAgent)
           const prefetchedDelegate = prefetchedAgent?.delegateAddress
 
           // Both halves of the #1450 rule: the merchant must advertise erc7710
@@ -605,12 +607,15 @@ export function createCatalogPurchaseHandlers(
           (a) => a,
           () => undefined,
         )
-        const { quote, merchantUrl } = await quoteMcpToolCall(haven, {
+        const { quote: fetchedQuote, merchantUrl } = await quoteMcpToolCall(haven, {
           merchantUrl: args.merchant_url as string,
           toolName: args.tool_name as string,
           toolArguments,
         })
         const agent = await agentPrefetch
+        // #5205: re-described for the agent's chain before anything reads it —
+        // see `quoteOnAgentChain`.
+        const quote = quoteOnAgentChain(fetchedQuote, agent)
         // #3967: the quote-time budget pre-check (record_refusal: false — a
         // quote never writes to the refusals ledger), on the option pay will
         // actually select. Degrades to sufficient: null + a warning, never a
@@ -666,7 +671,7 @@ export function createCatalogPurchaseHandlers(
           // allowances GET), only its position moved after the quote.
           const agentPromise = haven.getAgent()
           agentPromise.catch(() => {}) // awaited at step 5; guard the gap
-          const { quote, merchantUrl } = await quoteMcpToolCall(haven, {
+          const { quote: fetchedQuote, merchantUrl } = await quoteMcpToolCall(haven, {
             merchantUrl: entry.resourceUrl,
             toolName: entry.toolName,
             // #3769: the resolved call arguments (row preset merged with the
@@ -681,6 +686,9 @@ export function createCatalogPurchaseHandlers(
           // every check below branches on it, so a failed read cannot be
           // degraded here the way the allowance read at step 5 can.
           const agent = await agentPromise
+          // #5205: re-described for the agent's chain before anything reads it —
+          // see `quoteOnAgentChain`.
+          const quote = quoteOnAgentChain(fetchedQuote, agent)
           const rail = agent.executionRail
 
           // 4. Both halves of the #1450 rule: the merchant must advertise
@@ -1226,7 +1234,7 @@ export function createCatalogPurchaseHandlers(
           (a) => a,
           () => undefined,
         )
-        const { quote, merchantUrl } = await quoteMcpToolCall(haven, {
+        const { quote: fetchedQuote, merchantUrl } = await quoteMcpToolCall(haven, {
           merchantUrl: entry.resourceUrl,
           toolName: entry.toolName,
           toolArguments,
@@ -1234,6 +1242,9 @@ export function createCatalogPurchaseHandlers(
           egressTarget: 'catalog',
         })
         const agent = await agentPrefetch
+        // #5205: re-described for the agent's chain before anything reads it —
+        // see `quoteOnAgentChain`.
+        const quote = quoteOnAgentChain(fetchedQuote, agent)
         // #3967: same quote-time budget pre-check as haven_quote_mcp_tool —
         // record_refusal: false, selected option, degrade-never-refuse.
         const budgetPrecheck = await runQuoteBudgetPrecheck(haven, quote, agent)

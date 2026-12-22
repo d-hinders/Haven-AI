@@ -585,7 +585,7 @@ describe('installRuntime hosted default topology', () => {
     expect(result.errorCode).toBe(expectedCode)
     expect(result.probeResult).toContain('local_signer_unavailable')
     expect(result.messages.join('\n')).toContain(`Local Haven signer handshake failed: ${status}.`)
-    expect(result.messages.join('\n')).toContain('npx @haven_ai/connect@alpha')
+    expect(result.messages.join('\n')).toContain('npx @haven_ai/connect@latest')
   })
 
   it('#1587/#1543: a failing signer probe REFINES the final report but never gates the early unlock', async () => {
@@ -651,7 +651,7 @@ describe('installRuntime hosted default topology', () => {
     expect(result.signerRuntimePrepared).toBe(false)
     expect(result.hostedMcpConfigured).toBe(false)
     // The recovery is named.
-    expect(result.nextUserAction).toContain('npx @haven_ai/connect@alpha')
+    expect(result.nextUserAction).toContain('npx @haven_ai/connect@latest')
     expect(result.messages.join('\n')).toContain('No runtime configuration was written')
 
     // Fail-CLOSED: nothing was written at all — the old silent npx entry

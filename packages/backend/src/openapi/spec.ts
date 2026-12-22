@@ -124,7 +124,7 @@ const transactionBaseProperties = {
   },
   paymentAttentionReason: {
     type: ['string', 'null'],
-    enum: ['merchant_retry_rejected_after_payment', null],
+    enum: ['merchant_retry_rejected_after_payment', 'merchant_call_failed_after_settlement', null],
   },
   activityType: { type: 'string', enum: ['delegate_sweep'] },
   agentName: { type: 'string' },
@@ -6378,7 +6378,7 @@ export const openapiSpec = {
             name: 'status',
             in: 'query',
             schema: { type: 'string', enum: ['sent', 'pending', 'failed', 'needs_attention', 'ok', 'error', 'denied', 'refused'] },
-            description: "Requires kind. Payments: sent (confirmed), pending (awaiting signature or submitted), failed, needs_attention (a machine-rail payment with an open merchant-retry-rejected reconciliation event). Tool calls: ok, error, denied. Refusals: refused — the only value, the population IS the refused attempts (#4323). A value from the other kind is a 400.",
+            description: "Requires kind. Payments: sent (confirmed), pending (awaiting signature or submitted), failed, needs_attention (a machine-rail payment with an open reconciliation event: the merchant rejected the paid retry, or, since #5199, the merchant took the payment and its call failed). Tool calls: ok, error, denied. Refusals: refused — the only value, the population IS the refused attempts (#4323). A value from the other kind is a 400.",
           },
           {
             name: 'from',
@@ -6493,7 +6493,7 @@ export const openapiSpec = {
             name: 'status',
             in: 'query',
             schema: { type: 'string', enum: ['sent', 'pending', 'failed', 'needs_attention', 'refused'] },
-            description: "The tab's Status facet. sent (confirmed), pending (awaiting signature or submitted), failed, needs_attention (a machine-rail payment with an open merchant-retry-rejected reconciliation event), or refused — which exports the refused attempts instead of the payments.",
+            description: "The tab's Status facet. sent (confirmed), pending (awaiting signature or submitted), failed, needs_attention (a machine-rail payment with an open reconciliation event: the merchant rejected the paid retry, or, since #5199, the merchant took the payment and its call failed), or refused — which exports the refused attempts instead of the payments.",
           },
           {
             name: 'from',
@@ -8476,7 +8476,7 @@ export const openapiSpec = {
                       type: 'object',
                       nullable: true,
                       additionalProperties: true,
-                      description: 'The merchant\'s x402 PaymentRequired, verbatim. Untrusted merchant content.',
+                      description: 'The x402 PaymentRequired as Haven stored it at authorize: the merchant\'s challenge, on a hosted payment with only the accepts[] entries on the agent\'s chain (#5205). Untrusted merchant content.',
                     },
                   },
                 },
@@ -8780,7 +8780,8 @@ export const openapiSpec = {
           'payment whose merchant leg was never reported (the agent died between the funding ' +
           'confirmation and the merchant retry) answers phase funded_but_unsettled with ' +
           'next_action retry_original_x402_request — resume that payment rather than starting a ' +
-          'new one. A client-reported merchant rejection answers sweep_stranded_funds instead.',
+          'new one. A client-reported merchant rejection answers sweep_stranded_funds instead. '
+          + '#5199: an x402 payment with an open merchant_call_failed_after_settlement event answers stop_and_tell_user with the confirmed phase, omits `delivered`, and is never offered that retry. An open merchant rejection on the same payment, with no verified merchant settlement, answers sweep_stranded_funds first.',
         security: [{ AgentApiKey: [] }],
         parameters: [{ $ref: '#/components/parameters/PaymentId' }],
         responses: {
@@ -8955,7 +8956,7 @@ export const openapiSpec = {
         operationId: 'attachMachinePaymentEvidence',
         summary: 'Attach merchant proof evidence for a settled machine payment.',
         description:
-          'Records proof-loop evidence for a settled x402 or MPP payment owned by the authenticated agent. This does not authorize or execute payment. On most schemes the payment is already confirmed and this only attaches merchant/protocol evidence. On erc7710 direct settlement the merchant redeems the delegation chain and Haven submits nothing, so this call is also what COMPLETES the payment: it verifies the reported txHash on-chain against the intent (token, payer, merchant, exact amount, and the settlement window) and confirms the intent before recording evidence. On eip3009, a funded payment reported with a txHash other than its own funding transaction is the merchant\'s settlement: it is verified on-chain as a delegate → merchant transfer of the exact amount, mined after funding confirmed, and recorded on the payment (receipts then show it as settlement_tx_hash); the funding hash and the proof status do not change. That eip3009 settlement report must carry paymentProofHeader, the payment header sent to the merchant (#3925): its signed authorization proves the nonce the settlement burned is this payment\'s. A report without it is refused 409 with error_code "settlement_proof_header_missing" (#4061), the one refusal that a report repeated with the header can clear. It fails closed — 409 when the transaction does not settle this payment, cannot be attributed to it unambiguously, or is already recorded (on eip3009 the body carries a reason), 503 when the chain could not be read or the transaction is not mined yet; neither confirms or records anything.',
+          'Records proof-loop evidence for a settled x402 or MPP payment owned by the authenticated agent. This does not authorize or execute payment. On most schemes the payment is already confirmed and this only attaches merchant/protocol evidence. On erc7710 direct settlement the merchant redeems the delegation chain and Haven submits nothing, so this call is also what COMPLETES the payment: it verifies the reported txHash on-chain against the intent (token, payer, merchant, exact amount, and the settlement window) and confirms the intent before recording evidence. On eip3009, a funded payment reported with a txHash other than its own funding transaction is the merchant\'s settlement: it is verified on-chain as a delegate → merchant transfer of the exact amount, mined after funding confirmed, and recorded on the payment (receipts then show it as settlement_tx_hash); the funding hash and the proof status do not change. That eip3009 settlement report must carry paymentProofHeader, the payment header sent to the merchant (#3925): its signed authorization proves the nonce the settlement burned is this payment\'s. A report without it is refused 409 with error_code "settlement_proof_header_missing" (#4061), the one refusal that a report repeated with the header can clear. It fails closed — 409 when the transaction does not settle this payment, cannot be attributed to it unambiguously, or is already recorded (on eip3009 the body carries a reason), 503 when the chain could not be read or the transaction is not mined yet; neither confirms or records anything. A merchantResponse that is a merchant kit answer about a settled payment that is not a delivery (a failed call, a call still in flight, a payment for another product, or an unknown settled answer), with merchantStatus 200 or absent, is refused 400 with error_code "merchant_answer_not_a_delivery" (#5241) before the payment is read: nothing is confirmed or recorded.',
         security: [{ AgentApiKey: [] }],
         requestBody: {
           required: true,
@@ -9123,7 +9124,8 @@ export const openapiSpec = {
         description:
           'Records a post-payment reconciliation marker when the merchant/protocol retry rejects or needs follow-up after a confirmed payment. The event is audit context only; it does not move funds. '
           + 'The payment is resolved scoped to the calling agent, so another agent\'s payment answers 404 with nothing written. '
-          + '#2292: an acceptance is terminal — a merchant_retry_rejected_after_payment on a payment that already carries a client-reported merchant response (machine_payment_evidence proof_status merchant_response_observed or protocol_receipt_attached) answers 409 rather than re-opening a stranded-funds flag on a delivered payment.',
+          + '#2292: an acceptance is terminal — a merchant_retry_rejected_after_payment on a payment that already carries a client-reported merchant response (machine_payment_evidence proof_status merchant_response_observed or protocol_receipt_attached) answers 409 rather than re-opening a stranded-funds flag on a delivered payment. '
+          + '#5199: merchant_call_failed_after_settlement records that the merchant took the payment and then failed the call it paid for. The money is with the merchant, so the event is not a stranded-funds flag: a sweep does not close it and it does not offer one. It is refused with the same 409 when a merchant response is already recorded, with a 409 on any rail other than x402, and with a 409 carrying error_code merchant_settlement_not_verified unless Haven itself knows the merchant was paid: an erc7710 payment, or an EIP-3009 payment whose delegate-to-merchant transfer is verified on-chain and recorded (report the settlement hash to POST /machine-payments/evidence first). The failed call is the agent\'s report of the merchant\'s answer; the settlement is not.',
         security: [{ AgentApiKey: [] }],
         requestBody: {
           required: true,
@@ -9667,7 +9669,7 @@ export const openapiSpec = {
         operationId: 'getDashboardFirstAgentPayment',
         summary: 'The first agent payment the dashboard names, or null.',
         description:
-          'The earliest QUALIFYING agent payment for the user, or `payment: null`. Qualifying means: confirmed with a tx_hash, on the delegation rail, not funded-but-unsettled (no open merchant_retry_rejected_after_payment event), and — for an EIP-3009 x402 row — the merchant leg is PROVEN (a recorded on-chain-verified settlement hash, or a recorded merchant answer). A confirmed EIP-3009 row whose merchant has not pulled yet is excluded, because the card claims a real event. The counterparty is named through the existing rules: contact name, else receipt-merchant name, else the x402 resource host; a raw address is never returned. Read-only: it moves no money and grants no authority.',
+          'The earliest QUALIFYING agent payment for the user, or `payment: null`. Qualifying means: confirmed with a tx_hash, on the delegation rail, not funded-but-unsettled (no open merchant_retry_rejected_after_payment event), no open merchant_call_failed_after_settlement event (#5199: the merchant took the payment and its call failed, so nothing was delivered), and — for an EIP-3009 x402 row — the merchant leg is PROVEN (a recorded on-chain-verified settlement hash, or a recorded merchant answer). A confirmed EIP-3009 row whose merchant has not pulled yet is excluded, because the card claims a real event. The counterparty is named through the existing rules: contact name, else receipt-merchant name, else the x402 resource host; a raw address is never returned. Read-only: it moves no money and grants no authority.',
         security: [{ DashboardJwt: [] }],
         responses: {
           '200': {
@@ -9884,7 +9886,7 @@ export const openapiSpec = {
         summary: 'List payable services agents can discover and pay.',
         description:
           'Read-only discovery surface. One source of truth consumed by both the dashboard catalog page and the haven_discover_tools MCP tool. ' +
-          'Each entry names its provenance in `source` (operator-curated `operator`, self-submitted `ingestion`, or seller-asserted `bazaar`) and is periodically re-verified against the live merchant 402 challenge; category matching is case-insensitive and every whitespace-separated search word must match the product name, description, or category. Blank search is rejected after trimming, non-empty search is capped at 120 characters, and searches with more than 8 words return 400; nothing here creates payments or signatures. **What `active` means, exactly (#1669):** verification exercises the 402 CHALLENGE only, so `active` says the merchant answers — it cannot say the merchant settles. One deliberate consequence is in the catalog on purpose: entries with `category: \'test-fixture\'` simulate failure modes (today, a stranded-funds simulator whose funding leg succeeds but which never settles); their name and description say so plainly. Since #3078 every entry carries its `merchant`, and `merchant.is_test_merchant` is the structural signal a pre-filtering client should use (the Haven demo store and the stranded-funds fixture both carry it); the `test-fixture` category remains as data but is no longer the documented signal.',
+          'Each entry names its provenance in `source` (operator-curated `operator`, self-submitted `ingestion`, or seller-asserted `bazaar`) and is periodically re-verified against the live merchant 402 challenge. A self-submitted entry is an MCP endpoint (`protocol: "mcp"`) or, since #5249, a plain-HTTP x402 one (`protocol: "http"`): the latter carries the call Haven\'s probe made (`resource_url`, `http_method`, `body_example`) and the `network` the merchant is paid on, never a price, and is listed to an agent only on the agent\'s own chain and to any other reader only on the chains this deployment lists. Category matching is case-insensitive and every whitespace-separated search word must match the product name, description, or category. Blank search is rejected after trimming, non-empty search is capped at 120 characters, and searches with more than 8 words return 400; nothing here creates payments or signatures. **What `active` means, exactly (#1669):** verification exercises the 402 CHALLENGE only, so `active` says the merchant answers — it cannot say the merchant settles. One deliberate consequence is in the catalog on purpose: entries with `category: \'test-fixture\'` simulate failure modes (today, a stranded-funds simulator whose funding leg succeeds but which never settles); their name and description say so plainly. Since #3078 every entry carries its `merchant`, and `merchant.is_test_merchant` is the structural signal a pre-filtering client should use (the Haven demo store and the stranded-funds fixture both carry it); the `test-fixture` category remains as data but is no longer the documented signal.',
         security: [{ AgentApiKey: [] }, { DashboardJwt: [] }],
         parameters: [
           { name: 'category', in: 'query', schema: { type: 'string' } },
@@ -9925,9 +9927,9 @@ export const openapiSpec = {
       post: {
         tags: ['Catalog'],
         operationId: 'submitCatalogEntry',
-        summary: 'Submit a payable (x402/MCP) endpoint for verification and listing.',
+        summary: 'Submit a payable x402 endpoint (an MCP server or a plain-HTTP merchant) for verification and listing.',
         description:
-          'Public, unauthenticated self-service submission (epic #1717). Writes a queue row only and returns a `verify_token`; the request path makes **no outbound request of any kind** — nothing here probes, signs, or pays. The seller proves domain control (well-known token / DNS TXT) and a leader-locked, SSRF-hardened, read-only probe watches a real 402 challenge before anything is listed; listed means domain-controlled AND verified-payable, and verification exercises the 402 challenge only, never settlement. Submitting a host that already has a pending/active submission is a no-op returning the same id. A flood is bound by a per-IP rate limit and a capped pending queue (429), and the request body is capped at 8 KB (413). `resource_url` must be https and must NOT carry embedded credentials (`https://user:pass@host/`) — those are refused (400) rather than stored, so nothing downstream can replay them. A queued row is inert: it confers no listing and no standing until domain control and a live 402 challenge have both been observed. Money-path: none; no payment, signature, or authority change.',
+          'Public, unauthenticated self-service submission (epic #1717). Writes a queue row only and returns a `verify_token`; the request path makes **no outbound request of any kind** — nothing here probes, signs, or pays. The seller proves domain control (well-known token / DNS TXT) and a leader-locked, SSRF-hardened, read-only probe watches a real 402 challenge before anything is listed. The probe first walks the endpoint as an MCP server; when the answer to `initialize` is not an MCP one (a non-200, or a 200 that is not a JSON-RPC result), it reads the merchant\'s own document at `https://<host>/.well-known/x402` (whatever path `resource_url` carries) and sends one unpaid request to the first product it can call from that document (#5249). Either way it sends no payment. Listed means domain-controlled AND verified-payable, and verification exercises the 402 challenge only, never settlement. Submitting a host that already has a pending/active submission is a no-op returning the same id. A flood is bound by a per-IP rate limit and a capped pending queue (429), and the request body is capped at 8 KB (413). `resource_url` must be https and must NOT carry embedded credentials (`https://user:pass@host/`) — those are refused (400) rather than stored, so nothing downstream can replay them. A queued row is inert: it confers no listing and no standing until domain control and a live 402 challenge have both been observed. Money-path: none; no payment, signature, or authority change.',
         security: [],
         requestBody: {
           required: true,
@@ -9981,6 +9983,8 @@ export const openapiSpec = {
         tags: ['Catalog'],
         operationId: 'getCatalogEntry',
         summary: 'Fetch one catalog entry.',
+        description:
+          'One entry by id, under the same chain scope as the listing. An operator or Bazaar entry: an agent gets it on its own chain, any other reader on the chains this deployment lists. A self-submitted MCP entry: non-agent readers only. A self-submitted plain-HTTP entry (#5249): an agent on the entry\'s network, or a non-agent reader when this deployment lists that network. 404 otherwise.',
         security: [{ AgentApiKey: [] }, { DashboardJwt: [] }],
         parameters: [
           { name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
@@ -10543,7 +10547,7 @@ export const openapiSpec = {
         operationId: 'listMerchants',
         summary: 'List the marketplace\'s merchants.',
         description:
-          'The sell side of the catalog (#3078, epic #3077): every live merchant with at least one non-delisted offer on a chain this deployment lists (HAVEN_MARKETPLACE_CHAIN_IDS, else HAVEN_DEPLOY_CHAIN_IDS, else every chain) or a verified self-submitted offer, ordered real merchants first, then test merchants. Readable without a credential, like `GET /catalog`. `coming_soon` prospects appear only for an authenticated dashboard user when HAVEN_MARKETPLACE_PROSPECTS is on and HAVEN_MARKETPLACE_CHAIN_IDS itself names a testnet chain (epic #3077 decision 14; the HAVEN_DEPLOY_CHAIN_IDS fallback never counts, so prod, whose list is 8453, cannot show them). Read-only; nothing here creates payments or signatures.',
+          'The sell side of the catalog (#3078, epic #3077): every live merchant with at least one non-delisted offer on a chain this deployment lists (HAVEN_MARKETPLACE_CHAIN_IDS, else HAVEN_DEPLOY_CHAIN_IDS, else every chain) or a verified self-submitted offer (an MCP one on any chain; a plain-HTTP one, #5249, only on a listed chain, and for an agent only on its own), ordered real merchants first, then test merchants. Readable without a credential, like `GET /catalog`. `coming_soon` prospects appear only for an authenticated dashboard user when HAVEN_MARKETPLACE_PROSPECTS is on and HAVEN_MARKETPLACE_CHAIN_IDS itself names a testnet chain (epic #3077 decision 14; the HAVEN_DEPLOY_CHAIN_IDS fallback never counts, so prod, whose list is 8453, cannot show them). Read-only; nothing here creates payments or signatures.',
         security: [{ AgentApiKey: [] }, { DashboardJwt: [] }],
         responses: {
           '200': {
@@ -10571,7 +10575,7 @@ export const openapiSpec = {
         operationId: 'getMerchant',
         summary: 'One merchant and its offers.',
         description:
-          'The merchant and its non-delisted offers on the chains this deployment lists (an agent: its own chain), plus its verified self-submitted offers. A credential-less caller gets the offers in the public catalog shape. 404 — never 403 — for an unknown slug, a live merchant with nothing to show on these chains, or a prospect the caller may not see (the URL must not confirm a prospect exists).',
+          'The merchant and its non-delisted offers on the chains this deployment lists (an agent: its own chain), plus its verified self-submitted offers (a plain-HTTP one, #5249, under that same chain scope; an MCP one on any chain). A credential-less caller gets the offers in the public catalog shape. 404 — never 403 — for an unknown slug, a live merchant with nothing to show on these chains, or a prospect the caller may not see (the URL must not confirm a prospect exists).',
         security: [{ AgentApiKey: [] }, { DashboardJwt: [] }],
         parameters: [
           { name: 'slug', in: 'path', required: true, schema: { type: 'string', pattern: '^[a-z0-9]+(?:-[a-z0-9]+)*$' } },
@@ -10771,7 +10775,7 @@ export const openapiSpec = {
           recommended: { type: ['string', 'null'] },
           min_version: { type: ['string', 'null'] },
           required: { type: 'boolean' },
-          upgrade_command: { type: 'string', examples: ['npx -y @haven_ai/connect@alpha --doctor'] },
+          upgrade_command: { type: 'string', examples: ['npx -y @haven_ai/connect@latest --doctor'] },
           notes_url: {
             type: ['string', 'null'],
             description: '#3304: the public release notes page. Nullable for clients built before it existed.',
@@ -11152,7 +11156,7 @@ export const openapiSpec = {
           offer_count: {
             type: 'integer',
             description:
-              'Non-delisted offers on the chains this deployment lists (an agent: its own chain) plus verified self-submitted offers. Zero for a prospect.',
+              'Non-delisted offers on the chains this deployment lists (an agent: its own chain) plus verified self-submitted offers (a plain-HTTP one counts under that same chain scope, #5249). Zero for a prospect.',
           },
           networks: {
             type: 'array',
@@ -11218,7 +11222,7 @@ export const openapiSpec = {
           http_method: {
             anyOf: [{ type: 'string' }, { type: 'null' }],
             description:
-              '#3769: the HTTP method a plain-HTTP x402 resource needs (e.g. "POST"). Null means GET. Only meaningful for `protocol: "http"` rows; the catalog verifier probes with the declared method and body.',
+              '#3769: the HTTP method a plain-HTTP x402 resource needs (e.g. "POST"). Null means GET. Only meaningful for `protocol: "http"` rows; the catalog verifier probes with the declared method and body. On a self-submitted plain-HTTP entry (#5249) it is the method of the one unpaid request Haven\'s probe sent: "GET" or "POST".',
           },
           body_type: {
             anyOf: [{ type: 'string' }, { type: 'null' }],
@@ -11227,7 +11231,7 @@ export const openapiSpec = {
           body_example: {
             anyOf: [{ type: 'object', additionalProperties: true }, { type: 'null' }],
             description:
-              '#3769: an example request body the row\'s verifier probe and the discovery hint carry (the hint\'s `body` is its JSON string). Null when the row declares no body.',
+              '#3769: an example request body the row\'s verifier probe and the discovery hint carry (the hint\'s `body` is its JSON string). Null when the row declares no body. On a self-submitted plain-HTTP entry (#5249) it is the product\'s own `input_example` from the merchant\'s document, the body the probe sent on a POST.',
           },
           price_display: { anyOf: [{ type: 'string' }, { type: 'null' }] },
           price_atomic: { anyOf: [{ type: 'string' }, { type: 'null' }] },
@@ -11244,7 +11248,7 @@ export const openapiSpec = {
             type: 'string',
             enum: ['operator', 'ingestion', 'bazaar'],
             description:
-              'Where the entry came from. `operator` = curated in migrations/scripts (the operator vouches for the listing; no domain-ownership proof runs). `ingestion` = self-submitted through the Verified Payable Directory (epic #1717) and passed domain-ownership proof plus the read-only quote probe. `bazaar` = written by the x402 Bazaar discovery cron (#4245, only when the deployment enables discovery): the seller chose the name and description and no operator reviewed them; no domain-ownership proof runs.',
+              'Where the entry came from. `operator` = curated in migrations/scripts (the operator vouches for the listing; no domain-ownership proof runs). `ingestion` = self-submitted through the Verified Payable Directory (epic #1717) and passed domain-ownership proof plus the read-only quote probe, over MCP or, since #5249, over plain HTTP; no operator reviewed it, Haven stores no price for it, and its `resource_url` is the merchant\'s own endpoint. `bazaar` = written by the x402 Bazaar discovery cron (#4245, only when the deployment enables discovery): the seller chose the name and description and no operator reviewed them; no domain-ownership proof runs.',
           },
           domain_verified: {
             type: 'boolean',
@@ -11506,7 +11510,7 @@ export const openapiSpec = {
             type: ['string', 'null'],
             description: "Below this, the package's refusal points answer `client_outdated`. Null = never refused.",
           },
-          upgrade_command: { type: ['string', 'null'], examples: ['npx -y @haven_ai/connect@alpha --doctor'] },
+          upgrade_command: { type: ['string', 'null'], examples: ['npx -y @haven_ai/connect@latest --doctor'] },
           notes: {
             type: 'array',
             description: 'Newest first. What changed, for deciding whether to update — not the full CHANGELOG.',
@@ -13415,8 +13419,8 @@ export const openapiSpec = {
            * #2422: the npm package spec named inside `connector_command`,
            * exposed on its own so a client never has to parse the command or
            * restate the literal. The dist-tag is deployment configuration
-           * (`HAVEN_CONNECTOR_CHANNEL`, default `alpha`), so a hard-coded
-           * client-side `@alpha` is wrong on the dev backend.
+           * (`HAVEN_CONNECTOR_CHANNEL`, default `latest`), so a hard-coded
+           * client-side `@latest` is wrong on the dev backend.
            *
            * REQUIRED, not optional, and deliberately so: the backend always
            * emits it, and making it optional would push a fallback literal
@@ -15248,7 +15252,7 @@ export const openapiSpec = {
         properties: {
           paymentId: uuid,
           rail: { type: 'string' },
-          eventType: { type: 'string', enum: ['merchant_retry_rejected_after_payment'] },
+          eventType: { type: 'string', enum: ['merchant_retry_rejected_after_payment', 'merchant_call_failed_after_settlement'] },
           txHash: { type: 'string', pattern: '^0x[0-9a-fA-F]{64}$' },
           reason: { type: 'string' },
           details: { type: 'object', additionalProperties: true },

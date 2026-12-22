@@ -7,6 +7,8 @@ covers:
   - packages/demo-merchant-mcp/src/products.ts
   - packages/demo-merchant-mcp/src/cdp.ts
   - packages/merchant-payments/src/cdp.ts
+  - packages/paywall-proxy/test-buyer/test-buyer.ts
+  - packages/merchant-payments/src/payment-checks.ts
   - packages/merchant-payments/src/cdp-settlement.ts
   - packages/merchant-payments/src/consumed-payment-store.ts
   - packages/merchant-payments/src/settle-once.ts
@@ -18,11 +20,15 @@ covers:
   - packages/sdk/src/merchant-egress.ts
   - packages/sdk/src/merchant-completion.ts
   - packages/sdk/src/merchant-answer.ts
+  - packages/sdk/src/merchant-call-failed.ts
+  - packages/sdk/src/settled-call-retry.ts
+  - packages/sdk/src/siwx.ts
   - packages/sdk/src/mcp-merchant-transport.ts
   - packages/connect/src/runtime-manifest.ts
   - scripts/release-bump.mjs
   - .github/workflows/publish.yml
   - packages/backend/src/routes/machine-payments.ts
+  - packages/backend/src/modules/catalog/http-probe.ts
   - packages/backend/src/routes/merchant-sales.ts
   - packages/backend/src/routes/merchant-sales-reads.ts
   - packages/backend/src/routes/merchant-deposit-addresses.ts
@@ -31,12 +37,16 @@ covers:
   - packages/merchant-payments/src/tax-declaration.ts
   - packages/merchant-payments/src/authorization-digest.ts
   - packages/paywall-proxy/src/**
+  - packages/paywall-proxy/demo/credits-products.json
+  - packages/paywall-proxy/demo/credits-api.mjs
   - packages/backend/src/modules/accounting/receipt-statement.ts
   - packages/backend/src/modules/accounting/receipt-underlag.ts
   - packages/backend/src/modules/mpp/merchant-receipt.ts
   - packages/sdk/src/x402.ts
   - packages/signer/src/siwx.ts
-last-verified: "2026-11-26"
+  - packages/mcp-server/src/tools/support/mcp-context.ts
+  - packages/mcp-server/src/tools/plain-http-x402.ts
+last-verified: "2026-12-21"
 ---
 
 # Merchant kit: design
@@ -67,7 +77,9 @@ the discovery document. The sales reporter is required for the pilot, because
 the pilot's point is Haven's sales ingest, and for any merchant that wants the
 sale to appear on Haven's Sales page. A merchant that only wants to accept
 payments can run the proxy without the sales settings; the proxy then logs
-`sales_reporting: off` at startup and sends nothing.
+`sales_reporting: "off (no HAVEN_MERCHANT_KEY)"` at startup and sends nothing.
+With the key set the `started` line says `not verified`, and what Haven says
+about the key follows as a `sales_key` line (section 12, #5153).
 
 The shared payment core (#4890) is not a part the merchant fills in. It is a
 dependency of the proxy, and the demo merchant uses the same core.
@@ -208,6 +220,10 @@ nobody.
       "output_token_cap": 1000,
       "description": "One chat completion on openai/gpt-6-sol, up to 1,000 output tokens."
     }
+  ],
+  "free_routes": [
+    { "route": "GET /v1/status" },
+    { "route": "GET /v1/docs", "upstream": "public", "rate_per_minute": 30 }
   ]
 }
 ```
@@ -217,7 +233,7 @@ nobody.
 | `version` | Yes | The products-file schema version. `1` is the only version. An unknown version refuses startup. |
 | `products[].id` | Yes | Stable, unique, lower-case identifier. It is the `product_id` in the sale record and the key the discovery document lists. |
 | `products[].name` | No | Human name. When present it is the sale record's `product_name`; when absent the proxy sends the `id`. Part of the receipt line (section 11), so it is under the same character rule as `description`. |
-| `products[].route` | Yes | `METHOD /path`, matched exactly against the request's method and path after the proxy's base path. A product is selected by its route. The discovery document lists it with the base path in front, so the listed route is the one a buyer calls (#5034). |
+| `products[].route` | Yes | `METHOD /path`, matched against the request's method and path after the proxy's base path. A product is selected by its route. A whole segment written `{name}` is a path parameter, so one product can sell a family of paths such as `GET /v1/items/{id}` (section 3, *Path parameters*, #5129); a route with no brace is matched exactly, as before. A `*` in the path is refused when the file is loaded, and a `GET` route served at one of the proxy's own paths is refused when the file and the base path are both known (*Refused routes*, #5149). The discovery document lists it with the base path in front, so the listed route is the one a buyer calls (#5034). |
 | `products[].model` | No | When present, the request body's `model` must equal it, or the request is refused before settlement. This is how an inference product is pinned to one model. |
 | `products[].price` | Yes | The price in whole atomic USDC units, as a decimal string. USDC has 6 decimals, so `"10000"` is $0.01. Never a float and never a dollar string: a JSON number is refused, because a float cannot represent every atomic amount exactly. |
 | `products[].output_token_cap` | No | The maximum output tokens one purchase buys. Required for an inference product; absent for a product that is not token-priced. |
@@ -226,6 +242,14 @@ nobody.
 | `products[].input_schema` | No | A JSON Schema (draft 2020-12) the request body must pass before the proxy quotes or settles (#4988), also carried into the same block. See *The input schema* below. |
 | `products[].output_example` | No | An example response body, for the same block. |
 | `products[].output_schema` | No | A JSON object describing the shape of the answer (#4990). Carried into the discovery document only: it is served, never enforced. A value that is not a JSON object is refused at startup, naming the product. |
+| `products[].path_parameters` | No | What each path parameter's value may be, by parameter name (#5155, section 3, *Path parameters*). Each entry is either `{ "allowed": ["…"] }` or `{ "pattern": "…" }`. A declaration for a parameter the route does not have, an empty list, and a pattern the language does not support refuse startup, naming the product. |
+| `products[].upstream` | No | The name of the upstream this product is forwarded to (section 7, *Named upstreams*, #5126). Absent: `default`, the unprefixed `UPSTREAM_*` settings. A name the deployment does not configure refuses startup, `check` and `report-sale` alike, naming the product and the upstream. It is the merchant's private wiring and is never served in the discovery document. |
+| `products[].sell_check` | No | A `GET` route on this product's own upstream that the proxy calls before it asks for payment, with the request's path parameters and nothing else, and which answers `sell` or refuses (#5184, section 3, *The pre-payment check*). Every parameter it names must be one the product's route has. A route that is not a `GET`, a parameter the route does not have, and a check route that a sold or free route can match refuse startup, naming the product. It is the merchant's private wiring and is never served in the discovery document. |
+| `free_routes[]` | No | Routes the proxy forwards **without** a payment (#5130, section 3, *Free routes*). Each entry names its `route` and, optionally, its `upstream`, `rate_per_minute` and `path_parameters`. A route that is neither a product nor a listed free route is still answered 404. |
+| `free_routes[].route` | Yes | `METHOD /path`, with the same grammar and the same `{name}` path parameters as a product's route. Matched as one set with the products: a route that is both, or two templates that can match the same path with one method, refuse startup and name both. |
+| `free_routes[].upstream` | No | The name of the upstream this free route is forwarded to. Absent: `default`. A name the deployment does not configure refuses startup and `check`, naming the route. A free route with a `{name}` parameter may not name an upstream whose auth is not `none`. Never served in the discovery document. |
+| `free_routes[].rate_per_minute` | No | At most this many forwards to the upstream in any 60 seconds for this route, across all callers, with no burst above it. A whole number from 1 to 100000. Default `60`. |
+| `free_routes[].path_parameters` | No | The same declaration as `products[].path_parameters`, for a free route's parameter (#5155). |
 
 ### The input schema
 
@@ -261,9 +285,9 @@ The network is one setting of the deployment, not a field per product. The
 proxy reads `NETWORK` as a CAIP-2 identifier (`eip155:84532` for Base Sepolia)
 and derives the USDC address and the EIP-712 domain from its chain table.
 `eip155:8453` (Base mainnet) stays in that table — its chain id and USDC
-address are pinned to core's registry — but the kit refuses it at startup until
-the regulatory review in #4888 allows it (#5061); removing it from the refusal
-is the go-live step. A products file that names a network is refused at
+address are pinned to core's registry — but the kit refuses it at startup (#5061).
+The regulatory review in #4888 was decided on 2026-12-21 and does not lift the
+refusal; removing it is a separate go-live step by the owner. A products file that names a network is refused at
 startup, so a product cannot be priced on one chain and settled on another.
 The proxy also refuses to start when `NETWORK`, `PAY_TO` or `OPERATOR_NAME` is
 missing, so a deployment cannot come up without a network, a receiving address
@@ -273,6 +297,337 @@ Two products may share a route when they differ by `model`; the proxy selects
 the product whose `model` matches the body. Two products with the same route
 and the same model are refused at startup, because the price would be
 ambiguous.
+
+### The pre-payment check (#5184)
+
+A product may name a check the proxy makes against the product's own upstream
+**before** it asks for payment, so a buyer is not charged for a call the
+merchant would refuse: a target that does not exist, or a product this target
+may not buy. It is the field `sell_check`, distinct from `UPSTREAM_CHECK_PATH`
+(#5154, the merchant's key probe) and from the `check` command (the pre-flight).
+
+```json
+{
+  "id": "credits-small",
+  "route": "POST /v1/accounts/{account}/credits/small",
+  "price": "10000",
+  "description": "One top-up of 100 credits on the account named in the path.",
+  "sell_check": "GET /v1/accounts/{account}/check"
+}
+```
+
+**What the check sees.** The request's path parameters and nothing else: not the
+body and not the query. The proxy sends a `GET` to the check route on the
+product's own upstream, with each `{name}` filled from the request's path, the
+merchant's key as a forward carries it, and no buyer header at all. A product
+whose target is named in the body or the query cannot use the check: it keeps
+`input_schema` as its only guard.
+
+**What the check answers.** The body, with surrounding whitespace removed, must
+be exactly `sell`. Anything else refuses, and the mapping to the closed set of
+codes (owner decision 6) is the proxy's own:
+
+| The check's answer | Code | Meaning |
+|---|---|---|
+| `200`, body exactly `sell` | — | the sale proceeds |
+| `200`, any other body (`refuse`, an unknown value, one that does not parse) | `not_allowed` | the merchant answered and did not say sell |
+| `404` | `not_found` | the check route's own answer for a target that does not exist |
+| any other status, a timeout, a network error, a body over 4 KiB | `unavailable` | the merchant could not answer |
+
+The upstream's own words never reach the caller, and neither does a value the
+buyer sent: the answer carries one code from that set.
+
+**Where it decides.** Wherever `input_schema` decides: on the unpaid request,
+before the challenge; on a payment the proxy has not seen before it is verified;
+and on a settled payment that is forwarded again. The last matters because the
+check's answer can change between the sale and the retry, and because a payment
+recorded before the path was kept (#5197; section 3, *Path parameters*) has no
+path and can arrive on a path it was not checked for. On the re-forward it runs
+after the payer's proof and the path comparison and before the upstream slot,
+so a request that will not forward costs no check call and the check never
+holds one of the 32 slots a paid forward uses; a refusal does not retire the
+nonce, so the same proof forwards once the check accepts. A check that times out
+or errors refuses the sale (owner decision 3), so nothing settles and nothing is
+forwarded without a `sell` from the check made for that request.
+
+**The invariant, and the residual.** No settlement, and no forward, without a
+`sell` from the check made for that request. The target can change between the
+check and the forward, and that is accepted. So is the fact that an unpaid
+caller learns from the code whether a target exists and whether it may buy,
+without paying (owner decision 8): the rate limit is the only bound, and a
+merchant must not declare a check on a product where the existence of a target
+is itself private.
+
+**Startup rules.** The check route is a `GET` (the proxy sends it no body, and a
+check must not have a side effect); every parameter it names must be one the
+product's route has; and it must not be a route the proxy serves. "Also" is
+judged by the proxy's own route matching, parameters included, not by comparing
+the two strings: a check route that a sold or free template can match refuses
+startup, naming the product, because the proxy would answer it instead of
+calling it.
+
+**The bounds.** Section 7, *The check's limits*.
+
+### Path parameters (#5129)
+
+A route can sell a family of paths instead of one. A parameter is a whole
+segment written `{name}`, where `name` matches `[A-Za-z_][A-Za-z0-9_]*`, so
+`GET /v1/items/{id}` sells `GET /v1/items/123`. A brace anywhere else refuses
+startup, naming the product: an unclosed or stray brace, an empty name, a
+parameter that is only part of a segment (`/items/x{id}`), and the same name
+twice in one route. There is no way to write a literal brace. The check lives in
+the products-file load, so `haven-paywall-proxy check` refuses the same file.
+
+A parameter matches exactly one non-empty path segment, so `GET /v1/items`,
+`GET /v1/items/` and `GET /v1/items/1/extra` are 404 `unknown_route` for
+`GET /v1/items/{id}`. For one method, a route without parameters wins over a
+route with them: with `GET /v1/items/latest` and `GET /v1/items/{id}` both in
+the file, `GET /v1/items/latest` is quoted the literal product's price. The 405
+and `OPTIONS` answers count every route that matches the path, literal or not,
+so `Allow` lists every method the path is sold with.
+
+Two routes that are the same up to parameter names (`POST /a/{x}` and
+`POST /a/{y}`) are one route, so the rule above applies: each product must name
+a different `model`. Two different routes with parameters that can match the
+same path with the same method (`GET /a/{x}/b` and `GET /a/c/{y}`) refuse
+startup and name both products, because the price would be ambiguous.
+
+The proxy refuses, before any challenge and with no upstream call, a parameter
+segment that contains an encoded slash or backslash (`%2F`, `%5C`, any case),
+does not decode, or decodes to exactly the route's own parameter in braces
+(`%7Bid%7D` on `/v1/items/{id}`: the template sent unfilled). Any other value in
+braces, such as a GUID written `{…}`, is an ordinary value. The refusal is 400
+`invalid_path_parameter` (section 8), with `field: "path"` and a `next`; when the
+value is the unfilled parameter, `next` names it. It is answered when no route
+without parameters matches the path and the path fits a template in every other
+segment, before the method is looked at, so it is the same for every method,
+`OPTIONS` included. A segment that is `.` or `..`, encoded or not, never reaches
+the matcher: URL parsing removes it, so `/v1/items/%2e%2e/other` arrives as
+`/v1/other` and is matched, quoted and forwarded as that path.
+
+**A declaration (#5155).** A route may declare, per parameter, either the values
+it allows or a pattern the value must match, under `path_parameters`, keyed by
+the parameter's name: `{ "orgnr": { "pattern": "[0-9]{6}-[0-9]{4}" } }` or
+`{ "symbol": { "allowed": ["AAPL", "MSFT"] } }`. The declaration is checked
+against the value after percent-decoding, which is what the upstream receives,
+after the three refusals above. A value that is not allowed is answered 400
+`invalid_path_parameter` before any challenge, verify or settle call and with no
+upstream call, with `field: "path"`, a `next` that names the parameter and says
+what is allowed, and `allowed` or `pattern` carrying the declaration. It is not
+answered 402.
+
+The pattern language is a small regular-expression subset: literals, `.`,
+`[...]` classes with ranges and `^` negation, `\d \D \w \W \s \S`, `\` escaping,
+`*`, `+`, `?`, `{n}`, `{n,m}`, `{n,}`, `(...)` groups and `|` alternation, with
+the whole value required to match. The value comes from an unpaid caller, so the
+matcher must not backtrack: the pattern is compiled to a Thompson NFA and
+simulated as a set of states, so matching is O(len(value) × states), linear in
+the value for a fixed pattern, and `states` is bounded at load. A pattern the
+language does not support (`^`, `$`, a backreference, lookaround, an unbalanced
+bracket, a quantifier with nothing before it, or one above the state limit) is
+refused when the products file is loaded, naming the product. The state count is
+checked as the pattern is compiled, so a nested repetition is refused rather
+than expanded; a pattern whose expansion visits more nodes than the compiler
+will visit is refused too.
+
+Startup refuses, naming the product: a declaration for a parameter the route
+does not have; an empty `allowed` list; a repeated or slash-containing allowed
+value; a pattern the language does not support. Two products on one route (they
+differ by `model`) must carry the same declaration, and so must two routes on
+one path that differ by method (`GET /items/{id}` and `DELETE /items/{id}`),
+because a refused parameter is answered before the method is looked at, so the
+declaration has to be the same for every method, `OPTIONS` included. The
+comparison is by segment position, so two routes that spell the parameter
+differently still compare. A free route's parameter may carry the same
+declaration (section 3, *Free routes*).
+
+`path_parameters` is a new field under `version: 1`, so an older image given a
+file that carries it refuses startup (it refuses an unknown field); the README
+says to upgrade the image first, as it does for `free_routes`.
+
+The refused values are a list, not a promise about the upstream: an upstream
+that decodes a path twice or strips `;` parameters can still be steered by a
+value the proxy accepts.
+
+An upstream 3xx, or a 4xx other than 401, 402, 403, 407, 408 and 429, is a
+delivered call and the payment is used (section 6). With a literal route a 404
+from the upstream meant the merchant listed a wrong path; with a parameter it is
+the ordinary answer to an unknown id, and the buyer has paid for it. A merchant
+whose identifier has a known shape declares it under `path_parameters`, so a
+value that cannot be right is refused before the buyer is asked to pay; and a
+merchant whose API can say whether a target exists and may buy declares a
+`sell_check`, so that answer is asked before the buyer pays too (#5184,
+*The pre-payment check*, below).
+
+The buyer's receipt and the sale record name the product, not the concrete path,
+and wherever either shows a route it is the route as listed, template included.
+The `payment_settled` and `payment_delivered` log lines carry the concrete path,
+without the query, so the merchant can see which path a payment bought.
+
+**A settled payment is bound to the path it was first presented on (#5197).**
+Owner decisions of 2026-12-20 on the issue. Before this, a payment that settled
+on `/v1/items/1` and whose upstream call failed could be presented again with
+its proof on `/v1/items/2` and was forwarded there once.
+
+- **What is kept.** `reserve` takes an optional `path` and the record carries it
+  as `firstPath`. The proxy passes the request's path after `BASE_PATH`, without
+  the query string and with nothing percent-decoded: the value the
+  `payment_settled` line logs, and the path that is forwarded. It is written by the reservation because that is the one write the first
+  presenter always makes; a settlement can be recorded by a later request (found
+  on the chain), which may be on another path. No transition changes it, and a
+  second `reserve` for a known key does not rewrite it.
+- **Where it is compared.** In the forward with proof only, which is every
+  forward other than the reserving request's first. The order there is: the body
+  checks, the payer's proof, **the path**, the product's `sell_check`, the
+  upstream slot, the nonce's retirement, `beginForwarding`. After the proof, so
+  that a request without a valid proof gets `payment_retry_needs_proof` on every
+  path alike and only the payer learns that the path differs. Before the check
+  and the slot, so that a request that will not forward costs no check call and
+  holds no slot.
+- **The refusal.** 200 `payment_bound_to_other_path`, with `retry` and the
+  challenge. Nothing is forwarded, no forward is used and the nonce is not
+  retired, so a proof for the right path over the same nonce still forwards.
+  The answer does not carry the recorded path. The log gets a
+  `payment_path_refused` line with the key and the product, and neither path.
+- **Exact comparison.** Two strings, each the path the URL parser gives for its
+  request (dot segments resolved, nothing percent-decoded), compared exactly,
+  case included; a path that only extends the recorded one is another path. A different
+  percent-encoding of the same value is another path: a buyer retries on the
+  URL it paid on. The query string is not part of
+  it, since a product is priced by its route and the query is not in the route.
+- **A record with no path** is forwarded on any path of its product, as before
+  (owner decision 2). That is every payment recorded by an image before this
+  one, and every payment recorded while an operator has gone back to such an
+  image.
+- **"First" is first to this store.** A payment the store does not know (README,
+  *What a restore loses*) is reserved by the request that presents it. For a
+  version 2 payment that request is on the path the payment's payload names: an
+  older check answers a payment the store does not know 402 `payment_mismatch`
+  (`field: resource.url`) on any other path, before anything is reserved. The
+  payload's resource is not covered by the payer's signature, and a version 1
+  payment names none, so that check does not fix the path to anything the payer
+  signed; it need not, since where a payment is first presented is the payer's
+  choice. The path binding is what holds from the reservation on.
+- **The demo merchant is unchanged.** `path` is optional in the core's contract
+  and the demo merchant does not pass it; its products have no path parameters.
+
+The states `delivered`, `exhausted` and `forwarding` within its window answer
+as before on every path: none of them forwards.
+
+### Refused routes (#5149)
+
+Two things a route may not be, for a product and for a free route alike. Both
+were accepted before #5149 and then did something other than what the merchant
+wrote.
+
+- **A `*` in the path.** The matcher has no wildcard, so `GET /v1/*` was the
+  one literal path `/v1/*`. `readRoute` refuses it, naming the route.
+- **A path the proxy answers itself.** The handler answers `GET /healthz` and
+  `GET` (and `HEAD`, which no route can have) on `/.well-known/x402` before it
+  matches a route, so a `GET` route served there is never reached. A route
+  there with another method is reached and is not refused.
+  `assertRoutesNotReserved` compares the route's method, and the path it is
+  served at, the base path followed by the route's path (and the bare base
+  path for the route `/`), with those two. That needs the settings as well as
+  the file: `BASE_PATH=/.well-known` with the route `/x402` collides and the
+  file alone cannot show it. So the refusal is made where both are known, in
+  `startProxy` (before the store is opened) and `check`'s products line, beside
+  the upstream refusals. The route `GET /` under a reserved base path was still
+  served at the base path with a trailing slash; it is refused all the same.
+  A route with a parameter in that position is not refused,
+  because it serves every other value.
+
+### Free routes (#5130)
+
+A merchant whose API has both paid and unpaid routes — a status route, a list
+endpoint, documentation — lists the unpaid ones under `free_routes`, so one
+proxy can stand in front of the whole API instead of the merchant putting its
+own ingress in front of the proxy to split the traffic. The owners decided on
+2026-12-04 that the kit forwards unpaid requests on routes the merchant lists
+(Daniel: "it should be up to the merchant to decide what should get routed
+directly to them without payment"; Antonio: yes), and that a free route may name
+an upstream that carries the merchant's key, with three limits (Antonio, after
+Daniel accepted the risk and asked for a rate limit or a similar mitigation):
+each free route has its own rate across all callers, a free route whose upstream
+carries the key has no path parameters, and the README says what the merchant
+accepts.
+
+**The shape.** `free_routes` is a new top-level key under `version: 1`, not a
+version 2: the file's other keys are unchanged, and an older image given a file
+that carries it refuses startup (it refuses an unknown top-level field). Each
+entry is `{ "route": "METHOD /path", "upstream"?: name, "rate_per_minute"?: n }`.
+There is no wildcard and no "forward everything else" setting: a path that is
+neither a product nor a listed free route is still answered 404. A free route
+goes through the same two refusals as a product's route (*Refused routes*,
+#5149). The example products file lists no free route, so a merchant who copies
+it and edits only the products forwards nothing unpaid.
+
+**Matching as one set.** Free routes and products go through the same matcher
+(section 3, *Path parameters*). A free route and a product on the same method and
+path, or that are the same route up to parameter names, or two templates that can
+match the same path with the same method, refuse startup and name both. A literal
+wins over a template whichever of the two is free: a free `GET /v1/items/latest`
+beside a paid `GET /v1/items/{id}` is allowed, and it is the merchant's choice
+(owner decision 1). A free `GET /v1/items` beside a paid `POST /v1/items` is
+allowed, and the 405 answer's `Allow` header lists both methods.
+
+**The upstream.** A free route's upstream is resolved and checked like a
+product's: an unknown name refuses startup and fails `check`, never the first
+request. A free route with a `{name}` parameter may not name an upstream whose
+auth is not `none`: startup refuses it and `check` fails, naming the route.
+Otherwise anyone could walk through ids in the path with the merchant's key and
+pay nothing. Ids carried in the query string or the request body are not covered
+(the README says so). A free route on an upstream whose auth is `none` may carry
+parameters, with the same rules for refused values as a product.
+
+**The limits.** Free forwards have their own limits, separate from the
+per-address unpaid limit and from the 32 upstream slots (section 7): a
+per-address rate and concurrency, a global cap on free forwards in flight that
+never queues with paid calls, and a per-route rate across all callers. A free
+request counts against them whether or not it carries a payment header. The
+order is the per-address limits, then the route's rate, then the in-flight cap;
+a request refused by an earlier limit takes nothing from a later one. The
+route's rate is the one number that bounds what anonymous callers can spend on
+the merchant's upstream: the per-address rate does not bound a caller with many
+addresses, and the in-flight cap bounds concurrency, not volume. The count is in
+memory, for the one process the kit runs as; a restart resets it.
+
+**What a free call does.** It makes no verify, settle or chain call, writes
+nothing to the consumed-payment store, sends no sale record and issues no
+receipt. Its answer is the upstream's own status and body, with the same
+response-header strip, 5 MiB cap and deadline as a paid call, and never the paid
+wrapper. A text body and the header values go through the proxy's secret
+redaction. One exception: an upstream 401, 402 or 403 on a free call is answered
+by the proxy itself, with 502 `free_upstream_auth_refused`, no upstream body or
+headers, and a log line — on a keyed upstream those statuses mean the merchant's
+key was refused, and an anonymous caller is not told so in the upstream's words.
+An upstream 402 is never passed on as a payment challenge. An upstream 407 is
+not observable through the proxy's HTTP client (the Fetch standard turns a 407
+into a network error), so it is answered as a failed call, 502
+`free_upstream_failed`, with no upstream body either.
+
+**What the merchant accepts.** Anyone who finds the route gets whatever the
+upstream returns to the merchant's own key, up to the limits; an upstream route
+that echoes request headers can hand the key to the caller (the redaction
+replaces only the key written out in full, not an encoded or partial copy); and
+a call that is free at the proxy can still be billed to the merchant's account
+by the upstream. Anyone can keep a free route at its rate and so deny it to
+every other caller, and with it any paid flow that depends on the free call. The
+merchant chooses which routes to expose; the proxy does not judge whether a
+route is safe to give away. The README states all of this in a section a
+merchant reads before listing a free route, and names the alternative that needs
+no free route: a product at a small price (the products file accepts a price as
+low as 1 atomic unit; no payment that small has been settled in a test).
+
+**The discovery document** lists free routes apart from the products, with the
+base path in front, and omits the field when there are none (section 4). There
+is no switch to leave a free route out of the document.
+
+**Haven's own tools.** `haven_quote_x402` and `haven_pay_x402_quote` expect a
+402 challenge. A free route answers 200 with the upstream's body, so a quote or
+pay call on it fails with `API_ERROR` (the SDK's `X402UnexpectedStatusError`,
+carrying the status). A buyer's agent calls a free route directly, as a plain
+HTTP request, and not through the payment tools; the README says so.
 
 ## 4. The discovery document
 
@@ -350,6 +705,7 @@ route, or refused when it is not a product route.
       "description": "One chat completion on openai/gpt-6-sol, up to 1,000 output tokens."
     }
   ],
+  "free_routes": [{ "route": "GET /v1/status" }],
   "updated": "2026-11-17T00:00:00Z"
 }
 ```
@@ -369,12 +725,16 @@ route, or refused when it is not a product route.
 | `pay_to` | Yes | The receiving address. One setting of the deployment; every product is paid to it. |
 | `settlement.scheme` | Yes | `exact`. The kit does not offer `upto` or `batch-settlement`. |
 | `settlement.facilitator` | Yes | `coinbase-cdp`, the only value for the pilot: the #4890 core is Coinbase's client. |
-| `settlement.methods` | Yes | `["eip3009"]`. The kit advertises EIP-3009 only; ERC-7710 is later work (#4887). |
+| `settlement.methods` | Yes | `["eip3009"]`. The kit advertises EIP-3009 only; ERC-7710 is later work (#5254). |
 | `terms` | Yes | The rules of the sale, stated by the kit and true for every product. See *The rules of the sale* below. |
 | `payment` | Yes | How to pay: the accepted headers, the x402 version and the specification. See *How to pay* below. |
-| `products[]` | Yes | The products-file objects, with one change: `route` carries the deployment's `BASE_PATH` in front of the path, so it is the absolute path a buyer calls (#5034). The other fields are as the products file spells them: `id`, `name`, `model`, `price`, `price_usdc`, `output_token_cap`, `description`, and the optional `input_example`, `input_schema`, `output_example` and `output_schema`. |
+| `products[]` | Yes | The products-file objects, with one change: `route` carries the deployment's `BASE_PATH` in front of the path, so it is the absolute path a buyer calls (#5034). A path parameter is listed as the file writes it, `{name}`, and the buyer replaces it with a value (#5129). The other fields are as the products file spells them: `id`, `name`, `model`, `price`, `price_usdc`, `output_token_cap`, `description`, and the optional `input_example`, `input_schema`, `output_example` and `output_schema`. |
 | `products[].price_usdc` | Yes | The same price as a decimal USDC string with no trailing zeros: `"0.01"` for `"10000"`, `"0.018"` for `"18000"`, `"0.0001"` for `"100"`. `price` stays the atomic string, unchanged. |
 | `products[].output_schema` | No | The shape of the answer, when the products file carries one beside `output_example`. Served only, never enforced. |
+| `products[].path_parameters` | No | What each path parameter's value may be, by parameter name (#5155), so an agent can check a value before it calls: `{ "allowed": ["…"] }` or `{ "pattern": "…" }` per parameter. Omitted when the route declares nothing, so a document for a route without a declaration is unchanged. |
+| `products[].sell_check` | No | Never listed: the check route is the merchant's private wiring, like `upstream` (#5184). A buyer learns a product has a check only by calling it and being refused. |
+| `free_routes[]` | No | The routes the proxy forwards without a payment (#5130), listed apart from the products. Each entry is `{ "route": "METHOD /path" }`, with `BASE_PATH` in front, so it is the absolute path a buyer calls. The field is omitted when the products file lists no free route, so a document for a deployment with no free route is unchanged. The upstream is never listed: it is the merchant's private wiring. |
+| `free_routes[].path_parameters` | No | The same declaration as `products[].path_parameters`, for a free route's parameter (#5155). Omitted when the route declares nothing. |
 | `updated` | No | RFC 3339 timestamp of the last change, for caches. |
 
 Every field #4990 adds is optional for readers: a reader that knows version 1
@@ -403,8 +763,11 @@ machine-readable code plus one sentence, and says only what the handler does:
   one; the statement says the merchant published none when it did not).
 
 `terms` says nothing about retries or the payer-signed `SIGN-IN-WITH-X` proof:
-that recourse policy is an open owner question on the epic (#4884, owner
-decision 2, 2026-11-19). A test asserts the absence.
+they stayed out until the recourse policy was decided (#4884, owner decision
+2, 2026-11-19). A test asserts the absence. The policy was decided for the
+pilot on 2026-12-03 (section 13): the merchant refunds by hand, from the list
+the kit's `owed` command prints (section 12, #5245). Whether
+`terms` should now state it has not been decided.
 
 ### How to pay
 
@@ -414,6 +777,9 @@ payload's shape is specified:
 - `headers`: `["PAYMENT-SIGNATURE", "X-PAYMENT"]`, the two the proxy accepts
   (`handler.ts`), with `preferred_header: "PAYMENT-SIGNATURE"`.
 - `x402_version: 2`.
+- `x402_versions: [2, 1]`, only on a deployment that has turned x402 version 1
+  on (#5161, section 8): every version a payment may be made in, preferred
+  first. Without the setting the field is absent and the document is unchanged.
 - `spec`: the x402 v2 specification,
   <https://github.com/x402-foundation/x402/blob/main/specs/x402-specification-v2.md>.
   The payload is x402 v2 `exact`, an EIP-3009 `transferWithAuthorization` signed
@@ -431,7 +797,9 @@ handler does for every product and are not products-file content. Everything
 else is either a field of the products file or a setting of the deployment —
 there is no field the kit invents per product. The one field the deployment
 changes is `route`: it carries `BASE_PATH` in front of the products-file path,
-so the document lists the path the handler serves (#5034).
+so the document lists the path the handler serves (#5034). A path parameter is
+listed as the file writes it, `{name}`, and the buyer replaces it with a value
+(#5129).
 
 The document starts from the one the demo merchant serves today
 (`packages/demo-merchant-mcp/src/http.ts`, built from
@@ -480,6 +848,30 @@ clash: the demo's own `/` document already serves a decimal `price_usdc` in the
 same no-trailing-zero form (`formatUsdc` in its `products.ts`), so `price_usdc`
 here keeps that meaning and format.
 
+### Haven's catalogue reads it too (#5249)
+
+A merchant can list its proxy in Haven's catalogue itself. After the domain
+proof, Haven's catalogue probe
+(`packages/backend/src/modules/catalog/http-probe.ts`) reads this document from
+the submitted hostname and sends one unpaid request to the first product it can
+call from the document alone: a `GET` or `POST` route with no path parameter,
+and for a `POST` an `input_example` to send as the body. The listing passes
+when the answer is a payable 402 on the document's `network` and to its
+`pay_to`.
+
+This reader is stricter than the one behind the Products tab. It needs
+`version` exactly `1`, `network`, `pay_to`, the boolean `testnet` and
+`products`, and refuses a document whose `preview.takes_payment` is `false`. A
+listing keeps the product's `id`, `name`, `description`, URL, method and
+`input_example`, and the network. It stores no price and no recipient. The
+demo merchant's reduced document above has no `testnet` and no `route`, so it
+cannot be listed this way.
+
+The kit has no code for this. It does not serve the file form of the domain
+proof, so a kit merchant proves the domain with a DNS TXT record, which a
+platform domain such as `*.up.railway.app` cannot publish. The rules are in
+`docs/operations/catalog-ingestion.md`.
+
 ### Fields for Coinbase's directory
 
 Read from Coinbase's pages on 2026-11-17 (neither page shows a last-updated
@@ -508,13 +900,13 @@ What those pages say decides where the directory fields go:
   setting `DIRECTORY_LISTING` is therefore `off` by default; with it `off` the
   challenge carries no `extensions.bazaar`. Haven's demo (#4892) leaves it off:
   the owner decision of 2026-11-17 on [#4884](https://github.com/d-hinders/Haven-AI/issues/4884) keeps the demo unlisted and parks
-  listing in #4887.
+  listing in #5254.
 - With `DIRECTORY_LISTING=on` the proxy builds the block from the products
   file, and this document mirrors the same metadata so every reader sees it:
 
 | Directory field | Where it lives | Kit source |
 |---|---|---|
-| Route key, `METHOD /path` with a specific method and absolute path | the challenge's `extensions.bazaar` (`method`) and the resource URL | `products[].route` |
+| Route key, `METHOD /path` with a specific method and absolute path | the challenge's `extensions.bazaar` (`method`) and the resource URL | `products[].route`. A templated product lists the route as the file writes it, `{name}` included, with `BASE_PATH` in front — the same rule as the discovery document (#5129). The concrete path is the buyer's, so the merchant cannot list it; a directory that needs one probes the route with `input_example`. |
 | `description`, at most 500 characters | the route's challenge; verify and settle reject a longer one | `products[].description`, which the kit already caps at 300 (section 3) |
 | `info.input` (an example request body) and its schema | `extensions.bazaar` | `products[].input_example`, `products[].input_schema` |
 | `output.example` | `extensions.bazaar` | `products[].output_example` |
@@ -530,7 +922,7 @@ The seller guide does not give the full JSON schema of `extensions.bazaar` or
 a required-or-optional table. Building the block, and checking it with
 Coinbase's validator (`POST https://api.cdp.coinbase.com/platform/v2/x402/validate`
 with `{"resource": ..., "method": ...}`, no API key; it checks reachability,
-the 402 answer and the block), belongs with listing in #4887. The pilot builds
+the 402 answer and the block), belongs with listing in #5254. The pilot builds
 `DIRECTORY_LISTING=off` only.
 
 One side effect to know when listing is turned on: Haven's SDK reads an
@@ -543,7 +935,7 @@ cost of one extra unpaid request against the per-IP limit. A product with an
 `invalid_request_body` instead (section 3), unless its schema admits it, and a
 product that pins a `model` answers it 400 `model_required`, because the `model`
 check runs first; when listing is built
-(#4887), that probe must still reach its 402, so this answer needs a decision
+(#5254), that probe must still reach its 402, so this answer needs a decision
 there.
 
 Conditions the deployment inherits, from the same pages:
@@ -582,6 +974,12 @@ it does not know, because it cannot know what the fields mean.
 After each settled call the merchant sends one sale record to Haven. The record
 is JSON, `POST`ed to `POST /merchant/sales` with
 `Authorization: Bearer <merchant key>` and `Content-Type: application/json`.
+
+**The record is reporting, never a fulfilment signal (#4888).** Haven's answer
+says only whether the sale was stored. A merchant delivers on its own
+settlement result and never on Haven's answer, and never withholds because of
+it. The proxy sends the record after settlement and does not wait for the
+answer before it forwards the call.
 
 **One reporter, two consumers (#4950).** The record is built and sent by the
 shared core, `packages/merchant-payments/src/sale-report.ts`:
@@ -682,7 +1080,7 @@ nothing and the figures stay atomic USDC.
 | `product_id` | Yes | The product's `id` from the products file. |
 | `product_name` | No | The product's `name` when the products file has one; otherwise the proxy sends the `id`. |
 | `amount` | Yes | The settled amount in whole atomic USDC units, as a decimal string. It must equal the product's `price`. |
-| `payer` | Yes | The address that paid. For an EIP-3009 payment from a Haven agent this is the agent's delegate address, not the Haven account (see below). |
+| `payer` | Yes | The address that paid. For an EIP-3009 payment from a Haven agent this is the agent's delegate address, not the Haven account; for an ERC-7710 payment it is the agent's delegate smart account (see below). Haven checks its shape and does not store it: the Sales page's payer is the sender of the on-chain transfer (#5088). |
 | `merchant_reference` | Yes | The merchant's own reference for the sale. A ULID generated once per payment (`sale_<ulid>`, `newMerchantReference` in the core) when the payment is reserved, kept in the consumed-payment store (section 6) and, on the demo merchant, on the settled payment (`SettledPayment.merchantReference`), sent, and logged. A payment has one reference however often its call is retried or its record resent. Haven stores it and does not interpret it. |
 | `receipt_number` | When a VAT rule is configured | The number the payment's receipt carries (section 11), derived from `tx_hash`, so it is known at settlement whether or not the call later delivers. It lets the merchant find the sale on Haven from the receipt and the other way round. Absent when the deployment has no VAT rule and so issues no receipts. |
 | `vat_treatment` | When a VAT rule is configured | The VAT treatment for this payment, `SE_25` or `REVERSE_CHARGE`, decided at settlement from the rule and the request's declaration (section 11). Absent with `receipt_number`. |
@@ -697,6 +1095,22 @@ merchant is therefore from the delegate, and the delegate is the address the
 proxy reads from the payment payload's `from` field and writes into the record.
 The Haven account never appears in the transfer and must not appear in the
 record.
+
+For an **ERC-7710** payment (the demo merchant's behaviour today, the kit's
+after #5254; the kit itself advertises EIP-3009 only) the merchant redeems a
+chain of delegations and the USDC moves **from the buyer's Haven account**
+straight to the merchant. The merchant's own record and receipt name the
+agent's **delegate smart account** as `payer` — the settlement child's
+delegator (`agent_delegate_account` on the receipt; `party-model.ts`) — which
+is neither the account the money left nor the delegate key.
+
+Haven checks the record's `payer` for shape and does not store it (#5088,
+owner decision 2). The Sales page's payer is the sender of the on-chain USDC
+transfer: the delegate key on EIP-3009, the Haven account on ERC-7710. So one
+buyer that pays by both schemes shows as two payers, each a **Wallet** unless
+it is one of the merchant's own contacts, accounts or agents; the page says
+that one buyer can appear as more than one wallet, and never that two rows are
+the same buyer or that a payer uses Haven (#5088 owner decision 1; owner decision 2 on #4894).
 
 For a buyer that is not a Haven agent, `payer` is whatever address signed the
 authorization. The proxy does not guess an identity from it.
@@ -771,13 +1185,24 @@ a record only after 3 confirmations, so a record sent straight after settlement
 usually gets that answer first) — with exponential backoff (1 s, 4 s, 16 s),
 each wait raised to the answer's `Retry-After` (capped at 60 s). After the last
 retry the reporter returns the outcome to its caller. A record still undelivered
-stays in the outbox, which a background task replays every 60 s; a record Haven
-accepts, or refuses for good, is removed from the outbox by key, so no restart
-sends it again. Any other 4xx is not retried: the record was refused, and the
-reporter logs `sales_report_refused` with the answer's status and code. That
-includes 429 (the 120-a-minute limit): the reporter does not resend it, so a
-consumer without an outbox (the demo merchant) loses that record, and #4898
-decides on purpose whether the proxy's outbox takes it. When the outbox is
+stays in the outbox, which a background task replays every 60 s at first, then
+at growing intervals — 2, 4, 8, 16 and 32 minutes, and every hour after that —
+until the record is 24 hours old; a record Haven accepts, or refuses for good,
+is removed from the outbox by key, so no restart sends it again. The outbox
+drops a record only after an attempt made by the running proxy finds it over 24
+hours old (`sales_outbox_gave_up`), so one record gets at most 40 replays in its
+24 hours. A record loaded from the file at startup is due at once, whatever its
+age and `attempts`, so a proxy that was stopped for longer than 24 hours still
+sends what it had queued (#5032). A 401 or a 403 from Haven's auth door — the
+key is missing, wrong or revoked, or Sales is turned off for the account — is
+not a refusal of the record: the outbox keeps it under the same 24-hour rule and
+sends it once the key is accepted. A 429 (the 120-a-minute limit) is kept the
+same way. A 401, 403 or 429 ends the pass: every remaining record would get the
+same answer, so they are not attempted and are not charged an attempt. The
+reporter does not resend a 429, so a consumer without an outbox (the demo
+merchant) loses that record. Any other 4xx is not retried by the reporter: the
+record was refused, and the reporter logs `sales_report_refused` with the
+answer's status and code; the proxy's outbox removes it. When the outbox is
 full the proxy keeps the records it has, logs `sales_outbox_full` for each
 record it cannot add, and the merchant must clear the cause (section 12).
 Haven's ingest is idempotent on chain, transaction hash and account, so a
@@ -832,6 +1257,13 @@ export interface ConsumedPaymentRecord {
    * encoding would turn every known key into `payment_mismatch`.
    */
   authorizationDigest: string
+  /**
+   * #5197: what the payment was first presented on, written by the
+   * reservation and never changed. The proxy records the request's path here
+   * and forwards a settled payment only on it. Absent when `reserve` was given
+   * none (the demo merchant) and on a record made before the field existed.
+   */
+  firstPath?: string
   txHash?: string
   settledAt?: string
   forwardingStartedAt?: string
@@ -858,6 +1290,8 @@ export interface ConsumedPaymentStore {
     merchantReference: string
     authorizationDigest: string
     now: string
+    /** #5197: what the payment is first presented on. Optional: a store keeps it when given. */
+    path?: string
   }): Promise<
     // The token is returned here and nowhere else. The store keeps only its
     // SHA-256, in a column ConsumedPaymentRecord omits, so neither reserve's
@@ -991,8 +1425,20 @@ verify at 30 s, the upstream slot wait at 10 s (taken after verify, section
 When the chain-first read finds the authorization already used, the recovery
 that finds its transaction (`recoverUsedAuthorization` and its log-window scan
 in the core's `cdp-settlement.ts`) replaces verify and settle and is bounded in total at
-`SETTLE_RESOLVE_MS` (30 s), whatever `validAfter` the buyer chose; not found in
-time, the holder answers 503 `settlement_unknown` as for a lost settle answer.
+`SETTLE_RESOLVE_MS` (30 s). **The range it searches is the later of the signed
+`validAfter` and `validBefore - 1,200 s`, less a 150-block margin (#5132).** The
+kit refuses a `validBefore` more than 1,200 s ahead of its clock (the 300 s
+advertised timeout plus 900 s of slack), so every settle call it ever sent for
+the authorization was sent after `validBefore - 1,200 s`, and a transfer before
+that moment was not caused by this kit. The bound comes from the signed
+authorization alone, so it is the same on every presentation, after a release
+and after a restart; the range is about 900 blocks, well inside the 21,600-block
+cap, so it is searched in full. Not found in time, the holder answers 503
+`settlement_unknown` as for a lost settle answer. An authorization used on-chain
+before the range is refused, and the refusal says what is known — no transfer
+for it was found in the time this proxy could have settled it — never that it
+was not used to pay this merchant. That residual is accepted by the owner
+(2026-12-04).
 **Found and checked, the holder does not forward it** (amended by the review of
 #4893). This holder never sent that settlement, and the authorization is
 public in its calldata, so the request may be anyone's replay: another proxy on
@@ -1025,6 +1471,27 @@ does a holder whose hash a restart cleared. **On `not_settleable` the holder
 reads the record again and answers by its state, as any later request would:**
 its own buyer then needs a proof, the same loss path as a restart mid-settle.
 
+**The store's schema and its upgrade (#5197).** The `payments` table had one
+shape from the first image until #5197, which adds `first_path TEXT`, nullable
+and with no default. A new file gets the column from `CREATE TABLE`. An existing
+file gets it at startup: inside the startup transaction, after `CREATE TABLE IF
+NOT EXISTS` (which does nothing to an existing table), the store reads `PRAGMA
+table_info(payments)` and runs `ALTER TABLE payments ADD COLUMN` for each added
+column the table lacks. `ADD COLUMN` appends, so an upgraded file and a new one
+have the same columns in the same order; a test compares the two `table_info`
+results, from a file written with the schema frozen as it was before the
+change. A failure rolls the transaction back and the proxy does not start.
+There is no schema version number: the columns present are the version, and
+every added column must be nullable without a default, so that an earlier image,
+which names its columns in every statement and never the new ones, still reads
+and writes the file. That is what makes going back to an earlier tag work on
+the same volume. It was tested with the earlier image's insert statement
+against a file this image created and against one it upgraded, and in the
+review of #5197 by running the earlier store module against both; the earlier
+image itself was not run. A change that cannot be an
+added nullable column (a new constraint, a changed type, a dropped column) is
+not covered by this and needs its own design.
+
 **One proxy process per `PAYMENTS_DB`.** Clearing every token hash at startup
 is safe only because no other process holds one. The proxy opens the database with
 `PRAGMA locking_mode=EXCLUSIVE` and a write transaction at startup, and refuses
@@ -1039,18 +1506,21 @@ signs this proof (`haven_sign_siwx`). A buyer whose client cannot sign it gets
 no further forward whenever the reserving request's own first forward does not
 deliver: it failed, it never ran (a settlement found later on the chain, a
 restart mid-settle, a holder past its deadline), or the proxy restarted
-mid-forward. Its payment can then only be refunded by hand from the merchant's
-log.
+mid-forward. Its payment can then only be refunded by hand. The merchant
+finds it in its log, or in the list the kit's `owed` command prints from the
+store (below, *The owed list*, #5245).
 
 **The challenge.** The answers that leave a record a proof could forward
 (`upstream_failed_after_settlement`, `payment_retry_needs_proof`,
 `payment_in_flight`, `bad_request_after_settlement`,
+`payment_bound_to_other_path`, `sell_check_refused` and
+`sell_check_rate_limited` on a settled payment,
 `at_capacity_after_settlement`) carry a challenge under
 `sign_in_with_x`. Any other answer whose retry would need a proof (503
 `settlement_unknown`, when the settle lands later) is followed by one
 `payment_retry_needs_proof` round trip, which carries it. The challenge is sent
 in the `{ info, supportedChains }` form, built to what Haven's signer accepts
-(`validateSiwxChallenge` in `packages/signer/src/siwx.ts`), or Haven's buyer
+(`validateSiwxChallenge`, in `packages/sdk/src/siwx.ts` since #5199 and re-exported by `packages/signer/src/siwx.ts`), or Haven's buyer
 cannot answer it:
 
 - the proxy's URL is `https`;
@@ -1144,6 +1614,68 @@ with no event, the authorization can no longer be executed, so nothing was
 paid: the record is released and the payment is refused as unsettled (402
 `settle_failed`).
 
+### The owed list (#5245)
+
+The proxy's command `owed [--json]` reads the store and lists the payments a
+merchant may owe a buyer something for. It is a reader beside the interface
+above, not a method of it: `ConsumedPaymentStore` and the SQLite store are
+unchanged, and the command selects from the `payments` table itself.
+
+| Section | States | Ordered by |
+|---|---|---|
+| `settled_not_delivered` | `settled`, `forwarding`, `failed`, `exhausted` | `settledAt`, then `key` |
+| `outcome_unknown` | `settling`, `settlement_unknown` | `reservedAt`, then `key` |
+
+A `delivered` record is never listed. The settled section is every record that
+has a settlement and no delivery; the unknown section is every record whose
+settlement the store does not know, and the command does not read the chain to
+resolve it. Each row carries the payment's key, the address that paid, the
+stored amount and the same amount in USDC (the core's `formatUsdcAtomic`), the
+chain, the product, the path first presented on (null on a record made before
+#5197), the transaction hash, the stored times and `validBefore`, the forwards
+used and left, the last failure reason, the merchant reference and the
+`saleReported` flag. It never reads the token hash or the authorization digest.
+
+The forwards left are `MAX_FORWARDS_PER_PAYMENT` minus `forwardCount`, never
+read from the state: a `failed` record whose third forward failed has none
+left, although the store marks it `exhausted` only when a fourth is asked for.
+A `forwarding` record is labelled as a forward that did not finish, which the
+merchant's API may have completed, and its failure reason belongs to an
+earlier attempt. The text output ends with the count and the USDC total per
+chain of the settled section; the unknown section is not in it.
+
+The command opens the file with `readOnly: true` and never through the proxy's
+opener, whose startup takes the exclusive lock, creates the schema and clears
+every token hash. It therefore writes nothing: the store's directory holds the
+same bytes after a run. Two consequences:
+
+- **The one-process rule holds for readers.** A running proxy's exclusive lock
+  answers the command's first read with `SQLITE_BUSY`, and the command says the
+  store is in use and exits 1. The merchant stops the proxy, or points
+  `PAYMENTS_DB` at a copy: a copy of the directory taken with the proxy
+  stopped, or a snapshot that includes the `-journal` file.
+- **A store with an unfinished write is not read.** A proxy killed mid-write
+  leaves a journal SQLite must roll back before any read, and a read-only
+  connection cannot: SQLite answers `SQLITE_READONLY_ROLLBACK`. The command
+  exits 1 and leaves the store and its journal as they are. The proxy's own
+  start rolls the write back.
+
+The command reads the columns the table has (`PRAGMA table_info`), so a store
+made before `first_path` existed is listed with a null path and is not
+upgraded. It cannot record that a refund was made: the store has no such
+state, so a refunded payment stays listed. It names the payer only as the
+address that paid, and where a refund goes is not decided here (#5254).
+
+The text output escapes what it prints from the store (#5248): every character
+the kit refuses in a products file (`FORBIDDEN_TEXT` in `src/products.ts`) is
+written as `\xNN` or `\uNNNN`, so a store edited by hand, or written by
+something other than the proxy, cannot put a control character on the terminal
+or start a line of its own. `--json` is not escaped. A stored `validBefore`
+that is not a valid time is listed in words, `not a valid time (stored: …)`,
+instead of failing the command, and a `PAYMENTS_DB` that names a directory is
+refused in words before the store is opened. `owed --help` prints the commands
+and exits 0.
+
 ### Policy per consumer
 
 - **Demo merchant.** An in-memory `Map` behind the interface. A known key
@@ -1200,15 +1732,20 @@ taken from the core's constants: the 10 s chain read before verify, verify at
 290 s, which leaves 10 s of Haven's hosted 300 s delivery wait for transit. That keeps the ordinary case
 well inside Haven's deadline; it does not make a timeout impossible. When
 every step runs to its limit Haven can still time out first, and records the
-payment as funded but undelivered, which is the open owner question in
-section 13. A call **failed** when any of these is true:
+payment as funded but undelivered, which is the loss path the pilot accepts
+(section 13). A call **failed** when any of these is true:
 
 - the deadline passed before the response was complete;
 - the connection was refused, reset, or the DNS lookup failed;
 - the upstream answered 5xx, 408 or 429;
-- the upstream answered 401, 402, 403 or 407: the merchant's own key or
-  account was refused, which is not the buyer's fault (logged as
-  `upstream_auth_refused`; the merchant must fix its key);
+- the upstream answered 401, 403 or 407: the merchant's own key or account was
+  refused, which is not the buyer's fault (logged as `upstream_auth_refused`;
+  the merchant must fix its key);
+- the upstream answered 402: several APIs answer 402 for their own billing state
+  (an account out of credit), so it is logged as `upstream_payment_required`,
+  distinct from a refused key (#5154). It is still a failed call, and it still
+  stops the proxy selling that upstream's products (§7, *An upstream that
+  refuses the merchant's key*);
 - the response body was truncated: fewer bytes than `Content-Length`, or an
   SSE stream that ended without the upstream's terminal event (`data: [DONE]`
   for an OpenAI-compatible stream);
@@ -1241,11 +1778,12 @@ The proxy removes these request headers and never forwards them:
 `Authorization`, `Cookie`, `Proxy-Authorization`, `Host`, `Content-Length`,
 `Transfer-Encoding`, `Connection`, `Keep-Alive`, `TE`, `Trailer`, `Upgrade`,
 `Expect`, `X-Forwarded-For`, `X-Forwarded-Host`, `X-Forwarded-Proto`,
-`Forwarded`, `X-Real-IP`, `x402-wallet`, `mcp-session-id`, and any header the
-buyer names in `Connection` (`STRIPPED_REQUEST_HEADERS` and `buildUpstreamHeaders` in
-`packages/paywall-proxy/src/forward.ts`). `Expect` is removed because Node's
-`fetch` refuses it, so a buyer's `Expect: 100-continue` would fail the call
-after settlement.
+`Forwarded`, `X-Real-IP`, `x402-wallet`, `mcp-session-id`, `Payment-Reference`,
+`Payment-Transaction`, `Payment-Product`, `Payment-Network`, `Payment-Payer`,
+and any header the buyer names in `Connection` (`STRIPPED_REQUEST_HEADERS` and
+`buildUpstreamHeaders` in `packages/paywall-proxy/src/forward.ts`). `Expect` is
+removed because Node's `fetch` refuses it, so a buyer's `Expect: 100-continue`
+would fail the call after settlement.
 
 `PAYMENT-SIGNATURE` and `X-PAYMENT` are the buyer's payment; the upstream has no
 use for them and must not see them. `X-Tax-Declaration` and `SIGN-IN-WITH-X` are
@@ -1261,6 +1799,120 @@ On the response side the proxy removes any upstream `PAYMENT-REQUIRED`,
 `PAYMENT-RESPONSE`, `x-receipt-json` and `x-receipt-url` header and sets its own `PAYMENT-RESPONSE` with the
 settlement. It forwards the upstream's other headers, including
 `Content-Type` and `X-Opper-Cost`.
+
+### The payment's reference (#5183)
+
+A forwarded paid call carries four request headers the proxy sets from the
+payment's own record, so an API whose call has a side effect can apply it once
+and tie it to the payment:
+
+| Header | Value |
+|---|---|
+| `Payment-Reference` | The `merchantReference` the store reserved for the payment. The same on every forward of one payment authorization — after a restart, and on a forward served on a `SIGN-IN-WITH-X` proof. It is generated once, when the payment is reserved. |
+| `Payment-Transaction` | The settlement transaction hash (`record.txHash`). |
+| `Payment-Product` | The product `id` the payment was reserved for (`record.productId`). |
+| `Payment-Network` | The chain the payment settled on (`record.chain`, e.g. `eip155:84532`). |
+
+The payer's address is not sent (owner decision 3, 2026-12-09): the design
+withholds it from the upstream today, and an upstream can be a third party's
+API. `Payment-Payer` is in the strip list anyway, so a caller cannot make the
+upstream believe the proxy named a payer.
+
+The headers are always sent on a paid call — there is no opt-in setting — and
+only to the product's own upstream, a named upstream included. A free call
+passes no payment and carries none of them. The reference is never disclosed to
+the buyer: it appears in no answer, paid or unpaid.
+
+**What the path binding does and does not remove (#5197).** The proxy forwards a
+settled payment only on the path it was first presented on (section 3), so the
+same reference no longer arrives for a different path target. It can still
+arrive for a different target in three cases: the payment was recorded before
+the path was kept, or while an earlier image ran; the merchant's API takes its
+target from the query string or the body, which the binding does not cover; or
+the merchant's API is called by something other than this proxy. An API that
+keys on the reference alone grants once; an API that keys on reference plus
+target grants twice. The README still tells a merchant's API to key on the
+reference alone and refuse a repeat whose target differs.
+
+### A worked example: a credit top-up (#5185)
+
+The reference headers are only useful if a merchant's API uses them, so the kit
+carries one worked example: a stand-in credit service that grants a fixed pack
+of credits to an account named in the path, once per payment.
+
+- **`packages/paywall-proxy/demo/credits-products.json`** — three products, one
+  per pack size, on `POST /v1/accounts/{account}/credits/{small,medium,large}`,
+  with the account declared as a path parameter (`[a-z0-9][a-z0-9-]{2,31}`); and
+  the balance route, `GET /v1/accounts/{account}/balance`, as a free route.
+- **`packages/paywall-proxy/demo/credits-api.mjs`** — the stand-in, plain
+  JavaScript with no dependencies, outside `src/` and outside the image. It
+  refuses a grant that does not carry the merchant's key, applies each
+  `Payment-Reference` once, answers a repeat with the first answer it stored,
+  and refuses a repeat whose account differs from the first. A harness switch
+  makes it grant, store the answer, then fail to deliver it.
+- **Two upstreams, one service.** The grant route names `credits`, which carries
+  the merchant's key; the balance route names `credits_public`, whose auth is
+  `none`, because a free route with a path parameter may not name a keyed
+  upstream (§3, *Free routes*). The balance route is free so a buyer can read it
+  before paying.
+- **`packages/paywall-proxy/src/credits-example.test.ts`** — starts the stand-in
+  as a process and the proxy in front of it with the example's own products
+  file, then: refuses a grant without the key and grants nothing; pays for a
+  pack and reads the balance up by the pack once; fails the answer after
+  granting, presents the payment again with a `SIGN-IN-WITH-X` proof, and reads
+  the balance unchanged and the answer the first result; presents the same
+  payment on another account's path and reads exactly one grant; and runs
+  `check --products` over the file.
+
+The cross-account case is the one #5184 changes. Its check (a product naming a
+check against the merchant's API before the buyer pays) has not shipped, so the
+stand-in is what refuses the second target, and the test asserts the stand-in's
+409. When #5184 ships, the example uses its check and the test asserts the
+proxy's refusal instead. The second-forward case is a harness step in that
+test. Haven's SDK now makes it too (#5199, section 8), and is tested against
+the proxy in `haven-buyer-retry.test.ts`.
+
+### The test buyer (#5159)
+
+A merchant cannot see a first sale alone through Haven: a payment from their own
+agent or account is a move between their accounts, so the Haven-agent path needs
+a second Haven user and a public address. The owner chose a test buyer over a
+marked test payment on Haven's side (2026-12-05): one script in the repository,
+`packages/paywall-proxy/test-buyer/test-buyer.ts`, that pays one product once on
+Base Sepolia with x402's own v2 exact client from a test wallet the merchant
+funds from a faucet.
+
+- **Outside the kit.** The script imports nothing from the proxy's sources and
+  nothing in them imports it. The bundle has one entry, the image's runner stage
+  copies `dist` only, and the ignore file keeps the directory out of the build
+  context. The image and the proxy never read, create or hold a wallet key.
+- **One network and one asset, as constants.** `eip155:84532` and Circle's test
+  USDC are fixed in the script. Every option of the challenge must name both, or
+  the script stops before it signs; the x402 client is registered for that
+  network alone and is handed the one option that passed, without the
+  challenge's extensions. A setting chooses the RPC endpoint for the balance
+  read, and the script refuses an endpoint whose chain id is not 84532.
+- **One way to sign.** The x402 client picks its signing method from the
+  challenge. The script refuses any method other than the EIP-3009
+  authorization, which names one payee and one amount and needs no approval, and
+  a validity window above an hour.
+- **No redirect, and a sale only on the proxy's word.** Neither request follows
+  a redirect, so the signed header goes to the address the merchant gave. A sale
+  is printed only when the answer's payment response reports success on Base
+  Sepolia with a transaction hash.
+- **The key.** Read from `TEST_BUYER_KEY`. The script has no call that creates
+  one, answers a malformed or invalid value with a fixed message, and removes
+  the key from every line it prints.
+- **The same path as any buyer.** The proxy has no branch for this payment. The
+  script's test pays the kit's own harness and counts one verify, one settle and
+  one forward.
+- **What it is on the Sales page.** A sale from a wallet outside Haven, counted
+  like any other on the test network, with nothing on Haven's side marking it
+  (owner decision 4). The script's output and the README say that it is the
+  merchant's own test money, that it did not come from a Haven agent, and what
+  that leaves unchecked: a public `https` address, an agent with an open budget,
+  and the funding leg. To be looked at again before Base mainnet (the owner's
+  go-live step, #5061) or fees (#5254 item 9).
 
 ### The upstream key
 
@@ -1279,6 +1931,122 @@ is not required, and setting it — or `UPSTREAM_AUTH_HEADER` or
 carries `upstream_auth: "none"`. Unset, the rule above stands, so a forgotten
 key still refuses startup instead of becoming an upstream 401 after the buyer
 has paid. A buyer's own `Authorization` is stripped either way.
+
+**A free route may name a keyed upstream (#5130).** The owners decided on
+2026-12-04 that it may, with three limits (section 3, *Free routes*): the route's
+own rate across all callers, no path parameters on a free route whose upstream
+carries the key, and a README that says what the merchant accepts. A free call's
+headers are built by the same `buildUpstreamHeaders` a paid call uses, so the
+same strip list applies and a header the caller sends under the upstream's auth
+header name is replaced by the merchant's key. An upstream whose auth is `none`
+but which only the proxy can reach is as privileged as a keyed one: the proxy is
+the only thing in front of it.
+
+### Named upstreams
+
+One proxy may sell products that live on different APIs (#5126). The
+unprefixed `UPSTREAM_*` settings define the upstream called `default`.
+`UPSTREAMS` is an optional comma-separated list of further names, each
+`[a-z][a-z0-9_]*`, never `default`, never repeated. For a name `<N>`
+(upper-cased), `UPSTREAM_<N>_BASE_URL` is required and
+`UPSTREAM_<N>_API_KEY`, `_AUTH_HEADER`, `_AUTH_SCHEME`, `_AUTH` and
+`_CHECK_PATH` mean what their unprefixed twins mean, with the same defaults and
+refusals. One parsing function reads both, so a rule changes in one place, and
+a refusal names the prefixed variable. `UPSTREAM_TIMEOUT_MS` stays one shared
+setting.
+
+- **Default is optional only with `UPSTREAMS` set.** Unset, the unprefixed
+  settings are required exactly as before. Set, `default` exists when
+  `UPSTREAM_BASE_URL` is set, and any other unprefixed upstream setting without
+  it is refused. A product that names no upstream uses `default`.
+- **Cross-check.** `loadConfig` does not read the products file, so one shared
+  function, `assertUpstreamsConfigured`, runs after the products file loads in
+  `start`, `check` and `report-sale`, and refuses a product whose upstream is
+  not configured, naming the product and the upstream. The handler repeats it
+  when it is built.
+- **A key goes only to its own upstream.** The call site passes the matched
+  product's upstream; `upstreamUrl`, `callUpstream` and the header builder take
+  an upstream and not the whole config, and `upstreamFor` fails closed rather
+  than fall back to `default`. The upstream comes only from the matched
+  product. Product matching is unchanged (the route, then the body's `model`
+  where products share a route), and nothing else in the request, no header,
+  query or other body field, changes which upstream is called. Two products on
+  one route with different models may sit on different upstreams.
+- **Redaction.** Every upstream's key is in `secretValues`, after the existing
+  entries, so the logger, the console redaction and the handler remove it. The
+  `started` line keeps `upstream_auth` for the default upstream (left out when
+  there is none) and, with `UPSTREAMS` set, adds `upstreams`: the names, nothing
+  else about them.
+- **Shared response rules.** Status classification, the 5 MiB response cap,
+  `UPSTREAM_TIMEOUT_MS` and the rule that an event stream not ending in
+  `data: [DONE]` is failed apply to every upstream and have no per-upstream
+  form.
+
+### An upstream that refuses the merchant's key (#5154)
+
+A paid call is forwarded with the merchant's key. When the upstream answers 401,
+403 or 407, or 402, the buyer has already paid for a call that will fail the same
+way, so the proxy stops asking for payment for the products on that upstream.
+The state is per upstream (`upstream-health.ts`), so one upstream's refusal stops
+only the products on it.
+
+- **The stop.** One refusal on a paid call is enough. An unpaid request for a
+  product on that upstream is answered 503 `merchant_not_ready` with
+  `reason_code` (`upstream_auth_refused` for 401, 403 and 407;
+  `upstream_payment_required` for 402) and `retry_after_s`, before any verify or
+  settle call. A payment header presented while the upstream is closed is
+  answered the same way and is not settled. A refusal seen on a free route (the
+  502 path) is logged and does not stop paid products (owner decision 3,
+  2026-12-05).
+- **The payment that was refused keeps today's answer.** It is recorded failed,
+  logged, and answered 200 `upstream_failed_after_settlement` with the retry
+  information (section 8). Nothing about money that has moved changes.
+- **The resume, with `UPSTREAM_CHECK_PATH` set.** The proxy probes that path
+  every `UPSTREAM_PROBE_INTERVAL_MS` (30 s) and reopens only when the probe
+  answers a 2xx, so no buyer pays for the test. The probe is started by the first
+  request that arrives at or after the interval; a proxy with no traffic probes
+  nothing. A probe that fails restarts the interval.
+- **The resume, without a check path.** After `UPSTREAM_COOL_DOWN_MS` (60 s) the
+  proxy issues challenges again and lets one paid call through. If that call is
+  delivered the upstream reopens; if it is refused the proxy stays closed for
+  another 60 s. A call that never reaches the upstream (a payment refused at
+  verify, a settle that failed, no upstream slot) gives the trial back, so the
+  next paid call may be the trial.
+- **The boundary.** The state lives in the proxy process: a restart starts
+  selling again, and the first paid call after it is the evidence that decides.
+  A known key — a payment that already settled — is never gated: it keeps
+  today's answer.
+- **What is logged.** `upstream_refused_stop` (with `upstream`, `reason`,
+  `upstream_status`, `resume` and `retry_after_s`), `upstream_refused_stay_closed`
+  for a refused trial, and `upstream_resumed` (with `upstream` and `via`, `probe`
+  or `paid_call`). The upstream's name is in these lines and never in a response;
+  the key is in neither.
+- **`/healthz`.** It stays 200 for a proxy that is up and carries
+  `upstreams_refusing`, the count of refusing upstreams, only when it is above
+  zero. It never carries their names: `/healthz` is public and the README keeps
+  upstream names private. The discovery document is unchanged.
+- **The 503's body.** `{ error: "merchant_not_ready", message, reason_code,
+  retry_after_s }`, the shape Haven's MCP-merchant path reads
+  (`packages/mcp-server/src/tools/support/mcp-context.ts`). The kit's other 503s
+  send `retry_after_seconds`; this one carries `retry_after_s` because that is
+  the name Haven reads. A Haven agent paying the kit over plain HTTP gets
+  `MERCHANT_NOT_READY` from this: `haven_quote_x402`
+  (`packages/mcp-server/src/tools/plain-http-x402.ts`) maps the shape with the
+  same classifier the MCP-merchant path uses, carries the reason code and the
+  retry hint, and creates no payment (#5174). A 503 that is not this shape keeps
+  the generic answer.
+- **What a Haven agent reads from a check refusal.** A `400`
+  `sell_check_refused` (section 8) met before payment is reported as
+  `MERCHANT_CHECK_REFUSED`, in a sentence built from the `code` alone (#5198);
+  met on a paid request, the after-funding answer names the code. One classifier in the SDK
+  (`merchantCheckRefusalFor`, `packages/sdk/src/merchant-completion.ts`) decides
+  it for the plain-HTTP quote, the pay tool's unpaid request, the reported paid
+  request and the SDK's own paid retry. Its test input is the proxy's own
+  output (`packages/paywall-proxy/src/__fixtures__/sell-check-refusals.json`),
+  which a proxy test holds equal to what the proxy answers. A change to that
+  file runs the sdk, mcp and mcp-server suites in CI as well as the proxy's,
+  since none of them depends on the proxy. The `429` of a used-up check allowance is not this shape and keeps the
+  generic answer.
 
 ### Body size limits
 
@@ -1312,9 +2080,11 @@ known key but not its `authorizationDigest` (402 `payment_mismatch`): a header
 that has not verified is not yet a payment, and anyone can sign one with an
 empty key or rebuild one from a settled payment. Once an IP is over the limit,
 its requests with an unknown key are answered 429 before they are reserved. A
-header that verifies is not counted, because every hosted Haven buyer reaches
-the merchant from Haven's own servers, one shared address, and counting
-honest payments would throttle all of them together. A 429 comes before
+header that verifies is not counted against this limit, because every hosted
+Haven buyer reaches the merchant from Haven's own servers, one shared address,
+and counting honest payments would throttle all of them together. (On a product
+with a check, the check's own per-address allowance does count the header,
+before it is verified: "The check's limits" below, #5215.) A 429 comes before
 settlement, so a Haven buyer recovers through verify-then-sweep (section 8). **A request whose
 header matches a known key's digest is never answered 429**, so a payer whose
 payment settled can always retry from behind a busy shared address (section 6).
@@ -1364,6 +2134,105 @@ the throttle is shared. Haven can limit failed relays per agent on its side;
 whether the kit should exempt or separately limit a known Haven address is an
 open owner question (section 13).
 
+### Free routes' limits (#5130)
+
+A free route has its own limits, separate from the per-address unpaid limit and
+from the 32 upstream slots, so free traffic cannot take what payments need. A
+free request counts against them whether or not it carries a payment header, and
+the order is the per-address limits, then the route's rate, then the in-flight
+cap; a request refused by an earlier limit takes nothing from a later one.
+
+- **Per address:** 60 free forwards a minute with a burst of 10, and 10 at once,
+  counted against the same client address the unpaid limit uses. Over it the
+  answer is 429 `rate_limited`. Buyers whose free call goes through Haven's
+  servers share one address, so they share this rate.
+- **Per route, across all callers:** at most `rate_per_minute` forwards to the
+  upstream in any 60 seconds for that route, whatever address they come from,
+  with no burst above it. The default is 60; the products file sets it per route.
+  Over it the answer is 429 `free_route_rate_limited` with `Retry-After`, and the
+  upstream is not reached. The count is in memory, for the one process the kit
+  runs as; a restart resets it. This is the one number that bounds what
+  anonymous callers can spend on the merchant's upstream: the per-address rate
+  does not bound a caller with many addresses, and the in-flight cap bounds
+  concurrency, not volume.
+- **In flight, across all callers:** 16 free forwards at once, taken without
+  waiting and never queued with paid calls. Over it the answer is 503
+  `free_at_capacity`, and the upstream is not reached.
+
+A flood of free traffic therefore cannot take the per-address allowance or the
+upstream slots a payment uses: a paid call is still verified, settled and served
+while the free in-flight cap is reached, and a fresh payment from an address
+that is flooding a free route is not answered 429 because of its free traffic.
+
+### The check's limits (#5184)
+
+A product's `sell_check` has its own bounds, separate from every limit above and
+from the 32 upstream slots a paid forward uses.
+
+- **An unpaid request's check draws from a per-address allowance:** 60 checks a
+  minute with a burst of 10, counted against the same client address the unpaid
+  limit uses. Over it the answer is 429 `rate_limited` with `Retry-After`, and
+  the check is not made. It is a rate limit and never `unavailable`: a Haven
+  buyer must be able to tell "ask again later" from "the merchant cannot
+  answer".
+- **A payment header the store does not know counts as unpaid (#5215, owner
+  decision 2026-12-20).** Its key is the payer and nonce the caller wrote, which
+  cost nothing to change, so it is no basis for an allowance: as first built,
+  the check on such a header drew from a per-payment allowance keyed by them,
+  and 40 forged headers from one address reached the merchant's check 40 times.
+  For 40 unpaid requests the issue recorded 9; re-measured in the review of the
+  fix it is 10, the burst. The check now draws from the
+  same per-address allowance as an unpaid request's (`sellCheckUnpaidLimiter`,
+  keyed by the client address), and its 429 is counted in `unpaid_traffic` as
+  `sell_check_per_address`. One address holds at most 10 such checks in flight
+  (`unpaidConcurrentPerIp`), counted on its own: it is not the address's 10
+  unpaid request slots, so the rule above that a request with a payment header
+  does not count toward those still holds.
+- **A payment the store holds draws from its own allowance, of the same size,
+  counted per payment.** That is a settled payment presented again
+  (`forwardWithProof`). An honest payment needs at most three checks, because
+  it is forwarded at most three times.
+- **Each draws from its own cap on checks in flight, taken without waiting.**
+  Three gates, one for unpaid checks, one for headers the store does not know
+  and one for payments it holds, each holding at most 16 checks at once. A
+  header nothing has verified never holds the gate of payments the store holds.
+  It has a gate of its own, and not the unpaid one, so that a flood of plain
+  unpaid checks still cannot stop the check of a first payment (#5184's owner
+  decision 7, as far as it can hold once such a header counts as unpaid). One
+  address cannot fill that gate, because 10 is fewer than 16;
+  `sell-check-unverified.test.ts` pins that the two limits stay in that order.
+  No gate is the 32 upstream slots: a check in flight never holds one, so many
+  checks cannot stop a paid forward from getting a slot. Over a cap the answer
+  is the same 429 `rate_limited` before settlement.
+
+**The cost the owner accepted with #5215.** Every hosted Haven buyer reaches the
+merchant from one shared address, so on a product with a check those buyers
+share one allowance (60 a minute, a burst of 10) and one count of 10 in flight
+for the check on a first payment. The unpaid request that fetches the challenge
+draws from the same allowance, so one purchase of such a product takes two
+checks from the address. Measured at the default limits, one address buys a
+product with a check 5 times in a row where it buys one without a check 9
+times (`sell-check-unverified.test.ts` pins both); by arithmetic the sustained
+rate is 30 purchases a minute, where the per-payment rule allowed 60. A hosted
+purchase that makes a second unpaid request (a quote, then the payment's own
+challenge fetch) takes three checks; that count is read from the README's
+description of the hosted tools and is not measured. A buyer answered 429 on
+its check has had nothing verified or settled: the check runs before verify.
+What is not bounded per address is unchanged: several addresses together can
+still fill a gate, as they could before, and a first payment is then answered
+429.
+
+The check's own deadline is 5 s. It runs before the buyer pays, so it is short:
+`UPSTREAM_TIMEOUT_MS` (up to 180 s) is far too long to hold a buyer who has not
+been charged yet. A check that does not answer in time refuses the sale.
+
+A 401 or 403 from the check does **not** feed the #5154 upstream-health state.
+The check is an unpaid-path call, and only a paid call's refusal closes an
+upstream (owner decision 3, 2026-12-05); a free route's refusal is logged and
+does not either. The consequence is fail-closed and visible: a merchant whose
+key is refused sees every checked sale refused with `unavailable`, and `check`
+names the refused key on its `upstream` line.
+
 ### Streamed responses
 
 The proxy buffers the upstream response in full and does not stream. A request
@@ -1404,6 +2273,21 @@ would corrupt the goods). The proxy logs `overage_tokens` from
 `usage.completion_tokens` when the upstream reports it, and the merchant's
 recourse is to lower the cap or raise the price.
 
+The cap can also deliver nothing. On a reasoning model the hidden reasoning
+tokens count toward `max_tokens`, so a capped call can spend the whole cap on
+reasoning and return `content: ""` with `finish_reason: "length"` — measured on
+`gemini/gemma-4-31b` at a cap of 300 (297 of 297 completion tokens were
+reasoning), and at 1,000 and 2,000 on one prompt (#5108). `overage_tokens`
+cannot see it, because the completion is under the cap. The proxy logs
+`empty_answer` after a delivered chat completion whose first choice has
+`finish_reason: "length"` and empty or absent `message.content`, with `key`,
+`product_id`, `completion_tokens` and `reasoning_tokens` when the upstream
+reports them, and never the content. A choice whose `content` is null but whose
+`tool_calls` is non-empty is an answer, not an empty one. A product with no cap
+logs nothing: the proxy did not truncate that call. A streamed (SSE) answer is
+not JSON, so neither `overage_tokens` nor `empty_answer` fires on it. The
+logging cannot throw: an unparseable body still delivers.
+
 ## 8. Refusals before settlement, and every answer after it
 
 Haven's SDK classifies the answer to a paid retry
@@ -1433,30 +2317,92 @@ reached the merchant is never reported as rejected.
 
 The order of checks on a paid request is: the body checks (the size, JSON,
 `model`, the product's `input_schema` on the body as sent, then the cap); then
-derive the key and look it up in the store, where a known key is answered by
-the table *For a known key* below (a body-check failure on a settled key is
-200 `bad_request_after_settlement`); then, for an unknown key, the payment
-checks below; then the per-IP rate limit and the verify cap (section 7); then
-reserve, the chain read, verify, the upstream slot wait, and settle. An unpaid
-request runs the same body checks before it is given the challenge, so a body
-that fails them is refused before a payment is ever signed.
+derive the key and look it up in the store. A known key is answered by the table
+*For a known key* below (a body-check failure on a settled key is 200
+`bad_request_after_settlement`), and a re-forward of a settled payment, after
+the payer's proof, first compares its path with the one the payment was first
+presented on (#5197; 200 `payment_bound_to_other_path`, no forward used) and
+then runs the product's `sell_check`, before the upstream slot (#5184), so a
+refusal is 200 `sell_check_refused` with no forward used. An
+unknown key runs the product's `sell_check` before the payment checks below
+(#5184), so a refusal is 400 `sell_check_refused` and nothing is verified or
+settled; then the payment checks, the per-IP rate limit and the verify cap
+(section 7), then reserve, the chain read, verify, the upstream slot wait, and
+settle. An unpaid request runs the same body checks and the same check before it
+is given the challenge, so a body or a target that fails them is refused before
+a payment is ever signed.
 
 ### A way in, and a wrong method (#4989)
 
 An agent given only the base URL has to be able to find the products. `GET /`
-(unless the products file sells `GET /`) and every unknown path answer 404
-`unknown_route` with `discovery_url`: the absolute URL of the discovery
-document, `<origin>/.well-known/x402`, which is where the products are listed.
-The origin is `PUBLIC_BASE_URL` when set, otherwise the request's `Host`. It is
-still a 404 for an unknown path, and the discovery document is still served
-outside `BASE_PATH`.
+(unless the products file sells `GET /` or lists it as free) and every unknown
+path answer 404 `unknown_route` with `discovery_url`: the absolute URL of the
+discovery document, `<origin>/.well-known/x402`, which is where the products and
+the free routes are listed. The origin is `PUBLIC_BASE_URL` when set, otherwise
+the request's `Host`. It is still a 404 for an unknown path, and the discovery
+document is still served outside `BASE_PATH`. #5130: a path that is neither a
+product nor a listed free route is still answered 404.
 
-A path that is sold, but not with the request's method, is a 405
-`method_not_allowed` with an `Allow` header listing the methods it is sold with,
-and `expected` carrying the same list. `HEAD` is not a sold method (the products
-file's methods are `GET`, `POST`, `PUT`, `PATCH` and `DELETE`), so it gets the
-405 too. `OPTIONS` answers 204 with the same `Allow` and no body. Neither makes
-a facilitator call.
+A path that is served, but not with the request's method, is a 405
+`method_not_allowed` with an `Allow` header listing the methods it is served
+with, and `expected` carrying the same list. `HEAD` is not a served method (the
+products file's methods are `GET`, `POST`, `PUT`, `PATCH` and `DELETE`), so it
+gets the 405 too. `OPTIONS` answers 204 with the same `Allow` and no body.
+Neither makes a facilitator call. Every route that matches the path counts,
+literal or not, paid or free (#5129, #5130), so a path sold by
+`GET /v1/items/latest` and `DELETE /v1/items/{id}` answers `Allow: GET, DELETE`,
+and a free `GET /v1/items` beside a paid `POST /v1/items` answers
+`Allow: GET, POST`.
+
+### A free route (#5130)
+
+A request on a route the merchant listed as free is forwarded without a payment,
+whatever header it carries. It makes no verify, settle or chain call, writes
+nothing to the consumed-payment store, sends no sale record and issues no
+receipt. Its answer is the upstream's own status and body, with the same
+response-header strip, 5 MiB cap and deadline as a paid call, and never the paid
+wrapper; a text body and the header values go through the proxy's secret
+redaction. The limits are section 7's *Free routes' limits*.
+
+| Condition | Status | Body `error` |
+|---|---|---|
+| The route is at its rate across all callers | 429 | `free_route_rate_limited`, with `retry_after_seconds` and `Retry-After` |
+| The address is over its free per-address limit | 429 | `rate_limited` |
+| The free forwards in flight are at the cap | 503 | `free_at_capacity`, with `retry_after_seconds` and `Retry-After` |
+| The upstream answered 401, 402 or 403 | 502 | `free_upstream_auth_refused`, with no upstream body or headers |
+| The upstream failed, timed out, answered 407, or its body was over 5 MiB | 502 | `free_upstream_failed`, with no upstream body or headers |
+| The request body is over 1 MiB | 413 | `body_too_large` |
+
+An upstream 402 is never passed on as a payment challenge. An upstream 407 is
+not observable through the proxy's HTTP client (the Fetch standard turns a 407
+into a network error), so it is answered as a failed call. Each free forward
+logs one `free_forward` line with the route as listed (never the query string)
+and either `upstream_status` or the `reason` there is none, and never a secret.
+#5154: the `reason` is `upstream_auth_refused` for 401 and 403 and
+`upstream_payment_required` for 402, so a merchant can tell the two apart. A free
+route's refusal is logged and does not stop paid products.
+
+### A refused path parameter (#5129, #5155)
+
+A parameter segment that contains an encoded slash or backslash (`%2F`, `%5C`,
+any case), does not decode, or decodes to exactly the route's own parameter in
+braces (`%7Bid%7D` on `/v1/items/{id}`: the template sent unfilled) is refused
+before any challenge and makes no upstream call. The answer is 400
+`invalid_path_parameter`, with `field: "path"` and a `next`; when the value is
+the unfilled parameter, `next` names it ("replace `{id}` in the path with a
+value"). It is answered when no route without parameters matches the path and
+the path fits a template in every other segment, before the method is looked at,
+so it is the same for every method, `OPTIONS` included. Any other value in
+braces, such as a GUID written `{…}`, is an ordinary value.
+
+#5155 adds a fourth reason: the route declares what the parameter's value may be
+(section 3, *Path parameters*), and the decoded value is neither in the allowed
+list nor matched by the pattern. The answer is the same 400
+`invalid_path_parameter`, with `field: "path"`, a `next` that names the
+parameter and says what is allowed, and `allowed` or `pattern` carrying the
+declaration. It is answered at the same point, before the method is looked at,
+which is why startup requires every route on one path to carry the same
+declaration.
 
 ### The shape of a refusal (#4989)
 
@@ -1477,6 +2423,128 @@ The unpaid 402 body is one shape with every other 402: `error` is a code
 is still encoded from the challenge itself, whose `error` stays the sentence
 "Payment required", so the header is byte-identical to before.
 
+### A contract wallet cannot pay (#5162)
+
+A buyer whose paying address is a contract wallet signs through its contract
+(ERC-1271), or through ERC-6492 before it is deployed. The shared check
+(`verifyAuthorization` in `packages/merchant-payments/src/payment-checks.ts`)
+verifies the EIP-3009 signature with viem's top-level `verifyTypedData`, which
+recovers a signer from the signature and compares addresses. It makes no chain
+call, and viem's own docstring for that function says it "Only supports
+Externally Owned Accounts. Does not support Contract Accounts." The recovery
+lands on the wallet's owner, never on the wallet, so the payment is refused
+before Coinbase's facilitator is asked.
+
+The refusal names the reason and the way out: `payment_invalid`, with
+`field: "payload.authorization.from"` and a `next` that says to pay from an
+ordinary key. The message is "Invalid EIP-3009 signature: it does not recover to
+the payer address. This merchant cannot verify a contract wallet (ERC-1271)
+signature; pay from an ordinary key." The check is shared, so the demo merchant
+answers the same way.
+
+**The token and the facilitator would accept it.** The kit's own check is the
+only thing that refuses. Two sources, read on 2026-12-07:
+
+- **USDC on Base Sepolia.** The implementation behind
+  `0x036CbD53842c5426634e7929541eC2318f3dCF7e` is
+  `0xd74cc5d436923b8ba2c179b4bCA2841D8A52C5B5`, verified on Sourcify with
+  `FiatTokenV2_2` source. Its `EIP3009._requireValidSignature` calls
+  `SignatureChecker.isValidSignatureNow`, which uses `ECRecover.recover` for an
+  address with no code and `isValidSignature` (ERC-1271) for one with code. A
+  deployed contract wallet's signature is accepted; an undeployed one has no
+  code, so it is not.
+- **Coinbase's facilitator.** `@x402/evm` 2.29.0, the version this repository
+  pins, reads `getCode(payer)` in `classifyErc6492Payer` and verifies through
+  `verifyHashSignatureWithCode`: ERC-1271 `isValidSignature` when the payer has
+  code, ECDSA recovery when it does not. An ERC-6492 counterfactual payer is
+  accepted only when its factory is in the facilitator's allowed list. It then
+  simulates `transferWithAuthorization` on the token, so the token's answer is
+  the one that decides.
+
+**Not supported, and why.** Supporting contract wallets would add a chain read
+to the check on an unpaid caller's request, which has to sit behind the same
+limits as the kit's other work for unpaid callers (section 7). That is the
+owner's decision, not this issue's: #5162 builds the pinning test, this finding
+and the refusal. A Haven agent pays by EIP-3009 from its delegate address, which
+is an ordinary key, so Haven buyers are unaffected.
+
+### x402 version 1, beside version 2 (#5161)
+
+A deployment setting, `X402_V1`, off by default (owner decisions of 2026-12-20
+on #5161: accept version 1 during the pilot, and as an opt-in). Off, the request
+path takes none of this section's branches and every answer is what it was:
+`x402-v1-off.test.ts` pins the unpaid 402's header and body, the refusal a
+version 1 payment gets, that a version 2 answer carries `PAYMENT-RESPONSE` and
+no `X-PAYMENT-RESPONSE`, and the discovery document's `payment` block, and was
+green on the tree before the setting existed.
+
+Where the two versions differ, read from x402's version 1 specification
+(sections 5.1 to 5.3, read 2026-12-20:
+<https://github.com/x402-foundation/x402/blob/main/specs/x402-specification-v1.md>)
+and from the pinned packages (`@x402/core` 2.29.0 and the legacy `x402` 1.2.0),
+and written out in `x402-v1.ts`. The specification gives the body, the option's
+fields and the payload; it does not name the two headers, which come from the
+client source: version 1
+carries the challenge in the 402's JSON body, names the network (`base-sepolia`)
+where version 2 has a CAIP-2 id, has `maxAmountRequired` for `amount` and the
+resource inside each option, sends the payment in `X-PAYMENT` as
+`{ x402Version: 1, scheme, network, payload }` with no echoed option and no
+resource, and reads the settlement from `X-PAYMENT-RESPONSE`.
+
+With the setting on:
+
+- **The challenge.** `send402` writes the version 1 challenge as the 402's
+  body (`refusalWithV1Challenge`: `error` and `message` first, as on every 402
+  of the kit). It is derived from the same challenge object as the header, so
+  the two cannot disagree. The `PAYMENT-REQUIRED` header is encoded from that
+  object exactly as before. One body cannot hold both shapes: the legacy
+  client's schema refuses a version 2 entry in `accepts`. This is the visible
+  cost of the setting, and why it is opt-in: a client that reads the version 2
+  challenge from the body does not find it.
+- **The payment.** `isV1Payment` is true only for a decoded header whose
+  `x402Version` is the number 1. In `handleUnknownKey`, inside the block whose
+  failures are answered 402 and charged to the address, `normalizeV1Payment`
+  refuses an envelope with any field beyond the four, a scheme other than the
+  quoted one, or a network name other than the quoted network's, and returns
+  the payment with the one quoted option as `accepted`, the quoted resource,
+  and the client's signed payload untouched. From there the code path is the
+  version 2 one: `verifyCdpAuthorization` (signature over the authorization for
+  the deployment's chain id and USDC contract, receiver, amount, window,
+  nonce), the reservation, and `settleThroughCdp`. The facilitator is sent the
+  version 2 form.
+- **What stands in for the two echo checks.** A version 2 payment's `accepted`
+  must equal a quoted option and its `resource.url` must equal the request's. A
+  version 1 payment carries neither, and neither is signed in either version,
+  so the quoted values are used and there is nothing of the client's to
+  compare. No check on a signed field is skipped. The kit issues one option per
+  product, and `normalizeV1Payment` refuses to run on a challenge with any
+  other number.
+- **The key.** Unchanged: `eip3009`, the chain id, the payer and the nonce
+  (section 6). One authorization is therefore one payment whichever version
+  wraps it.
+- **The answer.** A response whose request presented a version 1 payment is
+  remembered for the life of that request (`v1Answers`), and
+  `paymentResponseHeader` adds `X-PAYMENT-RESPONSE` for it beside
+  `PAYMENT-RESPONSE`, with the network's version 1 name, which is what the
+  legacy client's settle-response schema parses. A version 2 request gets
+  `PAYMENT-RESPONSE` only from the kit, also when the payment it presents was
+  first made as version 1. `X-PAYMENT-RESPONSE` is not in the strip list of
+  section 7, so an upstream's own header of that name passes through, as it
+  did before; when the kit adds its own, the delivery path drops the upstream's
+  first, so a version 1 buyer gets one value and it is the kit's (review of
+  #5221: without the drop both were sent, the upstream's first).
+- **Where it shows.** `started` carries `x402_v1: true`, `check` prints an
+  `x402 version 1` line, and the discovery document carries `x402_versions`.
+
+One live version 1 payment has been made (2026-12-20, Base Sepolia, the legacy
+`x402` 1.2.0 client against a proxy on `localhost`, recorded on #5161): the
+live facilitator settled the version 2 form. Not done: no version 1
+client other than the legacy `x402` 1.2.0 and the V1 scheme client of
+`@x402/evm` 2.29.0 has been tried, and no legacy HTTP wrapper has read the
+kit's 402 (`x402-fetch` is not a dependency; its 1.1.0 source was read); the demo merchant is unchanged and refuses
+version 1 as before (the version cross-check in
+`packages/merchant-payments/src/payment-checks.ts` is untouched).
+
 ### Before settlement (unknown key)
 
 | Condition | Status | Body `error` | Challenge? | Haven classification | Buyer recourse |
@@ -1484,11 +2552,20 @@ is still encoded from the challenge itself, whose `error` stays the sentence
 | No payment header, route is a product | 402 | `payment_required`, with `message`; the challenge is in `PAYMENT-REQUIRED` | Yes, in `PAYMENT-REQUIRED` | No payment yet | Pay the challenge |
 | Payment header does not match the challenge (network, asset, `pay_to`, amount, product) | 402 | `payment_mismatch`, with `field` and `expected` when exactly one quoted option shares the payment's method, scheme and network | Yes | Rejected after funding if the agent had funded | Fix the field named; verify, then sweep the delegate |
 | The payment header cannot be read, or decodes without the payload fields | 402 | `payment_invalid`; when it decodes, `field` names the missing field (`payload`, `payload.authorization`, `payload.signature`, `payload.authorization.<field>`) and `next` says what to send | Yes | Rejected after funding if funded | Fix the field named; verify, then sweep the delegate |
+| The payer's signature does not recover to `payload.authorization.from`, which is what a contract wallet (ERC-1271) produces (#5162) | 402 | `payment_invalid`, with `field: "payload.authorization.from"` and `next` | Yes | Rejected after funding if funded | Pay from an ordinary key; a contract wallet cannot pay the kit |
 | The facilitator rejects the payment at verify | 402 | `payment_invalid` | Yes | Rejected after funding if funded | Verify, then sweep the delegate |
 | Settle failed and the authorization is unused (the facilitator answered a definite failure, and no transfer is found on the chain) | 402 | `settle_failed` | Yes | Rejected after funding if funded | Verify, then sweep the delegate |
-| Route is not in the products file, including `GET /` | 404 | `unknown_route`, with `discovery_url` | No | Rejected after funding if paid | Read the products at `discovery_url`; verify, then sweep the delegate |
+| Route is neither a product nor a listed free route, including `GET /` | 404 | `unknown_route`, with `discovery_url` | No | Rejected after funding if paid | Read the products at `discovery_url`; verify, then sweep the delegate |
+| A free route is at its rate across all callers | 429 | `free_route_rate_limited`, with `retry_after_seconds` and `Retry-After` | No | No payment yet | Retry after the time given |
+| The address is over its free per-address limit | 429 | `rate_limited` | No | No payment yet | Retry after the time given |
+| The free forwards in flight are at the cap | 503 | `free_at_capacity`, with `retry_after_seconds` and `Retry-After` | No | No payment yet | Retry shortly |
+| A free call's upstream answered 401, 402 or 403 | 502 | `free_upstream_auth_refused`, with no upstream body or headers | No | No payment yet | Nothing was delivered; the merchant's key was refused |
+| A free call's upstream failed, timed out, answered 407, or its body was over 5 MiB | 502 | `free_upstream_failed`, with no upstream body or headers | No | No payment yet | Retry shortly |
+| A path parameter is refused: it contains `%2F` or `%5C`, does not decode, is the route's own `{name}` sent unfilled, or is not one of the values the route declares (#5129, #5155) | 400 | `invalid_path_parameter`, with `field: "path"` and `next`; `allowed` or `pattern` when the route declares one | No | Rejected after funding if paid | Replace the parameter with a value; verify, then sweep the delegate |
 | The path is sold, but not with this method | 405 | `method_not_allowed`, with `expected` and an `Allow` header | No | Rejected after funding if paid | Retry with a method in `Allow`; verify, then sweep the delegate |
 | The product has an `input_schema` and the body fails it: not JSON, a non-JSON Content-Type, or a schema rule (section 3) | 400 | `invalid_request_body`, with `errors` | No | Rejected after funding if paid | Fix the body named by `errors`; if funded, verify, then sweep the delegate |
+| The product declares a `sell_check` and it did not answer `sell` (#5184) | 400 | `sell_check_refused`, with `code` (`not_found`, `not_allowed` or `unavailable`) | No | No payment yet; rejected after funding if a Haven agent funded its delegate | Nothing was settled; if funded, verify, then sweep the delegate |
+| The product's check allowance or its in-flight cap is used up (#5184) | 429 | `rate_limited`, with `retry_after_seconds` and `Retry-After` | No | No payment yet; rejected after funding if a Haven agent funded its delegate | Retry after `Retry-After`; if funded, verify, then sweep the delegate |
 | Body is not JSON (the product, or on a shared route any product on it, has no `input_schema`) | 400 | `bad_request` | No | Rejected after funding if paid | Verify, then sweep the delegate |
 | The route sells by `model` and the body has none | 400 | `model_required`, with `field: "/model"` and `expected` listing the models sold on the route | No | Rejected after funding if paid | Send one of the models in `expected`; verify, then sweep the delegate |
 | The route sells by `model` and the body's `model` is not sold there | 400 | `model_not_sold`, with `field: "/model"` and `expected` listing the models sold on the route | No | Rejected after funding if paid | Send one of the models in `expected`; verify, then sweep the delegate |
@@ -1498,6 +2575,7 @@ is still encoded from the challenge itself, whose `error` stays the sentence
 | Rate limit: an unpaid request, or an unknown-key payment header from an IP over the limit (section 7) | 429 | `rate_limited` | No | No payment yet; rejected after funding if a Haven agent funded its delegate | Retry after `Retry-After`; verify, then sweep the delegate if funded |
 | Coinbase's facilitator gave no answer at verify, or the settle call was never sent (the reservation is released; nothing settled) | 503 | `facilitator_unavailable`, with `Retry-After` | No | Rejected after funding if a Haven agent funded its delegate | Retry the same header after `Retry-After`; otherwise verify, then sweep the delegate |
 | No verify capacity (before reserve), or no upstream slot within 10 s after verify (the reservation is released; nothing settled) | 503 | `at_capacity` | No | Rejected after funding if paid | Verify, then sweep the delegate |
+| The product's upstream refused the merchant's key (401, 403, 407) or asked for payment (402), and the proxy has stopped selling that upstream's products (#5154) | 503 | `merchant_not_ready`, with `reason_code` (`upstream_auth_refused` or `upstream_payment_required`) and `retry_after_s` | No | No payment yet; rejected after funding if a Haven agent funded its delegate | Retry after `retry_after_s`; verify, then sweep the delegate if funded |
 | Proxy not ready (missing upstream key) | 503 | `not_ready` | No | Rejected after funding if paid | Verify, then sweep the delegate |
 
 **Precedence with `input_schema` (#4988, #4989).** The product is picked by
@@ -1538,9 +2616,12 @@ end of the table. The body's `error` field carries the outcome:
 | A forward for a known key (with a valid proof) and no upstream slot free within 10 s | 200 | `at_capacity_after_settlement`, with `retry_after_seconds: 10` and the challenge; no forward used, the nonce not retired |
 | The payment's three forwards all failed | 200 | `payment_exhausted` |
 | Any forward other than the reserving request's first (a retry, a stale takeover, a settlement found on the chain by a later request) without a valid `SIGN-IN-WITH-X` from the payer (section 6) | 200 | `payment_retry_needs_proof`, with the challenge; nothing forwarded, no forward used |
-| Header matches a known key but not its `authorizationDigest`, or the authorization was used in a transaction that did not pay this merchant | 402 | `payment_mismatch`: not this payment, so a refusal; the record is untouched |
+| Header matches a known key but not its `authorizationDigest`, or the authorization was used in a transaction that did not pay this merchant, or no transfer for it was found in the time this proxy could have settled it (a cancellation, a nonce spent elsewhere, or a transfer before `validBefore - 1,200 s`, #5132) | 402 | `payment_mismatch`: not this payment, so a refusal; the record is untouched. The chain refusal's `message` says what the search proved — no transfer found in that time — never that the authorization was not used to pay this merchant |
 | Payment settled for a different product | 200 | `payment_used_for_other_product` |
+| A settled payment presented with a valid proof on another path than the one it was first presented on (#5197, section 3); a record with no path is not refused | 200 | `payment_bound_to_other_path`, with the challenge and `retry`; not forwarded, no forward used, the nonce not retired, the product's `sell_check` not called |
 | A settled payment whose re-presented body fails the body checks | 200 | `bad_request_after_settlement`, with the challenge, and `errors` when the failure is the product's `input_schema`; not forwarded, no forward used |
+| A settled payment whose re-forward the product's `sell_check` refused (#5184) | 200 | `sell_check_refused`, with `code` (`not_found`, `not_allowed` or `unavailable`), the challenge and `retry`; not forwarded, no forward used |
+| A settled payment whose re-forward the check's allowance or in-flight cap stopped (#5184) | 200 | `sell_check_rate_limited`, with `retry_after_seconds`, the challenge and `retry`; not forwarded, no forward used |
 | Settle outcome not yet known (`settling`, `settlement_unknown`, no `AuthorizationUsed` event yet) | 503 | `settlement_unknown`, with `Retry-After`: not settled, so a refusal; Haven's verify-then-sweep checks status before sweeping |
 | A `settlement_unknown` payment whose authorization expired with no event on the chain | 402 | `settle_failed`: nothing was paid, so this is a refusal, and the buyer verifies then sweeps |
 
@@ -1568,7 +2649,8 @@ end of the table. The body's `error` field carries the outcome:
 The response carries the standard `PAYMENT-RESPONSE` header with the settlement
 transaction hash, so Haven can anchor the evidence. `reason` is one of
 `upstream_timeout`, `upstream_unreachable`, `upstream_status`,
-`upstream_auth_refused`, `response_too_large` or `buyer_disconnected`. A body
+`upstream_auth_refused`, `upstream_payment_required` (#5154: an upstream 402,
+distinct from a refused key), `response_too_large` or `buyer_disconnected`. A body
 shorter than its `Content-Length`, a stream error mid-body, and an
 event stream that ends without `data: [DONE]` are reported as
 `upstream_unreachable`: the upstream did not deliver a complete answer. The
@@ -1577,14 +2659,141 @@ payer over the challenge in this answer, gets the call it paid for, within the
 cap, because the store recorded `failed`.
 
 **Who can present the payment again.** Any buyer that kept its payment header
-and can sign a `SIGN-IN-WITH-X` proof with the payer key can. A Haven agent cannot yet: the SDK records this 2xx as accepted and has no
-retry for it, and `resumeX402Payment` (local signer path only) re-signs the
-same nonce but refuses once the delegate's funds are gone, which after
-settlement they are. Until a Haven-side retry path exists, a Haven buyer
-whose call failed after settlement has paid for nothing, and the merchant's
-log (`upstream_failed_after_settlement`) is where the merchant sees it. **This
-is an open owner question** (section 13): whether the pilot accepts that loss
-path, or a Haven-side retry is built first.
+and can sign a `SIGN-IN-WITH-X` proof with the payer key can.
+
+**A Haven buyer does, in one case, since #5199** (owner decisions of
+2026-12-20). When the SDK's own paid request gets a failed-call answer that
+carries a challenge, it presents the same payment again, in the same call:
+
+- **Where.** `packages/sdk/src/settled-call-retry.ts`, called from the paid
+  request of the path that holds the payer's key, for an EIP-3009 payment. The
+  hosted path has no key: there the agent is told how to do the same with
+  `haven_sign_siwx`, in the skill text and in the answer of a recorded failed
+  call (owner decision 3: guidance, no new tool).
+- **What it signs.** One sign-in message per retry, composed by
+  `packages/sdk/src/siwx.ts` from a challenge it validated against the URL just
+  paid. That module is the signer's, moved to the SDK unchanged so that both
+  use one validator and one composer; it refuses a URL that is not https and a
+  challenge whose domain or URI is another origin's. No new consent is asked of
+  the owner (owner decision 2): the signature moves no money.
+- **Its limits.** Only for the host just paid and only for this payment. "This
+  payment" is Haven's fact, not the merchant's: the retry starts only after
+  Haven recorded the failed call, which it does only for a payment whose
+  settlement it verified, and every answer acted on must name the same
+  settlement transaction. At most two retries, and at most two signatures,
+  whatever `forwards_left` the answer claims; the cap is per paid request. The
+  same request to the same URL, through the same send path as the paid request.
+  The sign-in signed has the shape of the challenge this proxy issues. An
+  allow-list, checked before the validator: six fields and the chain, no
+  others; a `domain` that is exactly the host of the URL just paid and a `uri`
+  that is exactly its origin and path; a nonce of 16 to 64 lower-case hex
+  digits (this proxy issues 32); `issuedAt` and `expirationTime` as plain UTC
+  timestamps. The validator alone accepts a host in any letter case, any
+  single-line URI of the right origin, any string `Date.parse` reads and an
+  alphanumeric nonce of eight characters or more, which on a path with no one looking is
+  room for a merchant's own words. The flattened form of the same challenge
+  and timestamps without milliseconds are accepted too. The signer's
+  tool, where an agent asks for the signature, keeps the validator's wider
+  grammar.
+- **Where it stops, by name.** `payment_exhausted`,
+  `bad_request_after_settlement`, `sell_check_refused`,
+  `sell_check_rate_limited`, `payment_bound_to_other_path` and
+  `payment_used_for_other_product` stop it. `payment_already_delivered` and
+  `payment_in_flight` each have their own stop and are not retried.
+  `payment_retry_needs_proof` is retried with the challenge it carries, and
+  `at_capacity_after_settlement` after the wait it names, bounded at 15
+  seconds; both count toward the two. An answer with no challenge, a challenge
+  that fails validation, a non-2xx, a settled answer for another payment, a
+  settled wrapper under an unknown error, and a retry that cannot be sent all
+  stop it. It never pays again.
+- **The payment header** is the one in the paid request's own receipt object.
+  The retry makes no copy of it and stores it nowhere, and sends it only where
+  the paid request went. The SDK already holds that receipt, header included,
+  in its idempotency cache until the authorization's `validBefore`
+  (`x402-funding-leg.ts`, since #1618), and returns it to the caller; both are
+  unchanged. A test walks the client after a call with a retry and after one
+  without, and finds the header in that one place both times. It is not
+  logged, and it is not put in any answer beyond what was returned before.
+- **What is recorded and returned.** A delivered retry is recorded as any
+  delivered answer, and that record closes the failed-call event written
+  before the retry (section 8 of the payment-sequence document). A retry that
+  does not deliver leaves the event open and the caller gets the FIRST answer,
+  the 200 that said the call failed. The retry's own answer is never returned:
+  a non-2xx out of a paid request reads to every caller as a refusal of the
+  paid request, and the local tools act on that by paying again. A retry
+  answer that is an in-band refusal under a 2xx is likewise not recorded as a
+  rejection after funding.
+- **What counts as delivered.** Any 2xx that is not a settled wrapper. A
+  merchant can therefore make a retry read as delivered with an empty or
+  non-JSON 2xx, as it could on the first answer: the cost is a wrong
+  "delivered" on the owner's record, not money.
+
+**What it does not cover.** The retry runs inside the one paid request. It does
+not run for a payment whose settle outcome was unknown (503
+`settlement_unknown`), for a proxy that restarted mid-settle or crashed
+mid-forward, and nothing goes looking for a failed call later. (A second call
+with the same idempotency key presents the cached payment again and is treated
+like the first.) `resumeX402Payment` does not present the kept header either;
+it re-signs
+the same nonce, which the proxy refuses with 402 `payment_mismatch`. For those
+cases the 2026-12-03 decision stands (section 13): the merchant's log
+(`upstream_failed_after_settlement`) is where the merchant sees it, the kit's
+`owed` command lists it from the store with its amount and product (section 6,
+*The owed list*, #5245), and the merchant refunds by hand.
+
+**What the buyer's side records since #5199.** The SDK no longer records this
+2xx as an accepted delivery. It reads the answer with a closed-set classifier
+(`packages/sdk/src/merchant-call-failed.ts`: status 200, an `error` from the
+set of this section's settled-and-not-delivered answers, and a `payment.tx_hash`
+that is the same transaction the `PAYMENT-RESPONSE` header names), reports the
+merchant's settlement hash to Haven, which verifies it on-chain, and then
+records the reconciliation event `merchant_call_failed_after_settlement`. The
+owner sees the payment as needing attention, with a sentence saying the money
+is with the merchant. Haven records the event only for a payment whose
+settlement it has verified, so that sentence never rests on the merchant's
+answer alone. When Haven does not record it (the settlement could not be
+verified in the SDK's retry window, or the event's own post failed), the SDK
+writes nothing in its place (owner decision 5 on #5199, 2026-12-21). The
+accepted record would say delivered, and once written it makes the event
+unrecordable. With no record the payment reads as confirmed, with no
+`delivered`, and the event can still be recorded later. That holds while a
+settlement gets recorded for it: the backend's settlement sweep, which runs on
+a two-minute tick, attributes the merchant's transfer by the payment's derived
+nonce. If none is recorded after the fifteen-minute grace window, the status
+reads `funded_but_unsettled` / `retry_original_x402_request`, which is false
+for such a payment. A resume then cannot pay the merchant twice: with the
+delegate's funds gone the SDK refuses before contacting the merchant
+(`X402AlreadySettledError`); otherwise it re-signs the same derived nonce, with
+new validity times, which a kit proxy refuses with 402 `payment_mismatch`, and
+the SDK records that as a rejected retry (existing behaviour, not introduced
+here). Whether the sweep runs in a given deployment was read from the code, not
+observed. Such a request takes up to about 7 seconds longer,
+while the settlement report is retried. On the hosted path the agent reports the same thing itself,
+with `haven_report_x402_outcome` and outcome `call_failed`.
+`payment_in_flight`, `payment_already_delivered` and
+`payment_used_for_other_product` are not in the set: none of them is a failed
+call for the request.
+
+**Which buyer paths read the wrapper (#5241).** Two do: the local SDK's own paid
+request (and its settled-call retry), and the agent's report on the plain-HTTP
+path, `haven_report_x402_outcome`. Since #5241 that report also refuses
+outcome `accepted` for any settled answer that is not a delivery (the eight
+failed-call answers, `payment_in_flight`, `payment_used_for_other_product` and
+a settled wrapper under an unknown, non-empty `error` with a well-formed
+`payment.tx_hash`), and so does the backend evidence
+route for such a `merchantResponse`; a failed call is handed back as the same
+call with outcome `call_failed`. `payment_already_delivered` may still be
+reported `accepted`. The hosted MCP completion path
+(`completeX402MerchantCall`) does not read the wrapper: it decides on the HTTP
+status and the MCP tool result alone, and calls none of the classifiers. A kit
+proxy never reaches it, because that path sends the paid request as a JSON-RPC
+`tools/call` to a merchant with an MCP endpoint, and a kit proxy is a
+plain-HTTP merchant whose discovery document has no `mcp_url`. Owner decision
+of 2026-12-21: documented, not built. An SDK test whose name starts
+`#5241 documented, not built`, in the hosted `completeX402MerchantCall`
+characterization, pins today's result (a 200 kit wrapper there is read as
+delivered, and delivery evidence is posted); revisit if an MCP merchant adopts
+the wrapper.
 
 ## 9. The limits Haven's hosted path puts on a response
 
@@ -1765,11 +2974,17 @@ What the merchant runs:
   description, §4; the name defaults to `OPERATOR_NAME` and the description to a
   sentence built from the products file and the network, #5006), optionally
   `OPERATOR_CONTACT`,
-  `UPSTREAM_BASE_URL` (where calls are forwarded),
+  `UPSTREAM_BASE_URL` (where calls are forwarded), optionally `UPSTREAMS` with
+  `UPSTREAM_<NAME>_*` for further named upstreams, which make the unprefixed
+  upstream settings optional (section 7, *Named upstreams*, #5126),
   `BASE_PATH` (the path prefix the products' routes are matched under; empty by
   default), `UPSTREAM_API_KEY` (with `UPSTREAM_AUTH_HEADER` and
   `UPSTREAM_AUTH_SCHEME` when the upstream wants them; or `UPSTREAM_AUTH=none`
-  for an upstream that needs no key, which refuses the other three), Coinbase facilitator
+  for an upstream that needs no key, which refuses the other three), optionally
+  `UPSTREAM_CHECK_PATH` (the cheap authenticated `GET` path `check` calls to
+  prove the upstream key, joined onto `UPSTREAM_BASE_URL`; unset, the check
+  reaches no upstream, #5108; each named upstream has its own `upstream <name>`
+  line), Coinbase facilitator
   credentials `CDP_API_KEY_ID` and `CDP_API_KEY_SECRET` (the pilot settles
   through Coinbase's facilitator only, because the #4890 core is Coinbase's
   client; startup builds one auth header locally before it listens, so a secret
@@ -1794,23 +3009,59 @@ What the merchant runs:
   sales outbox (`SALES_OUTBOX`), used by exactly one proxy process at a time
   (the proxy locks `PAYMENTS_DB` at startup, section 6), so the deployment
   stops the old process before it starts the new one and never runs a second
-  replica on the same store. Losing `PAYMENTS_DB` loses the one-call rule
+  replica on the same store. A stop (`SIGTERM`, `SIGINT` or `SIGHUP`, #5156)
+  stops taking connections and waits for every request handler in flight for
+  up to the drain limit: the holder's 110 s worst case before the upstream call
+  plus `UPSTREAM_TIMEOUT_MS`, 290 s by default, and for each answer to have
+  left the process (`finish`), so a call that started before the signal ends
+  with its own answer, sent whole, and its own record. It does not use
+  `server.close()`, which in Node 24 also destroys connections it judges idle,
+  among them one still writing a paid answer; it stops listening, ends idle
+  connections, and ends each busy one when its answer is out. At the limit it
+  cuts what is left; a paid call cut while waiting on its upstream is recorded
+  `failed` (`buyer_disconnected`), never left `forwarding`, which is what the
+  stop before #5156 did (measured: the buyer saw the socket close and the
+  record stayed `forwarding`). It logs `stopping` and `stopped`
+  (`cut_at_limit`, `still_open`). A second signal cuts at once; a paid call cut
+  that way while still settling stays `settling`, as after a crash, and the
+  next proxy resolves it from the chain (section 6, *Restart and crash
+  answers*). A request on a connection that was still answering when the stop
+  began gets 503 `stopping`. The process holds the lock
+  until it exits, so the host must wait that long before it kills it
+  (`docker run --stop-timeout 300`; Railway's `RAILWAY_DEPLOYMENT_DRAINING_SECONDS`,
+  default 0), and a replacement started during the drain exits with the locked
+  message. Losing `PAYMENTS_DB` loses the one-call rule
   for payments already delivered, so it is backed up like any other
-  ledger, by an in-process backup (the `backup()` function of `node:sqlite`) or a disk
-  snapshot: the exclusive lock shuts every other process out of the file,
-  readers included, so an external `sqlite3 .backup` cannot run while the
-  proxy does. A restored backup is safe for payments delivered after it: a
-  later presentation finds the settlement on the chain and, never having sent
-  it, does not forward it without a proof (section 6). One `PAY_TO` per
+  ledger, by a disk snapshot or by a copy taken with the proxy stopped: the
+  exclusive lock shuts every other process out of the file, readers included,
+  so an external `sqlite3 .backup` cannot run while the proxy does, and the kit
+  has no backup command of its own (#5158). A restored backup does not charge
+  again for payments delivered after it: a later presentation finds the
+  settlement on the chain and, never having sent it, does not forward it
+  without a proof (section 6). With the payer's proof it forwards it once more,
+  so such a payment can be served one more time than it was paid for, to its
+  own payer only (observed for #5158). One `PAY_TO` per
   `PAYMENTS_DB`: two stores on one receiving address would each owe the payer
   a proof-backed call;
 - a health route, `GET /healthz`, which needs no payment and reports
-  readiness (the upstream key present, the store and outbox writable);
+  readiness (the upstream key present, the store and outbox writable), the
+  commit the build was made from (#5151), and, with sales reporting on,
+  `sales.reporting`: what Haven last said about the Sales key, in `check`'s four
+  words (`accepted`, `refused`, `Sales off for the account`, `not verified`),
+  and the outbox depth (#5153). #5154: while an upstream is refusing the
+  merchant's key it also carries `upstreams_refusing`, the count of refusing
+  upstreams, and never their names. It carries no traffic counts: it is public,
+  and per-product counts there would publish the merchant's demand;
 - a pre-flight check, `haven-paywall-proxy check` (#5008), which the merchant
   runs with the proxy stopped before real traffic. It prints one line per check
   (`ok`, `fail`, `skipped` or `not verified`, and a reason in words) for the
   settings (the same `loadConfig` refusal startup makes), the products file (the
-  same `loadProductsFile`), the RPC's `eth_chainId` against `NETWORK`, the
+  same `loadProductsFile`, then the upstream cross-check of §7, the free-route rule and the reserved-path refusal of §3, *Refused routes*), the RPC's `eth_chainId` against `NETWORK`, the
+  upstream (one authenticated `GET` to `UPSTREAM_CHECK_PATH`, and one line per
+  named upstream to its own check path, classified by the
+  live path's own `classifyUpstreamStatus`, so a refused key is named before a
+  buyer pays, #5108; #5154: a 402 prints `asked for payment`, distinct from
+  `refused the key`), the
   Coinbase key (one authenticated `GET …/supported`, and `exact` on the
   configured network), the Sales key (`POST /merchant/sales` with the body `{}`:
   `401` is a refused key, `403` is Sales off for the account, `400` with Haven's
@@ -1818,9 +3069,82 @@ What the merchant runs:
   outbox (the directory, and the store's exclusive lock when the file exists).
   It exits non-zero when any check fails, makes no call that can move money or
   settle, and never prints a secret or an error's message. It does not replace
-  `/healthz`, which stays the running proxy's readiness probe;
+  `/healthz`, which stays the running proxy's readiness probe.
+  `check --products` (#5156) prints the settings and products lines only, with
+  the same refusals; it opens no store and makes no network call, so it runs
+  beside a running proxy and answers whether an edited products file would be
+  accepted;
+- the owed list, `haven-paywall-proxy owed [--json]` (#5245; section 6, *The
+  owed list*), which the merchant runs with the proxy stopped, or with
+  `PAYMENTS_DB` naming a copy of the store. It prints the payments that settled
+  and were never delivered, and apart from them the ones whose settlement the
+  store does not know: as text with a final count and USDC total per chain for
+  the settled ones, or with `--json` as one JSON object per line. It reads
+  `PAYMENTS_DB` itself and needs no other setting (not `loadConfig`); in the
+  text output it reads `PRODUCTS_FILE` when set, for the products' names, and a
+  products file that does not load costs only the names. It opens the store
+  read-only, writes nothing, makes no network call and moves no money. It exits
+  0 when the store was read, 1 when it was not (the variable unset, no file at
+  the path, a directory at the path, a file that is not a payment store, a
+  store in use by a running proxy, a store with an unfinished write), and 2 for
+  any other argument list; `owed --help` prints the commands and exits 0. In
+  the text output it escapes the characters the kit refuses in a products file,
+  and a stored `validBefore` that is not a valid time is listed in words;
+- the command line's own answers (#5151): `--help` (and `help`) prints the
+  commands, one line each, and exits 0; `--version` (and `version`) prints the
+  commit the build was made from — the same value the image's
+  `org.opencontainers.image.revision` label carries, and the same value the
+  `started` log line and `/healthz` carry, so a merchant reporting a problem
+  can name the build without `docker inspect`; and `example-products` /
+  `example-settings` print the two example files as they were at that commit,
+  to standard output and nothing else, so `docker run … example-products >
+  products.json` writes a usable file. The image carries the examples of the
+  commit it was built from, not the ones on the repository's default branch
+  (#5152). None of these reads a setting, opens `PAYMENTS_DB` or makes a
+  network call, and none requires a setting to be present;
 - a Haven account that receives the money, with Sales turned on (#4885) when
   the sales should appear on Haven's Sales page.
+
+### Preview mode (#5160)
+
+A developer who wants to see what the kit does can start it with no Coinbase
+account at all. `PREVIEW=on` is one explicit setting, off by default, and it
+changes three things:
+
+- **Startup.** `CDP_API_KEY_ID` and `CDP_API_KEY_SECRET` are not required, and
+  setting either with `PREVIEW=on` refuses startup, so the mode cannot be on by
+  accident next to a real key. No facilitator client and no chain reader are
+  built. Without `PREVIEW`, startup is exactly as before: a missing or unusable
+  secret refuses with #5060's message.
+- **What it serves.** `/healthz` (with `"preview":true`), the discovery document
+  (with `preview: { takes_payment: false, statement }`), and the 402 challenge
+  for every product — built from the same products file and the same settings as
+  a real run, because issuing a 402 needs nothing from Coinbase. The `started`
+  line carries `"preview":true`.
+- **What it refuses.** Every request that presents a payment is answered `402
+  preview_no_payment` before the payment's key is derived, before the store is
+  read, and before any verify or settle call: nothing can settle and no sale
+  record is written. `check` prints the `coinbase key` line as `skipped` with
+  the reason, and still exits non-zero when another check fails.
+
+It is local only. A `PUBLIC_BASE_URL` that is not a loopback origin refuses
+startup, and a request whose `Host` is not a loopback name is answered `403
+preview_local_only` without a payment request. The reason is the buyer's cost,
+not the merchant's: a Haven agent pays only a public `https` URL, and on the
+kit's EIP-3009 path it funds its delegate address before it presents a payment,
+so a preview it could reach would cost it a funding leg on every attempt. A
+tunnel that rewrites `Host` defeats the check; a buyer that reaches the preview
+through one meets `preview_no_payment` and nothing is charged, but the proxy has
+asked for a payment it cannot take. Haven's product-list read refuses an address
+that is not public, so a preview cannot fill the Products tab or confirm the
+first-run step on the Sales page.
+
+**It is not a way to run without a facilitator.** Preview takes no payment at
+all; it is a way to see the payment request. A paid call still needs the
+merchant's own Coinbase developer key, and the 2026-11-20 decision on #5005
+stands in its second sentence: there is no Haven-run facilitator. What that
+decision's first sentence becomes is "requires the key to take a payment"
+(owner decision, 2026-12-05, on #5160).
 
 What the merchant monitors:
 
@@ -1830,15 +3154,54 @@ What the merchant monitors:
   `payment_exhausted` and `payment_in_flight` answers, and any
   `upstream_auth_refused`, which means the merchant's own key is wrong. Every failed call is a payment
   the merchant owes a retry.
+- **Buyers asked to pay (#5153).** The `unpaid_traffic` line: the requests
+  answered without a payment, counted in memory and written as one line a
+  minute (and once at shutdown), never one per request, and nothing for a
+  minute with none. It carries `challenges` (the unpaid 402s, by product id; a
+  402 refusing a payment header the buyer sent is not counted),
+  `unknown_route` (404), `method_not_allowed` (405) and `rate_limited` (429, by
+  the limit that answered: `unpaid_per_address`, `free_per_address`,
+  `free_per_route`, `sell_check_per_address`, section 7). It never carries an
+  address, a path, a query, a header or a body.
+  `rate_limited.unpaid_per_address` is where hosted Haven buyers being throttled
+  would show (section 13).
+- **A product's check (#5184).** One `sell_check` line per check made, with
+  `product_id` and `answer` (`sell`, or the code it refused with: `not_found`,
+  `not_allowed`, `unavailable`). The check's own body is never logged, and
+  neither is a value the buyer sent. A run of `unavailable` means the merchant's
+  check route is down or its key is refused, and every checked sale is being
+  refused; `check` names a refused key on its `upstream` line.
+- **Stops (#5156).** A `stopped` line with `cut_at_limit` above 0: calls were
+  still open at the drain limit, and a paid one among them is owed a retry.
 - **Retry proofs.** The rate of `payment_retry_needs_proof` answers. A spike
   means strangers are replaying public payment headers, or paying buyers
-  cannot sign the proof and are owed a refund by hand.
+  cannot sign the proof and are owed a refund by hand; `owed` lists those
+  payments (#5245).
 - **Overage.** `overage_tokens` in the log: a product whose answers often run
   over its cap is priced too low or capped too high (section 7).
-- **Sales reporting.** The outbox depth and `sales_report_refused` lines. The
-  depth counts the records waiting for a replay — a record in its first delivery
+- **Empty answers.** `empty_answer` in the log: a capped answer that came back
+  empty because the hidden reasoning spent the whole cap (section 7). A product
+  whose answers often come back empty needs a larger cap, or a model that does
+  not reason.
+- **Sales reporting.** What Haven says about the key: one probe after the
+  proxy listens (`check`'s Sales-key call, which writes nothing and does not
+  hold up startup) logs a `sales_key` line with the state, `source:
+  "startup_probe"` and the reason, and `setting: "HAVEN_MERCHANT_KEY"` when the
+  key is refused; after that each sale report Haven answers about the key (a
+  401, a 403, an accepted record, or one of the route's own refusals of the
+  record: 400 `invalid_request`/`invalid_record`, 409 `sale_record_conflict`,
+  422 `no_payment_to_account`/`chain_mismatch`) moves the state, with
+  `source: "sale_report"`, and a line is written only when it changes, so a key
+  revoked while the proxy runs shows as `refused` at the next report. A 429 or
+  no answer leaves it as it is (#5153). Then the outbox depth and
+  `sales_report_refused` lines. The depth counts the records waiting for a replay — a record in its first delivery
   round is in the file but not counted — so a growing depth means Haven is not
-  receiving the sales; a refused record means its shape or key is wrong.
+  receiving the sales. A refused record with a 401 or 403 means the key is wrong
+  or Sales is off for the account, and the record is kept; a refused record with
+  any other status means its shape is wrong and it was dropped. The depth can
+  stay above zero for up to an hour after Haven recovers, because the wait
+  between replays grows to one hour, and `sales_outbox_gave_up.attempts` rises
+  to up to 40.
 - **Cost.** Coinbase facilitator usage against the 1,000 free transactions a
   month (section 10), and the upstream provider's spend.
 - **Money.** The receiving account's balance in Haven against the settled
@@ -1848,20 +3211,27 @@ What the merchant monitors:
 - **Disk.** The size of `PAYMENTS_DB` and `SALES_OUTBOX`, and the outbox's
   10,000-record bound.
 
-Secrets (`UPSTREAM_API_KEY`, the Coinbase credentials, `HAVEN_MERCHANT_KEY`)
-are rotated by the merchant. The proxy never logs them, and a rotated Haven
-merchant key takes effect on the next sales report.
+Secrets (`UPSTREAM_API_KEY` and each `UPSTREAM_<NAME>_API_KEY`, the Coinbase credentials, `HAVEN_MERCHANT_KEY`)
+are rotated by the merchant. The proxy never logs them. It reads them once, at
+startup, so a rotated key — the Haven merchant key included — takes effect only
+when the proxy is started again; a container must be created again, because
+`docker restart` keeps the environment it was created with. Sale records in the
+outbox carry no key and are sent with the key the proxy has at the time, so
+records queued under a refused key go out after the restart, within the
+outbox's 24 hours. The README's
+*Changing a running deployment* has the routine (#5158).
 
 ## 13. What this document does not decide
 
 - The sales ingest route's path (`POST /merchant/sales`) is settled by #4897 (section 5); the merchant key's format is #4896's.
 - The licence and the distribution decision come after the pilot (owner decision on [#4884](https://github.com/d-hinders/Haven-AI/issues/4884)).
-- Listing a deployment in Coinbase's directory, and any other directory, is outside the kit epic (#4884) and parked in #4887; section 4 names the fields and keeps them off by default.
-- **Open question (owner):** per-IP limits cannot tell hosted Haven buyers apart, because they all reach a merchant from Haven's servers (section 7). Does the pilot accept the shared throttle, with Haven limiting failed relays per agent, or does the kit exempt or separately limit a known Haven address?
-- **Open question (owner):** a Haven buyer has paid for nothing, until a Haven-side retry path exists, whenever its payment needs any forward other than the reserving request's first, because that forward needs a `SIGN-IN-WITH-X` proof the SDK does not send yet (section 6). The cases: its call fails after settlement (section 8); its settle outcome is unknown, the proxy answers 503 `settlement_unknown`, and the settle lands later; the proxy restarts mid-settle, or the holder passes `RESERVATION_DEADLINE_MS`, and the settle had landed; the proxy crashes mid-forward; and Haven's own 300 s deadline passes first when every step runs to its limit (all section 6). Does the pilot accept that, with the merchant refunding by hand from its log, or is a Haven-side retry (which would present the payment again with a `SIGN-IN-WITH-X` proof) built before the first live payment? Asked on #4884.
+- Listing a deployment in Coinbase's directory, and any other directory, is outside the kit epic (#4884) and parked in #5254; section 4 names the fields and keeps them off by default.
+- **Owner decision (2026-12-05, recorded on #5148):** per-IP limits cannot tell hosted Haven buyers apart, because they all reach a merchant from Haven's servers (section 7). The pilot accepts the shared throttle for now; the question is reopened only if a pilot shows Haven buyers being throttled. A request whose header matches a known key's digest is never answered 429 (section 7), so the exposure is unpaid and unverified requests. The evidence is read from the proxy's `unpaid_traffic` lines, `rate_limited.unpaid_per_address` (section 12, #5153): a run of those counts on a deployment Haven buyers use is what the shared throttle looks like.
+- **Owner decision (2026-12-20, #5199):** the first of the cases below, a call that fails after settlement, is now retried by Haven's SDK in the same paid request, at most twice, with the proof (section 8). The other cases are unchanged.
+- **Owner decision (2026-12-03):** a Haven buyer has paid for nothing, until a Haven-side retry path exists, whenever its payment needs any forward other than the reserving request's first, because that forward needs a `SIGN-IN-WITH-X` proof the SDK does not send yet (section 6). The cases: its call fails after settlement (section 8); its settle outcome is unknown, the proxy answers 503 `settlement_unknown`, and the settle lands later; the proxy restarts mid-settle, or the holder passes `RESERVATION_DEADLINE_MS`, and the settle had landed; the proxy crashes mid-forward; and Haven's own 300 s deadline passes first when every step runs to its limit (all section 6). **Decided 2026-12-03 (owner, recorded on #4884): the pilot accepts that.** The merchant refunds by hand from its log. A Haven-side retry (which would present the payment again with a `SIGN-IN-WITH-X` proof) is not built before the first live payment and is later work in #5254.
 - A periodic statement that sums a buyer's per-call receipts is later work (section 11).
 - ERC-7710 support, and advertising it when a facilitator supports it, is
-  #4887's. The kit advertises EIP-3009 only.
+  #5254's. The kit advertises EIP-3009 only.
 - Opper's terms for the demo are checked in #4892 before the demo is shown
   outside Haven.
 - The proxy's money-path classification is the owner's decision recorded on

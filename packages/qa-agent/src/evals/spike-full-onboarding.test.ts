@@ -60,7 +60,7 @@ function stubBackend(): void {
           {
             setup_id: SETUP_ID,
             approval_url: `https://app.example/agents?setup=${SETUP_ID}`,
-            connector_command: 'npx -y @haven_ai/connect@alpha --setup hv_setup_xyz',
+            connector_command: 'npx -y @haven_ai/connect@latest --setup hv_setup_xyz',
           },
           201,
         )

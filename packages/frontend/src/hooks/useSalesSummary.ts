@@ -1,20 +1,25 @@
 'use client'
 
 /**
- * The Sales summary read for one period (#4900, epic #4885): the tiles, the
- * chart and both breakdowns come from this ONE response, never from loaded
- * rows, so a period of several thousand payments costs one small read.
+ * The Sales summary read for one period (#4900, epic #4885): every figure a
+ * Sales tab shows comes from ONE response per tab and period, never from loaded rows, so
+ * a period of several thousand payments costs one small read. The Overview
+ * reads it for the tiles and the chart, the Products tab for the one
+ * Products table's Revenue and Sales cells (#5188), the Payers tab for the By payer card
+ * (#5137).
  *
  * `GET /merchant-sales/summary?from&to` (#4897; UTC calendar days, inclusive).
  * Pass `null` to skip the read (the Revenue comparison on a period with
- * nothing to compare to, or a page that is not mounted on a Sales account).
+ * nothing to compare to, a page that is not mounted on a Sales account, or
+ * the Payers tab in first run).
  * The state keys on the range, so changing the period shows loading, not the
  * previous period's figures under the new period's label; a superseded answer
  * never writes.
  *
  * #4960: `filters` narrow the summary as they narrow the list (#4959 reads the
- * same filtered relation for both), so the tiles, the chart, the breakdowns
- * and the rows agree for one filter set. The state keys on them too.
+ * same filtered relation for both), so the Overview's tiles, chart and rows
+ * agree for one filter set. The state keys on them too. Only the Overview
+ * passes filters: the Products and Payers tabs read the whole period (#5137).
  *
  * #5012: `live` re-reads the summary every 10 s while the tab is visible
  * (`useVisiblePolling`), SILENTLY: the figures on screen stay until the new
@@ -34,6 +39,13 @@ export interface UseSalesSummaryResult {
   loading: boolean
   failed: boolean
   refetch: () => void
+  /**
+   * The silent re-read (#5012), exposed for a caller that has just changed
+   * something the summary shows (#5190: a payer saved as a contact). It never
+   * sets `loading` and never clears `data`, so the rows stay on screen and the
+   * changed one updates in place — `refetch` would flash the skeleton.
+   */
+  reread: () => Promise<void>
 }
 
 export function useSalesSummary(
@@ -84,8 +96,8 @@ export function useSalesSummary(
   // The silent re-read does not take a request id of its own: it answers for
   // the read in force when it started, and is dropped if the range, the
   // filters or a full load moved on meanwhile.
-  const reread = useCallback(async () => {
-    if (!live || from === null || to === null) return
+  const silentRead = useCallback(async () => {
+    if (from === null || to === null) return
     const requestId = requestIdRef.current
     try {
       const response = await api.get<SalesSummary>(
@@ -97,8 +109,15 @@ export function useSalesSummary(
     } catch {
       // Keep the figures on screen; the next tick tries again.
     }
-  }, [live, from, to, filterQuery])
-  useVisiblePolling(reread)
+  }, [from, to, filterQuery])
 
-  return { data, loading, failed, refetch: () => void load() }
+  // The poll only runs for a live read; the exposed `reread` is the same read
+  // without that gate, because a caller asking for it has a reason of its own.
+  const poll = useCallback(async () => {
+    if (!live) return
+    await silentRead()
+  }, [live, silentRead])
+  useVisiblePolling(poll)
+
+  return { data, loading, failed, refetch: () => void load(), reread: silentRead }
 }

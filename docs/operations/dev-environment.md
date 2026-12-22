@@ -65,7 +65,7 @@ how to configure it. For the branch workflow that feeds it, see
 | Hosted MCP server | **Railway** (dev project) | `dev` branch | Points at the dev backend via its own `HAVEN_API_URL`. ⚠️ Was found wired to `main` with a dead upstream on 2026-08-06 — [verify before trusting it](#verifying-a-dev-service-actually-works). |
 | Demo-merchant | **Railway** (dev project) | `dev` branch | For x402 demo flows against dev. Advertises EIP-3009 first by default; the ERC-7710 rail is off unless enabled — see [below](#enabling-the-erc-7710-rail-on-the-dev-demo-merchant). |
 | Postgres | **Railway** managed | — | A separate managed instance, isolated from prod. |
-| Packages (`@haven_ai/sdk`, `signer`, `mcp`, `connect`, `cli`) | **npm** | `dev` branch → the **`dev`** dist-tag | A `0.0.0-dev.<ts>.<sha>` snapshot of all five on every package-touching push to `dev` (`publish.yml`, [#2421](https://github.com/d-hinders/Haven-AI/issues/2421)). Not a release: `alpha`/`latest` are the `main` channel and a snapshot can reach neither. The loop and the owner steps: [`package-dev-channel.md`](package-dev-channel.md). |
+| Packages (`@haven_ai/sdk`, `signer`, `mcp`, `connect`, `cli`) | **npm** | `dev` branch → the **`dev`** dist-tag | A `0.0.0-dev.<ts>.<sha>` snapshot of all five on every package-touching push to `dev` (`publish.yml`, [#2421](https://github.com/d-hinders/Haven-AI/issues/2421)). Not a release: `latest` is the `main` channel and a snapshot can reach neither it nor anything else. The loop and the owner steps: [`package-dev-channel.md`](package-dev-channel.md). |
 
 Production is the same shape deploying from `main`. The two never share a
 database or JWT secret. The **relayer key is the deliberate exception**: one

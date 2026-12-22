@@ -17,6 +17,7 @@
  *
  * Fixtures come from the #2808 shared module, never re-declared here.
  */
+import { readFileSync } from 'node:fs'
 import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest'
 import {
   AgentPaymentFailureCode,
@@ -257,7 +258,7 @@ describe('haven_pay_x402_quote', () => {
 
     const check = result.data.signer_compatibility.check
     expect(check).toContain('@haven_ai/signer')
-    expect(check).toContain('npx -y @haven_ai/connect@alpha --doctor')
+    expect(check).toContain('npx -y @haven_ai/connect@latest --doctor')
     expect(check).toMatch(/STOP before signing/)
     // Same standing instruction as the signing-time error (#1143).
     expect(check).toMatch(/invalidates the signature/)
@@ -490,6 +491,135 @@ describe('haven_quote_x402', () => {
     expect(payload.next_tool).toBeUndefined()
     expect(payload.next_tool_omitted_reason).toMatch(/same arguments/)
     expect(payload.next_tool_omitted_reason).toMatch(/idempotency_key/)
+  })
+
+  // #5174: the merchant kit's own 503 refusal shape, byte for byte as
+  // `packages/paywall-proxy` sends it while its upstream refuses the merchant's
+  // key (`{ error, message, reason_code, retry_after_s }` — the same shape the
+  // MCP-merchant path already maps in `support/mcp-context.ts`). MEASURED
+  // BEFORE the mapping, through this handler and the SDK's real quote path
+  // (the mapping disabled, this fixture run): the answer was
+  //   { success: false, code: 'API_ERROR', statusCode: 503,
+  //     message: 'Expected an x402 quote response with HTTP 402, got HTTP 503.',
+  //     next_action: 'retry_with_explicit_context',
+  //     next_tool_omitted_reason: 'the upstream call failed transiently; re-call
+  //       the same tool with the same arguments (and the same idempotency_key
+  //       where the tool has one) once before telling the user' }
+  // — the merchant's `reason_code` and `retry_after_s` were dropped, so the
+  // agent was told to re-call the same tool once, which the merchant refuses
+  // again until its upstream recovers. The control below pins that answer for a
+  // 503 that is NOT this shape, so the mapping stays narrow.
+  const KIT_MERCHANT_NOT_READY_BODY = {
+    error: 'merchant_not_ready',
+    message: 'the upstream refused the merchant key',
+    reason_code: 'upstream_auth_refused',
+    retry_after_s: 60,
+  }
+
+  it('a 503 carrying the kit merchant_not_ready body is MERCHANT_NOT_READY, with the reason code and the retry hint (#5174)', async () => {
+    stubFetch({
+      'GET /paid': { status: 503, body: KIT_MERCHANT_NOT_READY_BODY },
+      'GET /machine-payments/agent': { status: 200, body: AGENT_RESPONSE },
+    })
+    const payload = await handlers().haven_quote_x402({ url: 'http://merchant.test/paid' })
+    expect(payload.success).toBe(false)
+    if (payload.success) throw new Error('expected failure')
+    expect(payload.code).toBe('MERCHANT_NOT_READY')
+    expect(payload.statusCode).toBe(503)
+    // The reason code and the retry hint ride in the message, as on the
+    // MCP-merchant path — the same sentence, so the two surfaces cannot drift.
+    expect(payload.message).toContain('reason_code: upstream_auth_refused')
+    expect(payload.message).toContain('Retry after approximately 60s')
+    expect(payload.message).toContain('No payment was created')
+    // A capacity refusal is not a rejection: nothing about THIS call was wrong,
+    // so the wire field stays true and the step stops the agent rather than
+    // sending it into a re-quote loop.
+    expect(payload.retry_with_new_quote).toBe(true)
+    expect(payload.next_action).toBe(AgentPaymentNextAction.StopAndTellUser)
+    expect(payload.next_tool).toBeUndefined()
+    expect(payload.next_tool_omitted_reason).toMatch(/re-quote after retry_after_s/)
+    // No payment was created: the quote path never reaches POST /x402.
+    expect(recordedCalls().some((c) => c.method === 'POST' && c.url.includes('/x402'))).toBe(false)
+  })
+
+  it('control: a bare 503 without the kit body keeps today\'s answer — API_ERROR with a retry step (#5174)', async () => {
+    stubFetch({
+      'GET /paid': { status: 503, body: { error: 'upstream unavailable' } },
+      'GET /machine-payments/agent': { status: 200, body: AGENT_RESPONSE },
+    })
+    const payload = await handlers().haven_quote_x402({ url: 'http://merchant.test/paid' })
+    expect(payload.success).toBe(false)
+    if (payload.success) throw new Error('expected failure')
+    expect(payload.code).toBe('API_ERROR')
+    expect(payload.statusCode).toBe(503)
+    expect(payload.next_action).toBe(AgentPaymentNextAction.RetryWithExplicitContext)
+    expect(payload.retry_with_new_quote).toBeUndefined()
+  })
+
+  // #5198 — the kit's pre-payment check refusal (#5184) at the quote.
+  //
+  // RED before the mapping (the mapping disabled, this fixture run): the answer
+  // was the generic 4xx — `API_ERROR`, statusCode 400, "Expected an x402 quote
+  // response with HTTP 402, got HTTP 400." — with the merchant's code dropped.
+  // The proxy's own answers: packages/paywall-proxy/src/__fixtures__/sell-check-refusals.json,
+  // which the proxy's sell-check.test.ts holds equal to its real output.
+  const KIT = JSON.parse(
+    readFileSync(new URL('../../../paywall-proxy/src/__fixtures__/sell-check-refusals.json', import.meta.url), 'utf8'),
+  ) as Record<'not_found' | 'not_allowed' | 'unavailable' | 'rate_limited', { status: number; body: Record<string, unknown> }>
+
+  for (const code of ['not_found', 'not_allowed', 'unavailable'] as const) {
+    it(`a kit check refusal (${code}) at the quote is MERCHANT_CHECK_REFUSED with the merchant code and nothing else from its body (#5198)`, async () => {
+      stubFetch({
+        'GET /paid': KIT[code],
+        'GET /machine-payments/agent': { status: 200, body: AGENT_RESPONSE },
+      })
+      const payload = await handlers().haven_quote_x402({ url: 'http://merchant.test/paid' })
+      expect(payload.success).toBe(false)
+      if (payload.success) throw new Error('expected failure')
+      expect(payload.code).toBe('MERCHANT_CHECK_REFUSED')
+      expect(payload.statusCode).toBe(400)
+      expect(payload.message).toContain(`code: ${code}`)
+      expect(payload.message).toContain('This call created no payment and funded nothing')
+      // The merchant's own sentence never reaches the agent.
+      expect(JSON.stringify(payload)).not.toContain(String(KIT[code].body.message))
+      expect(payload.next_action).toBe(AgentPaymentNextAction.StopAndTellUser)
+      expect(payload.next_tool).toBeUndefined()
+      if (code === 'unavailable') {
+        // "Try again later": the only code worth a new quote.
+        expect(payload.message).toContain('Try again later')
+        expect(payload.retry_with_new_quote).toBe(true)
+      } else {
+        expect(payload.message).toContain('final for this target')
+        expect(payload.retry_with_new_quote).toBeUndefined()
+      }
+      // No payment was created: the quote path never reaches POST /x402.
+      expect(recordedCalls().some((c) => c.method === 'POST' && c.url.includes('/x402'))).toBe(false)
+    })
+  }
+
+  it('a rate-limited check at the quote is not reported as a check refusal (#5198)', async () => {
+    stubFetch({
+      'GET /paid': KIT.rate_limited,
+      'GET /machine-payments/agent': { status: 200, body: AGENT_RESPONSE },
+    })
+    const payload = await handlers().haven_quote_x402({ url: 'http://merchant.test/paid' })
+    expect(payload.success).toBe(false)
+    if (payload.success) throw new Error('expected failure')
+    expect(payload.code).not.toBe('MERCHANT_CHECK_REFUSED')
+    expect(payload.statusCode).toBe(429)
+  })
+
+  it('control: an unrelated 400 at the quote keeps today\'s answer — API_ERROR (#5198)', async () => {
+    stubFetch({
+      'GET /paid': { status: 400, body: { error: 'invalid_request', code: 'not_found' } },
+      'GET /machine-payments/agent': { status: 200, body: AGENT_RESPONSE },
+    })
+    const payload = await handlers().haven_quote_x402({ url: 'http://merchant.test/paid' })
+    expect(payload.success).toBe(false)
+    if (payload.success) throw new Error('expected failure')
+    expect(payload.code).toBe('API_ERROR')
+    expect(payload.statusCode).toBe(400)
+    expect(payload.retry_with_new_quote).toBeUndefined()
   })
 
   it('a pay immediately after the quote selects exactly what the quote predicted', async () => {
@@ -1632,18 +1762,22 @@ describe('haven_quote_x402 #3967 — over-budget / expected_amount / denial stop
     expect(result.data.next_arguments?.max_amount_human).toBe('1.5')
   })
 
-  it('a CHAIN mismatch skips the check: no pre-check call, sufficient null, NO warning', async () => {
+  // #5205 changed this ON PURPOSE. It used to pin "a CHAIN mismatch skips the
+  // check: sufficient null, no warning, cap still prefilled" — a quote that
+  // said to go on for a payment the backend then refused. A merchant with no
+  // option on the agent's chain is now a stop: still no pre-check call (there
+  // is no amount on that chain to ask about), and no prefilled cap.
+  it('a CHAIN mismatch is a stop: no pre-check call, no budget_check, no prefilled cap', async () => {
     stubQuote(PAYMENT_REQUIRED, { ...DELEGATION_AGENT, chain_id: 999999 }, SUFFICIENT_PRECHECK)
     const result = ok<Record<string, any>>(
       await handlers().haven_quote_x402({ url: 'http://merchant.test/paid' }),
     )
     expect(recordedCalls().find((c) => c.url.includes('/machine-payments/budget-precheck'))).toBeUndefined()
-    expect(result.data.budget_check).toEqual({
-      sufficient: null,
-      requested_atomic: '1500000',
-    })
-    expect(result.data.warnings).toBeUndefined()
-    expect(result.data.next_arguments?.max_amount_human).toBe('1.5')
+    expect(result.data.safe_to_continue).toBe(false)
+    expect(result.data.quote_stop_cause).toBe('X402_NO_OPTION_ON_AGENT_CHAIN')
+    expect(result.data.budget_check).toBeUndefined()
+    expect(result.data.next_tool).toBeUndefined()
+    expect(result.data.next_arguments).toBeUndefined()
   })
 
   it('an amount EXACTLY equal to remaining is not refused — the backend refuses only on <', async () => {

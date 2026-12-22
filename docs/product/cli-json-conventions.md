@@ -9,7 +9,7 @@ covers:
   - scripts/ci/vocabulary-map.json
   - scripts/ci/vocabulary-divergence.mjs
   - packages/sdk/src/payment-mappers.ts
-last-verified: "2026-11-10"
+last-verified: "2026-11-30"
 ---
 
 # CLI `--json` conventions
@@ -78,6 +78,10 @@ that are already being emitted. (#3127 continues the pattern: rows now also
 carry `convertedAmount` / `convertedCurrency` / `convertedFxRate` — the amount
 in the user's `currency_preference`, currency as a field — plus the row's
 `fxRates` book-time map; all forward untouched through the pass-through.)
+Since #5000 an inbound row into the user's Sales account also carries a `sale`
+object — `productId`, `productName`, `receiptNumber` and `merchantReference`,
+each nullable
+— which `interface Txn` does not declare either.
 
 Since #3132 every `activity list` row also carries `scope: { source: 'wallet',
 filter }` — the feed is wallet-scoped, and `--agent` / `--safe` NARROW it
@@ -217,7 +221,7 @@ do not follow the payload they were derived from.
 ### On disk
 
 The credential/signer file stores the account address as `account_address`, and
-the connector's doctor — `npx -y @haven_ai/connect@alpha --doctor --runtime
+the connector's doctor — `npx -y @haven_ai/connect@latest --doctor --runtime
 <your runtime>`, a different binary from this CLI — reads `safe_address` too,
 permanently. An install that has not been through a `--rekey` or a fresh setup
 since #2908 still holds the old spelling; the next one rewrites it.

@@ -46,7 +46,7 @@ describe('runtimeStatusHelper for config failures (#1719)', () => {
     // other branch lost the warning entirely.
     const withSpec = runtimeStatusHelper(
       installWith('runtime_config_unreadable'),
-      '@haven_ai/connect@alpha',
+      '@haven_ai/connect@latest',
     )
     const withoutSpec = runtimeStatusHelper(installWith('runtime_config_unreadable'))
 
@@ -106,14 +106,14 @@ describe('runtimeStatusHelper for config failures (#1719)', () => {
  * #2422: the repair hint must name the connector the BACKEND handed out, not a
  * literal compiled into the client.
  *
- * Before this slice the template said `npx @haven_ai/connect@alpha …`
+ * Before this slice the template said `npx @haven_ai/connect@latest …`
  * unconditionally, so a developer connecting to the DEV backend was told to
  * repair their setup with the PRODUCTION connector — and it would have looked
  * like it worked. The dist-tag is deployment configuration
  * (`HAVEN_CONNECTOR_CHANNEL`), so the only correct source is the response.
  *
  * These assertions guard the code that GENERATES the sentence, and each one is
- * mutation-proved: reverting the template to the `@alpha` literal reddens the
+ * mutation-proved: reverting the template to the `@latest` literal reddens the
  * first two.
  */
 describe('runtimeStatusHelper takes the connector spec from the server (#2422)', () => {
@@ -137,13 +137,13 @@ describe('runtimeStatusHelper takes the connector spec from the server (#2422)',
     const specs = [...helper.matchAll(/@haven_ai\/connect@([a-z0-9-]+)/g)].map((m) => m[1])
 
     expect(specs).toEqual(['dev'])
-    expect(helper).not.toContain('@haven_ai/connect@alpha')
+    expect(helper).not.toContain('@haven_ai/connect@latest')
   })
 
   it('passes an alpha spec through unchanged, so production copy is untouched', () => {
     const helper = runtimeStatusHelper(
       installWith('runtime_config_unreadable'),
-      '@haven_ai/connect@alpha',
+      '@haven_ai/connect@latest',
     )
 
     // Byte-for-byte the sentence this surface renders. #2576 renamed the
@@ -155,7 +155,7 @@ describe('runtimeStatusHelper takes the connector spec from the server (#2422)',
     // prompt is where that one comes from.
     expect(helper).toBe(
       'The agent client config on that machine could not be read, so Haven left it untouched. ' +
-        'Fix the file the connector named, then run `npx @haven_ai/connect@alpha --doctor --repair --runtime cursor` ' +
+        'Fix the file the connector named, then run `npx @haven_ai/connect@latest --doctor --repair --runtime cursor` ' +
         'there — not the connector command from the setup prompt, which this agent no longer needs.',
     )
   })

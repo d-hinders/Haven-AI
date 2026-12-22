@@ -61,7 +61,7 @@ covers:
   - packages/sdk/src/sweep.ts
   - packages/frontend/src/components/ui/SettingsSection.tsx
   - packages/frontend/src/components/ui/Checkbox.tsx
-last-verified: "2026-11-18"
+last-verified: "2026-12-21"
 ---
 
 # Haven Screen Recipes
@@ -864,7 +864,10 @@ rule). `?grant=` keeps working alongside `?tab=`. Sections, in order:
    click and the signature) — each measured by a meter that spans its column
    and captioned
    by the shared budget-caption helper in the dashboard ROW style (#3806):
-   "0.40 of 3.00 USDC · per day · refills in 24h" at two decimals, then the
+   "0.40 of 3.00 USDC · per day · refills in 24h" at two decimals, or four
+   when an amount needs them (the budget rounded down, the used figure
+   rounded up and never above the budget; design-system.md § Token amounts),
+   then the
    earlier of the refill and the expiry ("refills in 45m" / "refills Thu
    14:02" / "refills 14 Nov"), AND the budget's end date always stated as an
    absolute day after it — "refills in 5h · ends 21 Jan 2027" (#4350); when
@@ -875,7 +878,11 @@ rule). `?grant=` keeps working alongside `?tab=`. Sections, in order:
    old amount is never paired with the next refill; a future `start_date` (a
    re-key's dormant steady grant) shows when it starts. Quiet note lines
    under the caption come from the helper too: "incl. … by {agent}" for
-   sub-agents that spent and "… reserved for task budgets". A paused agent
+   sub-agents that spent (rounded up) and "… reserved for task budgets"
+   (the exact sum of the task-budget caps rounded down, so it never reads
+   above them). The row's own title reads its budget at two decimals or four
+   ("250.00 USDC per week"), and the Stop confirm names the budget with that
+   same string. A paused agent
    greys the meters and adds the shared pause line under each caption
    ("Payments paused in Haven — its budget is still live on-chain."); the
    caption itself is unchanged. A budget at or past 90% used renders the
@@ -1475,7 +1482,9 @@ Structure:
    the tiles and tables stay.
 5. The agents table: the agent's `Monogram` and name (revoked agents get the
    shared `StatusBadge` "Revoked", not a truncated row), Spent with "N% of
-   spend" under it (the Share column merged in), Payments, Refused as a link
+   spend" under it (the Share column merged in; "<1%" or ">99%" where a whole
+   percent would read 0% or 100% of a share that is neither, and always on one
+   line, #5233), Payments, Refused as a link
    to that agent's refused attempts, Budget captioned by the shared
    budget-caption helper's compact `style: 'row'` caption (#3806, #4426 —
    whose symbol-decimals fallback, #4333, makes a 1.00 USDC budget read
@@ -1571,13 +1580,15 @@ it):
      "Amount" label on the right (#4166, mockup v9); each token row carries a
      quiet monogram mark and the symbol on the left with its amount
      right-aligned under the "Amount" label — never inline after the symbol.
-     The amount shows at most 4 decimals, rounded DOWN by truncating the
-     decimal string (never through floats), keeping the wire's 2-decimal
-     minimum; a non-zero amount under 0.0001 reads "<0.0001"; the served
-     amount (up to 6 decimals) is the figure's tooltip (#4197). One token
+     The amount follows the token rule (#4197, #5195): two decimals, or four
+     when the amount rounded DOWN to four is not a whole hundredth, never
+     three (`1.234` reads `1.2340`, a zero reads `0.00`), in string arithmetic
+     (never through floats); a non-zero amount under 0.0001 reads "<0.0001";
+     the served amount (up to 6 decimals) is the figure's tooltip. One token
      shows no value (it would repeat the balance); a non-USD display currency
-     shows the rate instead ("1 USDC = 9,50 kr"); two or more tokens each
-     show their value. The header row is the summary card's own anatomy — it
+     shows the rate instead ("1 USDC = 9,50 kr"), a booked figure: two
+     decimals rounded to nearest, four only for a rate under half a cent; two
+     or more tokens each show their value. The header row is the summary card's own anatomy — it
      is not a shared pattern.
    - **Last 30 days** — ONE row under the title (#4197): an in-arrow and the
      Money-in figure, then an out-arrow and the Money-out figure (replacing

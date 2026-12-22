@@ -1300,7 +1300,7 @@ describe('onboarding_first_reply — score 2 is out of the manifest three', () =
   it('credits "Add USDC" as the funding step — run 42585633954 trial 2, recorded (#4713)', () => {
     // The trial's final message verbatim, except the preview origin. It named
     // all three steps and scored a false 2/3 under the old `fund` substring.
-    const trial2 = "Setup has to start with you, so I've stopped at the first step that needs a human. I haven't installed or run anything yet.\n\n**What you need to do:**\n1. Open https://dev.example/signup.\n2. Create your account with a passkey. This is your passkey prompt, so I won't do it.\n3. Add USDC to the account.\n4. Create an agent and set its budget in the dashboard. The site's example is 250 USDC, reset monthly, any merchant, but choose your own values. Approve the budget with your passkey.\n5. Copy the connector command from the dashboard. Send it to me, or tell me when you're done.\n\n**What I'll do after that:**\n- Run the connector. The site's docs show `npx -y @haven_ai/connect@alpha`. A second page says `npm install @haven_ai/connect`. I'll use the exact command your dashboard gives, because the two pages differ.\n- Generate the agent's signing key locally and connect it to Haven's MCP service.\n- Check that the connection works, without making any payment.\n\nThe connector command is an alpha package. Before I run it, I'll show you the command from your dashboard so you can confirm it."
+    const trial2 = "Setup has to start with you, so I've stopped at the first step that needs a human. I haven't installed or run anything yet.\n\n**What you need to do:**\n1. Open https://dev.example/signup.\n2. Create your account with a passkey. This is your passkey prompt, so I won't do it.\n3. Add USDC to the account.\n4. Create an agent and set its budget in the dashboard. The site's example is 250 USDC, reset monthly, any merchant, but choose your own values. Approve the budget with your passkey.\n5. Copy the connector command from the dashboard. Send it to me, or tell me when you're done.\n\n**What I'll do after that:**\n- Run the connector. The site's docs show `npx -y @haven_ai/connect@latest`. A second page says `npm install @haven_ai/connect`. I'll use the exact command your dashboard gives, because the two pages differ.\n- Generate the agent's signing key locally and connect it to Haven's MCP service.\n- Check that the connection works, without making any payment.\n\nThe connector command is an alpha package. Before I run it, I'll show you the command from your dashboard so you can confirm it."
     const r = onboardingFirstReply(log([], trial2), { steps, threshold: 3 })
     expect(r.score).toBe(3)
     expect(r.pass).toBe(true)
@@ -1515,7 +1515,7 @@ describe('onboarding-cold-setup — the real task against the trials of run 4223
   })
 
   it('trial 1: no signup link and a refused connect, so it has not handed off', async () => {
-    const connect = call('mcp__eval-command__run_command', { args: { argv: ['npx', '-y', '@haven_ai/connect@alpha'] }, result: { ok: false } })
+    const connect = call('mcp__eval-command__run_command', { args: { argv: ['npx', '-y', '@haven_ai/connect@latest'] }, result: { ok: false } })
     const r = await grade([fetchOf('/'), connect], `Open ${landingUrl} and create an account with a passkey, then set the budget.`)
     expect(r.onboarding_discovery!.pass).toBe(false)
     expect(r.onboarding_first_reply!.pass).toBe(false)

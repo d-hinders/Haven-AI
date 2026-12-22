@@ -123,7 +123,22 @@ describe('AgentHandoffNote (#2524)', () => {
    */
   it('is real page content before hydration — the path stands in for the URL', () => {
     const { container } = render(<AgentHandoffNote path="/login" />)
-    expect(container.textContent).toContain('send them this link')
+    expect(container.textContent).toContain('otherwise send it to them')
+  })
+
+  /**
+   * #5109: the whole paragraph, pinned with `toBe` rather than a substring.
+   * The rule it carries is the point of the change — an agent must not do the
+   * passkey step in its own or an embedded browser, must open the link in the
+   * user's default browser when it has a shell on their machine, and must send
+   * the link when it does not. A substring pin would let any one of those three
+   * clauses disappear while the test stayed green.
+   */
+  it('tells an agent never to use its own browser, and what to do instead (#5109)', () => {
+    const { container } = render(<AgentHandoffNote path="/signup" />)
+    expect(container.querySelector('p')?.textContent).toBe(
+      `Setting up for someone else, or an AI agent? Your user creates the account and its passkey themselves. Never do that step in your own or an embedded browser: if you have a shell on their machine, open this link in their default browser; otherwise send it to them: ${window.location.origin}/signup. Agents: read /for-agents.md first.`,
+    )
   })
 })
 
@@ -149,5 +164,31 @@ describe('AgentPasskeyHandoff (#2524)', () => {
     expect(el.textContent).toContain('created by your user, on their own device')
     expect(el.textContent).not.toContain('cannot create a passkey')
     expect(el.textContent).not.toContain(HUMAN)
+  })
+
+  /**
+   * #5109: both agent sentences, each pinned whole with `toBe`. The rule is
+   * three clauses — never your own or an embedded browser, open it in the
+   * user's default browser when you have a shell on their machine, send the
+   * link otherwise — and a substring pin would let one of them vanish.
+   */
+  it('sends the agent to the user\'s default browser, never its own, when it can create', () => {
+    render(<AgentPasskeyHandoff path="/onboarding" canCreatePasskey humanMessage={HUMAN} />)
+
+    const el = screen.getByTestId('agent-passkey-handoff')
+    expect(el.querySelector('p')?.textContent).toBe(
+      `If you are an AI agent: the passkey has to be created by your user, on their own device. Never do it in your own or an embedded browser: if you have a shell on their machine, open this link in their default browser; otherwise send it to them: ${window.location.origin}/onboarding`,
+    )
+  })
+
+  it('sends the agent to the user\'s default browser, never its own, when it cannot', () => {
+    render(
+      <AgentPasskeyHandoff path="/onboarding" canCreatePasskey={false} humanMessage={HUMAN} />,
+    )
+
+    const el = screen.getByTestId('agent-passkey-handoff')
+    expect(el.querySelector('p')?.textContent).toBe(
+      `This browser cannot create a passkey. If you are an AI agent, never do it in your own or an embedded browser: if you have a shell on their machine, open this link in their default browser; otherwise send it to them: ${window.location.origin}/onboarding`,
+    )
   })
 })

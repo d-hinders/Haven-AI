@@ -183,9 +183,11 @@ the key's inventory row.
 
 ### Paywall-proxy (the #4892 demo)
 
-**Not deployed yet.** It waits on Haven's Opper API key, which does not exist
-yet, and on the receiving address. This is the configuration it is created
-with. When it is created, move it into the table above and record the date.
+**Not deployed.** #4892 was closed as not planned on 2026-11-26, and nothing is
+deployed. Haven has run a private test of the kit in front of Opper's inference
+API on `dev`, on Base Sepolia, with test money only; it may be taken down
+without notice. This is the configuration the demo was created with. If it is
+ever deployed, move it into the table above and record the date.
 
 The merchant kit's paywall proxy in front of Opper's inference API, run by
 Haven as an internal technical demo on Base Sepolia (#4892, owner decision
@@ -235,6 +237,7 @@ Variables, named, with values only for those that are not secret:
 | `PAYMENTS_DB` | `/data/payments.sqlite` |
 | `UPSTREAM_BASE_URL` | `https://api.opper.ai` (Opper's key goes in `Authorization: Bearer`, the proxy's default) |
 | `UPSTREAM_API_KEY` | secret: Haven's Opper key, pasted in by the owner ([secret-rotation.md](secret-rotation.md)) |
+| `UPSTREAMS`, `UPSTREAM_<NAME>_BASE_URL`, `UPSTREAM_<NAME>_API_KEY` (and the other `UPSTREAM_<NAME>_*` settings) | not set. They let one proxy forward products to further named upstreams, each with its own key (the proxy README § *Named upstreams*, #5126). Any `UPSTREAM_<NAME>_API_KEY` is a secret, pasted in by the owner like the one above. Setting them is a separate decision for the owner |
 | `CDP_API_KEY_ID`, `CDP_API_KEY_SECRET` | references to Demo-merchant's dev values, `${{Demo-merchant.CDP_API_KEY_ID}}` and `${{Demo-merchant.CDP_API_KEY_SECRET}}`, so the secret is set in one place |
 | `RPC_URL` | a reference to the dev backend's `${{@haven/backend.RPC_URL_BASE_SEPOLIA}}` (the Alchemy URL, which embeds a key) |
 | `PUBLIC_BASE_URL` | the service's `https://` Railway domain. Haven's signer answers a retry challenge only for an `https` origin |

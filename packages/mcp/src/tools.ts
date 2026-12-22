@@ -11,6 +11,7 @@
 import {
   AgentPaymentFailureCode,
   AgentPaymentNextAction,
+  AGENT_CHAIN_REFUSAL_CODES,
   CheckoutDetailsUnavailableError,
   HavenApiError,
   HavenClient,
@@ -18,9 +19,14 @@ import {
   HavenPaymentStateError,
   HavenSigningError,
   MerchantEgressRefusedError,
+  X402AgentChainError,
+  X402UnexpectedStatusError,
   catalogFundingLegExpected,
   composeDescription,
   discoverMerchantMcpUrl,
+  merchantCheckRefusalBeforePayment,
+  merchantCheckRefusalFor,
+  quoteOnAgentChain,
   replaceSettlementEvidenceMessage,
   sameUrl,
   selectErc7710PaymentOption,
@@ -28,8 +34,10 @@ import {
   toolDescriptions as sharedDescriptions,
   verifyPaymentReceipt,
   x402AuthorizationAmount,
+  x402PayableChainIds,
   type HavenAgent,
   type HavenClientUpdate,
+  type MerchantCheckRefusalCode,
   type PaymentReceipt,
   type X402PaymentOption,
   type X402Quote,
@@ -267,7 +275,7 @@ export type HavenMcpToolName =
 
 /**
  * #3100 (epic #3105, decision 4): the structured hint on a local discovery
- * entry — a pay tool with arguments it accepts VERBATIM, or the reason no
+ * entry — a tool with arguments it accepts VERBATIM, or the reason no
  * verbatim hint exists for the row (decision 3's omitted-plus-reason shape).
  */
 export type DiscoveryHint =
@@ -275,7 +283,13 @@ export type DiscoveryHint =
       suggested_tool: 'haven_pay_mcp_tool'
       suggested_arguments: { merchant_url: string; tool_name: string; arguments?: Record<string, unknown> }
     }
-  | { suggested_tool: 'haven_pay_x402'; suggested_arguments: { url: string } }
+  // #5249: a plain-HTTP row's whole declared call, not its URL alone.
+  | {
+      suggested_tool: 'haven_quote_x402'
+      suggested_arguments: { url: string; method?: string; headers?: Record<string, string>; body?: string }
+      // #5256: names the arguments whose values are the merchant's example.
+      example_arguments?: ['body']
+    }
   | { suggested_tool_omitted_reason: string }
 
 /** One `haven_discover_tools` entry on the local surface (wire-shaped). */
@@ -954,7 +968,25 @@ export function createToolHandlers(haven: HavenClient): Record<HavenMcpToolName,
             )
           : null
       try {
-        const data = await haven.quoteX402(args.url, requestInit(args), { idempotencyKey: args.resolvedIdempotencyKey })
+        const quoted = await haven.quoteX402(args.url, requestInit(args), { idempotencyKey: args.resolvedIdempotencyKey })
+        // #5207: the quote is narrowed to the AGENT'S chain when the answer can
+        // differ — a challenge spanning more than one payable chain. A
+        // single-network challenge makes no agent read and is quoted exactly as
+        // before, including the backend's own refusal for a challenge on the
+        // other chain. The read is the SAME one the expected-amount comparison
+        // uses, so a stated price and the chain decision can never disagree.
+        const multiChain = x402PayableChainIds(quoted.paymentRequired.accepts).length > 1
+        let read = agentRead ? await agentRead : null
+        if (multiChain && !read) {
+          read = await haven.getAgent().then(
+            (a) => ({ agent: a, error: undefined as unknown }),
+            (error: unknown) => ({ agent: undefined as HavenAgent | undefined, error }),
+          )
+        }
+        // Throws the typed X402AgentChainError (no payable option on the
+        // agent's chain, or a multi-chain challenge with the agent unread),
+        // which `normalizeError` answers with the code and the next step.
+        const data = multiChain ? quoteOnAgentChain(quoted, read?.agent) : quoted
         // #3967: expected_price check — mirrors the hosted haven_quote_x402
         // (plain-http-x402.ts) field for field: compare the stated human
         // decimal against the SELECTED option's atomic amount through the
@@ -970,13 +1002,12 @@ export function createToolHandlers(haven: HavenClient): Record<HavenMcpToolName,
         // genuinely cannot be made the result SAYS SO and stops — never a
         // plain quote that reads as "no expectation was stated".
         if (args.expected_amount !== undefined) {
-          const read = agentRead ? await agentRead : { agent: undefined, error: undefined }
           const comparison = compareExpectedAmountLocal({
             accepts: data.paymentRequired.accepts,
             decimals: data.decimals,
             expectedAmount: args.expected_amount as string,
-            agent: read.agent,
-            agentError: read.error,
+            agent: read?.agent,
+            agentError: read?.error,
           })
           if (comparison.kind === 'compared') {
             const priceDiffers = comparison.differs
@@ -1075,7 +1106,14 @@ export function createToolHandlers(haven: HavenClient): Record<HavenMcpToolName,
           ...(typeof args.task_budget_id === 'string' ? { taskBudgetId: args.task_budget_id } : {}),
           ...(typeof args.sub_budget_id === 'string' ? { subBudgetId: args.sub_budget_id } : {}),
         })
-        return responsePayload(response)
+        const payload = await responsePayload(response)
+        // #5198: `haven.fetch` returns a non-402 answer to the UNPAID request
+        // as it is (a refusal after funding throws instead), so a check
+        // refusal here is before any payment. Reported as itself, with the
+        // merchant's closed-set code, instead of as a bare HTTP 400 payload.
+        const checkRefused = merchantCheckRefusedErrorFor(response.status, payload.body)
+        if (checkRefused) throw checkRefused
+        return payload
       }, warnings)
     },
 
@@ -1167,8 +1205,11 @@ export function createToolHandlers(haven: HavenClient): Record<HavenMcpToolName,
           // Which Haven pay tool reaches this entry from the local MCP surface,
           // and — #3100 (epic #3105, decision 4) — the arguments that tool
           // accepts VERBATIM, spelled in ITS vocabulary (`merchant_url`, not
-          // the entry's `resource_url`). The local surface keeps pointing at
-          // its pay tools: they need no cap, so a verbatim hint exists.
+          // the entry's `resource_url`). An MCP row points at the pay tool:
+          // it needs no cap, and this surface has no MCP quote tool. A
+          // plain-HTTP row is QUOTED first (#5256), as on the hosted
+          // surface: the one-shot paid a price nobody had read, for a body
+          // that may be the merchant's example.
           // #1328: the 'mpp' rail's only-ever catalog row (the Haven MPP demo
           // resource) is delisted with the mpp_demo retirement, so this
           // fallback is unreachable today; it stays x402 rather than naming a
@@ -1193,10 +1234,7 @@ export function createToolHandlers(haven: HavenClient): Record<HavenMcpToolName,
                     'read the merchant\'s tool list yourself, then call haven_pay_mcp_tool with ' +
                     'merchant_url, tool_name and arguments',
                 }
-            : {
-                suggested_tool: 'haven_pay_x402',
-                suggested_arguments: { url: entry.resourceUrl },
-              }),
+            : plainHttpHint(entry)),
         }))
       })
     },
@@ -1490,6 +1528,36 @@ function objectInput<TName extends HavenMcpToolName>(
   return z.object(toolSchemas[name]).parse(input ?? {})
 }
 
+/**
+ * #5249: the call a plain-HTTP catalog row declares, in `haven_quote_x402`'s own
+ * vocabulary. The hint used to be the URL alone, so a POST product was called
+ * with GET (a merchant kit answers that 405). The body is the JSON string of
+ * the row's example, and it travels with its `Content-Type`: no Haven tool
+ * infers one, a kit refuses a product with an `input_schema` without it, and
+ * any other API would receive the paid call as plain text. Same fields as the
+ * hosted `discoveryHintFor`.
+ */
+function plainHttpHint(entry: {
+  resourceUrl: string
+  httpMethod?: string | null
+  bodyExample?: Record<string, unknown> | null
+}): Extract<DiscoveryHint, { suggested_tool: 'haven_quote_x402' }> {
+  return {
+    suggested_tool: 'haven_quote_x402',
+    suggested_arguments: {
+      url: entry.resourceUrl,
+      ...(entry.httpMethod ? { method: entry.httpMethod } : {}),
+      ...(entry.bodyExample
+        ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(entry.bodyExample) }
+        : {}),
+    },
+    // #5256: that body is the merchant's example. Said beside the arguments,
+    // never inside them: the hosted tool refuses an undeclared key and this
+    // runtime silently strips it.
+    ...(entry.bodyExample ? { example_arguments: ['body'] as ['body'] } : {}),
+  }
+}
+
 function requestInit(input: { method?: string; headers?: Record<string, string>; body?: string }): RequestInit | undefined {
   if (!input.method && !input.headers && input.body === undefined) return undefined
   return {
@@ -1579,6 +1647,40 @@ class MerchantNotReadyError extends Error {
     super(message)
     this.name = 'MerchantNotReadyError'
   }
+}
+
+/**
+ * #5198: the local counterpart of mcp-server's `merchantCheckRefusedErrorFor`
+ * (`support/mcp-context.ts`): a merchant kit proxy refused the unpaid request
+ * because the product's pre-payment check (#5184) did not say "sell". The
+ * decision (`merchantCheckRefusalFor`) and the wording
+ * (`merchantCheckRefusalBeforePayment`) are the SDK's, the same ones the
+ * hosted runtime uses, so the two answers are equal by construction.
+ */
+class MerchantCheckRefusedError extends Error {
+  readonly code = AgentPaymentFailureCode.MerchantCheckRefused
+  readonly statusCode = 400
+  readonly nextAction = AgentPaymentNextAction.StopAndTellUser
+  readonly nextToolOmittedReason: string
+  /** Only `unavailable` is worth a new quote; the other codes are final for this target. */
+  readonly retryWithNewQuote: boolean
+
+  constructor(code: MerchantCheckRefusalCode) {
+    const answer = merchantCheckRefusalBeforePayment(code)
+    super(answer.message)
+    this.name = 'MerchantCheckRefusedError'
+    this.nextToolOmittedReason = answer.nextToolOmittedReason
+    this.retryWithNewQuote = answer.retryLater
+  }
+}
+
+/**
+ * #5198: the check refusal behind a merchant answer, or null. `status` and
+ * `body` are what the merchant sent to an UNPAID request: nothing was funded.
+ */
+function merchantCheckRefusedErrorFor(status: number, body: unknown): MerchantCheckRefusedError | null {
+  const code = merchantCheckRefusalFor(status, body)
+  return code === null ? null : new MerchantCheckRefusedError(code)
 }
 
 /**
@@ -1961,6 +2063,32 @@ const LOCAL_CHECKOUT_DETAILS_STAGE_PHASE: Record<CheckoutDetailsRefusalStage, st
 }
 
 function normalizeError(err: unknown): ToolFailure {
+  // #5198: the merchant's pre-payment check refused the unpaid request. From
+  // `haven_pay_x402` it is thrown as itself; from `haven_quote_x402` it is the
+  // SDK's unexpected-status error, which carries the merchant's parsed body.
+  // "Nothing was funded" rests on where that error is built: only `quoteX402`
+  // constructs it, for the unpaid answer. A refusal after funding is a plain
+  // HavenApiError with the `x402_retry_rejected_after_funding` marker and
+  // never reaches this arm.
+  const checkRefused =
+    err instanceof MerchantCheckRefusedError
+      ? err
+      : err instanceof X402UnexpectedStatusError
+        ? merchantCheckRefusedErrorFor(err.statusCode ?? 0, err.body)
+        : null
+  if (checkRefused) {
+    return {
+      success: false,
+      code: checkRefused.code,
+      message: checkRefused.message,
+      statusCode: checkRefused.statusCode,
+      nextAction: checkRefused.nextAction,
+      next_action: checkRefused.nextAction,
+      ...(checkRefused.retryWithNewQuote ? { retry_with_new_quote: true } : {}),
+      next_tool_omitted_reason: checkRefused.nextToolOmittedReason,
+    }
+  }
+
   if (err instanceof MerchantNotReadyError) {
     return {
       success: false,
@@ -2043,6 +2171,33 @@ function normalizeError(err: unknown): ToolFailure {
       nextAction: AgentPaymentNextAction.StopAndTellUser,
       next_action: AgentPaymentNextAction.StopAndTellUser,
       next_tool_omitted_reason: LOCAL_CHECKOUT_DETAILS_STAGE_REASON[err.stage],
+    }
+  }
+
+  // #5207: the chain decision refused — no payable option on the agent's
+  // network, or a multi-network challenge with the agent unread. The code is
+  // the SDK's own (the same one the hosted tools answer with); the next step
+  // is this surface's, and it is the same decision the hosted tools make: a
+  // failed read is worth ONE re-call, a merchant with nothing payable on the
+  // agent's chain is a stop with no tool to follow.
+  if (err instanceof X402AgentChainError) {
+    const unknownChain = err.code === AGENT_CHAIN_REFUSAL_CODES.agentChainUnknown
+    const nextAction = unknownChain
+      ? AgentPaymentNextAction.RetryWithExplicitContext
+      : AgentPaymentNextAction.StopAndTellUser
+    return {
+      success: false,
+      code: err.code,
+      message: err.message,
+      statusCode: err.statusCode,
+      nextAction,
+      next_action: nextAction,
+      next_tool_omitted_reason: unknownChain
+        ? 'no Haven tool follows yet: the agent read failed, so the option on the agent\'s ' +
+          'network could not be chosen — re-call this same tool once with the same arguments ' +
+          'before telling the user'
+        : "no Haven tool follows: the merchant offers no payment option on the agent's network, " +
+          'so no call can pay it — tell the user',
     }
   }
 

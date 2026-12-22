@@ -134,7 +134,7 @@ The **version-shape check is bidirectional**, and the second half is the one tha
 
 The shape and both halves of the check live in `scripts/release-snapshot-version.mjs`, so the workflow that *produces* the version and the script that *validates* it cannot drift apart. `0.0.0-` sorts below every real version, so no `^0.1.x` range resolves to a snapshot by accident.
 
-The check here is the third of three enforcement points for one invariant: **a snapshot must never be able to land on `alpha` or `latest`, and the `main` path must never publish a `0.0.0-dev.*` version.** The other two are in `publish.yml` — a ref/channel mismatch refusal, and an assertion immediately before every publish. See that file's header comment; it is written once there rather than restated here.
+The check here is the third of four enforcement points for one invariant: **a snapshot must never be able to land on `latest`, and the `main` path must never publish a `0.0.0-dev.*` version.** The others are in `publish.yml` — a ref/channel mismatch refusal, an assertion immediately before every publish (which on the prod channel refuses any tag other than `latest`), and the dist-tag `case` itself. See that file's header comment; it is written once there rather than restated here.
 
 The developer loop that *consumes* a snapshot — merge, wait for the run, poll `npm view` past the registry's replication lag, install against the dev backend, `--doctor` — and the owner steps that make the dev dashboard hand out `@dev` are in [`docs/operations/package-dev-channel.md`](../docs/operations/package-dev-channel.md). This section stays about the script.
 
@@ -163,7 +163,7 @@ The developer loop that *consumes* a snapshot — merge, wait for the run, poll 
    section exists to stop, in the very change that added it. No CHANGELOG reaches a tarball (`files` is `dist` +
    `README.md`), so this was a repository-record defect, not a published one.
 7. **Update** `packages/connect/src/runtime-manifest.ts` — `sdkVersion` and `signerVersion` string literals, then re-pin the *Supported Runtime Manifest* table in `docs/operations/mcp-runtime-compatibility.md` to match ([#1790](https://github.com/d-hinders/Haven-AI/issues/1790)). The table is verified in step 11 against the constants themselves, never against the value this run wrote — see *The manifest table writes itself*.
-7a. **Update** `packages/sdk/src/connector-channel.ts` — the `HAVEN_CONNECTOR_CHANNEL` constant ([#2423](https://github.com/d-hinders/Haven-AI/issues/2423)). Unlike every other constant here it does **not** carry the version: it carries the npm dist-tag *derived* from it, by the same rule `.github/workflows/publish.yml` uses to choose `npm publish --tag` (prerelease → its own label, so `0.1.34-alpha.0` → `alpha` and `0.0.0-dev.<ts>.<sha>` → `dev`; stable → `latest`). It is what every published package's "re-run `npx @haven_ai/connect@<tag>`" hint renders from, so a build published under one channel cannot tell its user to reinstall from another. The rule lives once, in `scripts/release-channel.mjs`; `npm run release:bump:test` **executes** publish.yml's own `case` block in `bash` and fails if the two ever disagree, and separately compares the constant on disk against `packages/sdk/package.json`'s version on every pull request — which is what catches a bump that stopped writing it.
+7a. **Update** `packages/sdk/src/connector-channel.ts` — the `HAVEN_CONNECTOR_CHANNEL` constant ([#2423](https://github.com/d-hinders/Haven-AI/issues/2423)). Unlike every other constant here it does **not** carry the version: it carries the npm dist-tag *derived* from it, by the same rule `.github/workflows/publish.yml` uses to choose `npm publish --tag` (`0.0.0-dev.<ts>.<sha>` → `dev`; every other version, prerelease or stable, → `latest`). It is what every published package's "re-run `npx @haven_ai/connect@<tag>`" hint renders from, so a build published under one channel cannot tell its user to reinstall from another. The rule lives once, in `scripts/release-channel.mjs`; `npm run release:bump:test` **executes** publish.yml's own `case` block in `bash` and fails if the two ever disagree, and separately compares the constant on disk against `packages/sdk/package.json`'s version on every pull request — which is what catches a bump that stopped writing it.
 7b. **Regenerate** the client release data, `packages/core/src/client-releases.data.ts`
    ([#3305](https://github.com/d-hinders/Haven-AI/issues/3305),
    `scripts/release-client-data.mjs`), from the CHANGELOGs the heading step (the first 7a above) just wrote. It runs
@@ -217,7 +217,7 @@ The dist-wipe ensures tsup starts from a clean slate and picks up the freshly-bu
 
 - **Publish** — publishing is decoupled from the bump. Bumping only produces a reviewable version diff; the actual `npm publish` happens automatically when that diff lands on `main` (see *After the bump*, below).
 - Bump `backend` or `frontend` — those are not published to npm and are not in the lockstep set. (`mcp-server` **is** bumped, per step 4: not published, but version-locked to its `HOSTED_SERVER_VERSION` constant. This line used to say otherwise, contradicting both the script and the paragraph above about `mcp-server`'s version moving in lockstep.)
-- Update the dashboard's `npx` install command — that's handled by the `@alpha` dist-tag (#311).
+- Update the dashboard's `npx` install command — that's handled by the `@latest` dist-tag (#311).
 
 ### After the bump
 
@@ -255,13 +255,13 @@ gh pr create --base dev --fill
 #    Since #2421 this merge DOES publish a dev-channel snapshot under the
 #    `dev` dist-tag, at a 0.0.0-dev.* version built in a throwaway tree. It is
 #    not this release, it cannot become this release, and it moves neither
-#    `alpha` nor `latest` -- see `--snapshot` above.
+#    `latest` nor anything else -- see `--snapshot` above.
 
 # 5. Promote `dev → main`. On push to main, the Publish packages workflow
 #    rebuilds dist in dependency order and publishes only the packages whose
-#    package.json version is not yet on npm. The dist-tag is derived from the
-#    version: a prerelease (x.y.z-alpha.N) -> --tag alpha, a stable x.y.z ->
-#    --tag latest. A commit that does not change a version is a no-op.
+#    package.json version is not yet on npm. Every production version --
+#    prerelease (x.y.z-alpha.N) or stable x.y.z -- publishes under --tag
+#    latest (#5138). A commit that does not change a version is a no-op.
 ```
 
 > **The tarballs are built from `main`'s tree at PROMOTION time, not from the
@@ -496,17 +496,15 @@ against a *trusted publisher* configured per package on npm. OIDC publishes are
 also exempt from the 2FA one-time-password prompt that blocks token-based
 publishing in CI.
 
-**Moving the `latest` dist-tag is a different credential, in a different job**
-([#2647](https://github.com/d-hinders/Haven-AI/issues/2647)). OIDC authorises
-`npm publish` and nothing else, so `npm dist-tag add` cannot ride on it — it
-failed E401 for all five packages on the 0.1.35-alpha.0 release, leaving
-`latest` a release behind `alpha`. The `promote-tags` job holds a granular npm
-token in the `main`-only `npm-production-tags` GitHub Environment and carries no
-`id-token: write`, so it can move a tag and cannot publish. Two operational
-facts follow: a promotion can be **half green** (packages live under `alpha`,
-`latest` unmoved — check `npm view @haven_ai/<pkg> dist-tags` before calling a
-promotion done), and the token **expires 2026-12-06**, because npm caps
-write-enabled granular tokens at 90 days.
+**There is no second credential and no second job** ([#5138](https://github.com/d-hinders/Haven-AI/issues/5138)).
+OIDC authorises `npm publish` and nothing else, so a second `npm dist-tag add`
+mutation would need a long-lived npm token — and npm revokes bypass-2FA granular
+tokens in January 2027. Rather than keep that credential alive, every production
+version publishes straight to `latest` and there is nothing left to move
+afterwards. Two operational facts follow: a promotion is one job, so a package
+that published is a package whose `latest` moved (still check
+`npm view @haven_ai/<pkg> dist-tags` before calling a promotion done), and there
+is no token to rotate or expire.
 
 Trusted Publishing additionally emits a signed **sigstore provenance**
 statement. npm validates it against `package.json` and rejects the upload with
@@ -573,13 +571,13 @@ never one cached read — #2660). Publishing a dependant onto a missing
 dependency is exactly the broken-`npx` window the gate exists to prevent.
 
 Three things the workflow does that this path cannot, and one you must decide:
-you get no per-package summary table, no provenance, **no `latest` promotion**
-(that is `promote-tags`, a job of `publish.yml`, so hand-publishing skips it —
-see the verification step below), and **the tag is hardcoded below**. `publish.yml` derives it from the version (prerelease →
-`alpha`, stable → `latest`). Every release to date has been a prerelease, so
-`--tag alpha` is right today — but if you are hand-publishing the first
-**stable** release, change it to `--tag latest`, or `npm install` keeps
-resolving the old version with nothing reporting an error.
+you get no per-package summary table, no provenance, and **no automatic
+`latest`** — `publish.yml` publishes with `--tag latest` itself, so
+hand-publishing has to name the tag explicitly. The tag is hardcoded below as
+`latest`, which is what every production version uses since
+[#5138](https://github.com/d-hinders/Haven-AI/issues/5138); a dev-channel
+snapshot is the only thing that carries another tag, and this path never
+publishes one.
 
 ```sh
 npm ci
@@ -590,7 +588,7 @@ npm run build -w packages/mcp
 npm run build -w packages/connect   # runs verify-connect-bundle.mjs
 npm run build -w packages/cli
 for pkg in sdk signer mcp connect cli; do
-  npm publish -w "packages/$pkg" --tag alpha --access public
+  npm publish -w "packages/$pkg" --tag latest --access public
 done
 ```
 
@@ -604,45 +602,28 @@ for pkg in sdk signer mcp connect cli; do
 done
 ```
 
-All five must show the new version on `alpha`. Anything missing is a partial
+All five must show the new version on `latest`. Anything missing is a partial
 publish — the state [#1159](https://github.com/d-hinders/Haven-AI/issues/1159)
 exists to surface, which this path cannot do for you.
 
-**`latest` will still be on the PREVIOUS release, and on this path that is your
-job to fix.** This sentence used to say `latest` "must be unchanged for a
-prerelease", which was the rule until
-[#2536](https://github.com/d-hinders/Haven-AI/issues/2536) and has been wrong
-since — it contradicted the section forty lines above in this same file. npm
-resolves a bare `npm install` / `npx` through the `latest` dist-tag and never
-through the highest version number, so a release that leaves it behind is
-invisible to every user who does not type `@alpha`. `publish.yml` moves it in
-`promote-tags`; hand-publishing never runs that job, so move it yourself, per
-package:
+**`latest` is set by the publish itself, so there is no second step.** This
+paragraph used to describe moving `latest` afterwards with `npm dist-tag add`,
+which needed a separate npm token because OIDC authorises `npm publish` and
+nothing else — the distinction that left `latest` a release behind on
+0.1.35-alpha.0 ([#2647](https://github.com/d-hinders/Haven-AI/issues/2647)).
+Since [#5138](https://github.com/d-hinders/Haven-AI/issues/5138) the publish
+names `latest` directly, so a hand-publish that used `--tag latest` above is
+already correct and needs no follow-up.
 
-```sh
-for pkg in sdk signer mcp connect cli; do
-  npm dist-tag add "@haven_ai/$pkg@<version>" latest
-done
-```
-
-This needs a credential that can mutate a dist-tag — an npm token, not the
-OIDC identity `publish.yml` uses, which authorises `npm publish` and nothing
-else. That distinction is the whole of
-[#2647](https://github.com/d-hinders/Haven-AI/issues/2647): assuming otherwise
-is what left `latest` a release behind on 0.1.35-alpha.0. The owner decision
-behind moving it at all is recorded in
+**If a `latest` is stranded anyway**, the repair is still a hand-run
+`npm dist-tag add "@haven_ai/<pkg>@<version>" latest`, with a credential that
+can mutate a dist-tag — an npm token, not the OIDC identity `publish.yml` uses.
+Move it forward only, after reading the live dist-tags. See
+[#2660](https://github.com/d-hinders/Haven-AI/issues/2660), where the owner
+chose to keep that a hand-run step rather than automate it. The owner decision
+behind `latest` at all is recorded in
 [`../docs/operations/agent-discovery-listings.md`](../docs/operations/agent-discovery-listings.md)
 § *The `latest` dist-tag*.
-
-**This command is also the fix for a `latest` stranded by a normal CI release**,
-in the two cases where re-running `promote-tags` cannot heal it — a whole-workflow
-re-run nominates nothing, and re-running the failed job on a run a later
-promotion has superseded would move `latest` BACKWARDS onto that run's older
-versions, because the preserved nomination list names them. The
-release skill's *Closeout* routes here for that; the rule there is the same one
-that applies here — move `latest` forward only, after reading the live dist-tags.
-See [#2660](https://github.com/d-hinders/Haven-AI/issues/2660), where the owner
-chose to keep this a hand-run step rather than automate it.
 
 ### If verification fails
 

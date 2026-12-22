@@ -11,6 +11,7 @@ import {
   type CheckoutDetailsValues,
 } from './checkout-details.js'
 import { isErc7710Option, selectStandardPaymentOption } from './x402.js'
+import { x402OptionsOnChain, x402PayableChainIds } from './x402-chain.js'
 import { CheckoutDetailsUnavailableError, HavenApiError } from './types.js'
 import type { X402PaymentOption, X402PaymentRequired } from './types.js'
 
@@ -190,19 +191,48 @@ export function logCheckoutDetailsOutcome(decision: CheckoutDetailsDecision, url
 }
 
 /**
+ * #5207: the challenge's `accepts` narrowed to the agent's chain, when the
+ * answer can differ.
+ *
+ * A challenge whose payable entries are all on one chain is returned as it is
+ * and makes no agent read. A multi-chain one asks Haven which chain this agent
+ * is on; an agent that could not be read (or whose record carries no numeric
+ * chain — an older backend) leaves the challenge unchanged, because this
+ * narrowing only feeds an advisory size estimate. The payment path is where a
+ * chain mismatch refuses, and it must not be pre-empted here by a read that
+ * failed.
+ */
+async function acceptsForAgentChain(
+  client: { getAgent: () => Promise<{ id: string; chainId?: number }> },
+  paymentRequired: X402PaymentRequired,
+): Promise<X402PaymentOption[]> {
+  if (x402PayableChainIds(paymentRequired.accepts).length <= 1) return paymentRequired.accepts
+  let agent: { id: string; chainId?: number }
+  try {
+    agent = await client.getAgent()
+  } catch {
+    return paymentRequired.accepts
+  }
+  const chainId = agent.chainId
+  if (typeof chainId !== 'number' || !Number.isInteger(chainId)) return paymentRequired.accepts
+  return x402OptionsOnChain(paymentRequired.accepts, chainId)
+}
+
+/**
  * The decision for one challenge, BEFORE the payment is authorised: read the
  * request, read the details only when something was asked, build the answer
  * and check the header block. `{ kind: 'none' }` makes no Haven call.
  */
 export async function resolveCheckoutDetails(
-  client: { getAgent: () => Promise<{ id: string }>; get: <T>(path: string) => Promise<T> },
+  client: { getAgent: () => Promise<{ id: string; chainId?: number }>; get: <T>(path: string) => Promise<T> },
   paymentRequired: X402PaymentRequired,
   /** The paid request's own headers, counted in the block estimate. */
   requestHeaders?: HeadersInit,
   /**
    * The option that will actually be paid, when the caller selected it (the
    * hosted pay tools choose erc7710 or EIP-3009 themselves). Omitted, the
-   * SDK paths' own selection is used: the standard (EIP-3009) option.
+   * SDK paths' own selection is used: the standard (EIP-3009) option on the
+   * agent's chain (#5207).
    */
   paidOption?: X402PaymentOption,
 ): Promise<CheckoutDetailsDecision> {
@@ -219,7 +249,16 @@ export async function resolveCheckoutDetails(
   // The option the SDK will pay with. None compatible: the authorization
   // refuses with its own "no compatible option" answer, which must not be
   // masked by a checkout-details read or refusal.
-  const accepted = paidOption ?? selectStandardPaymentOption(paymentRequired.accepts)
+  //
+  // #5207: on a challenge spanning more than one payable chain the option is
+  // the one on the AGENT'S chain, so the block estimate describes the entry
+  // that will actually be paid — and a merchant with no payable entry there
+  // makes no availability read at all, because the authorization refuses
+  // before this answer could be used. A single-network challenge makes no
+  // agent read, exactly as before. An agent that could not be read leaves the
+  // challenge as it is: this estimate is advisory (the payment path refuses),
+  // so it must not turn a failed read into a refusal of its own.
+  const accepted = paidOption ?? selectStandardPaymentOption(await acceptsForAgentChain(client, paymentRequired))
   if (!accepted) return { kind: 'none' }
   // A request that asks only for optional fields never needs the read to
   // succeed, but it still reads: an optional field is sent when it can be.

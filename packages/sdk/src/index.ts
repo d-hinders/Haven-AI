@@ -296,6 +296,23 @@ export {
 } from './account-reads.js'
 
 export type { X402PaymentHeaderContext, X402SchemeSelection } from './x402.js'
+// #5205: narrow a challenge or a quote to the paying agent's chain before
+// anything is selected, stored or passed on.
+// #5207: the DECISION (and its typed refusal) lives here too, so the hosted
+// tools, the published local @haven_ai/mcp tools and the SDK client's own pay
+// methods all make it once.
+export {
+  narrowX402PaymentRequiredToChain,
+  x402OptionsOnChain,
+  x402PayableChainIds,
+  x402QuoteForChain,
+  AGENT_CHAIN_REFUSAL_CODES,
+  X402AgentChainError,
+  challengeOnAgentChain,
+  challengeOnFundedChain,
+  knownAgentChainId,
+  quoteOnAgentChain,
+} from './x402-chain.js'
 export type { X402Erc7710Settlement } from './types.js'
 
 // #2292: the plain-HTTP merchant-outcome report (HavenClient.reportX402MerchantOutcome).
@@ -305,6 +322,39 @@ export type { X402MerchantOutcome, X402MerchantOutcomeReport } from './merchant-
 // own marker.
 export type { EvidenceReportOutcome } from './merchant-completion.js'
 export { isZeroSettlementTxHash } from './merchant-completion.js'
+// #5198: the one classifier for a merchant kit pre-payment check refusal
+// (#5184), shared by the SDK, the hosted tools and the local runtime.
+export {
+  MERCHANT_CHECK_REFUSED_AFTER_FUNDING_NOTE,
+  merchantCheckRefusalBeforePayment,
+  merchantCheckRefusalFor,
+  merchantCheckRefusalMeaning,
+} from './merchant-completion.js'
+export type { MerchantCheckRefusalCode } from './merchant-completion.js'
+// #5199: the one classifier for a merchant kit answer that says the payment
+// settled and the call was not delivered, shared by the SDK's own paid request
+// and the agent-reported outcome.
+export {
+  MERCHANT_CALL_FAILED_ERRORS,
+  MERCHANT_CALL_FAILED_STATUS,
+  merchantCallFailedAfterSettlementFor,
+} from './merchant-call-failed.js'
+export type { MerchantCallFailedAfterSettlement, MerchantCallFailedCode } from './merchant-call-failed.js'
+// #5199 step 2: the retry of a settled payment whose call failed, and the
+// classifier of every settled answer it can meet.
+export { MERCHANT_SETTLED_NOT_FAILED_ERRORS, merchantSettledAnswerFor } from './merchant-call-failed.js'
+export type { MerchantSettledAnswer, MerchantSettledAnswerCode } from './merchant-call-failed.js'
+// #5241: the one predicate for an answer that may not be reported as a
+// delivery, shared by the SDK, the hosted report tool and the backend.
+export { merchantAnswerNotADeliveryFor } from './merchant-call-failed.js'
+export type { MerchantAnswerNotADelivery, MerchantAnswerNotADeliveryCode } from './merchant-call-failed.js'
+export {
+  MAX_SETTLED_CALL_RETRIES,
+  MAX_SETTLED_CALL_WAIT_SECONDS,
+  SIGN_IN_WITH_X_HEADER,
+  retrySettledCall,
+} from './settled-call-retry.js'
+export type { SettledCallRetryInput, SettledCallRetryResult, SettledCallRetryStop } from './settled-call-retry.js'
 // #3727: the PAYMENT-RESPONSE decoder the hosted outcome report reuses —
 // it takes `transaction` (or its aliases) only and never surfaces `payer`.
 // #4763: it lives in merchant-answer.ts, the leaf both sides can import.

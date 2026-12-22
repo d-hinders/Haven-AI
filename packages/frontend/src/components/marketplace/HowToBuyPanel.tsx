@@ -34,7 +34,7 @@
 import type { ReactNode } from 'react'
 import Link from 'next/link'
 import { Check } from 'lucide-react'
-import { formatUnits } from 'viem'
+import { budgetFigureAtomic } from '@/lib/budget-figure'
 import { Card } from '@/components/ui/Card'
 import { Button } from '@/components/ui/Button'
 import { Skeleton } from '@/components/ui/Skeleton'
@@ -120,14 +120,15 @@ function AnyRecipientLine({ merchantName, mixed }: { merchantName: string; mixed
 }
 
 /**
- * "{remaining} {symbol} left of {cap} {symbol}" — the same `formatUnits`
- * read `MerchantBudgetsList` renders, so one budget reads the same in both
- * places. The period word, when the budget carries one, trails the cap.
+ * "{remaining} {symbol} left of {cap} {symbol}" — the same figures
+ * `MerchantBudgetsList` renders (both rounded down, two decimals or four;
+ * `lib/budget-figure.ts`, #5195 step 1b), so one budget reads the same in
+ * both places. The period word, when the budget carries one, trails the cap.
  */
 function amountLine(selected: SelectedBudget): string {
-  const remaining = formatUnits(BigInt(selected.remainingAtomic), selected.tokenDecimals)
+  const remaining = budgetFigureAtomic('left', selected.remainingAtomic, selected.tokenDecimals)
   const cap =
-    selected.budgetAtomic != null ? formatUnits(BigInt(selected.budgetAtomic), selected.tokenDecimals) : null
+    selected.budgetAtomic != null ? budgetFigureAtomic('budget', selected.budgetAtomic, selected.tokenDecimals) : null
   return `${remaining} ${selected.tokenSymbol} left of ${cap ?? 'its cap'} ${selected.tokenSymbol}${
     selected.periodPhrase ? ` ${selected.periodPhrase}` : ''
   }`

@@ -125,6 +125,35 @@ describe('the discovery document', () => {
     expect(Number.isNaN(Date.parse(doc.updated ?? ''))).toBe(false)
   })
 
+  it('shows a path parameter declaration for each parameter, and omits the field when a route declares nothing (#5155)', async () => {
+    const item = {
+      id: 'item',
+      route: 'GET /v1/items/{id}',
+      price: '30000',
+      description: 'One item.',
+      path_parameters: { id: { pattern: '[0-9]+' } },
+    }
+    const ticker = {
+      id: 'ticker',
+      route: 'GET /v1/tickers/{symbol}',
+      price: '30000',
+      description: 'One ticker.',
+      path_parameters: { symbol: { allowed: ['AAPL', 'MSFT'] } },
+    }
+    h = await startHarness({
+      products: [item, ticker, PLAIN_PRODUCT],
+      freeRoutes: [{ route: 'GET /docs/{page}', upstream: 'open', path_parameters: { page: { allowed: ['intro'] } } }],
+      second: { name: 'open', key: '', behaviour: { body: 'a page' } },
+      env: { UPSTREAM_OPEN_AUTH: 'none', UPSTREAM_OPEN_API_KEY: undefined },
+    })
+    const doc = (await document()) as Document & { free_routes?: { route: string; path_parameters?: unknown }[] }
+    expect(doc.products[0]).toMatchObject({ id: 'item', route: 'GET /v1/items/{id}', path_parameters: { id: { pattern: '[0-9]+' } } })
+    expect(doc.products[1]).toMatchObject({ id: 'ticker', path_parameters: { symbol: { allowed: ['AAPL', 'MSFT'] } } })
+    // A route without a declaration carries no field, so its shape is unchanged.
+    expect(doc.products[2]).not.toHaveProperty('path_parameters')
+    expect(doc.free_routes).toEqual([{ route: 'GET /docs/{page}', path_parameters: { page: { allowed: ['intro'] } } }])
+  })
+
   it('keeps every version 1 field byte-identical for the same products file (#4990)', async () => {
     h = await startHarness({ products: [CHAT_PRODUCT, PLAIN_PRODUCT] })
     const doc = await document()

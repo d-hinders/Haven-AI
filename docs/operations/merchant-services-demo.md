@@ -13,7 +13,7 @@ covers:
   - packages/frontend/src/components/sales/SalesKeysSection.tsx
   - packages/frontend/src/components/sales/CreateSalesKeyDialog.tsx
   - packages/frontend/src/components/sales/SalesPaymentPanel.tsx
-last-verified: "2026-11-19"
+last-verified: "2026-11-26"
 ---
 
 # Merchant Services Demo
@@ -201,7 +201,9 @@ The Stripe sandbox dashboard is optional, for the joke.
 4. **Show:**
    - **Revenue** up by 0.0025 USDC, and **Sales** up by 1;
    - the row for Haven Field Notes, with the buyer shown as **Wallet**. Haven
-     never tells the merchant that the buyer is a Haven user;
+     never tells the merchant that the buyer is a Haven user. The same buyer can
+     show as a second wallet when it pays by the other settlement scheme
+     (EIP-3009 pays from its delegate key, ERC-7710 from its account);
    - opening the row: the on-chain payment, with its transaction hash.
 
 ### 2.2 A sale received in Stripe *(not yet verified)*
@@ -214,8 +216,8 @@ The Stripe sandbox dashboard is optional, for the joke.
 3. **Show Haven:** reload the Sales page.
    - the joke's row carries the **Received in Stripe** mark, and it **counts in
      Revenue**, Sales and the By day chart like any sale, split as "in Stripe":
-     the Revenue tile's foot reads "… in Haven · … in Stripe", the payments
-     line says the same, and the chart draws an **In Stripe** series beside
+     the Revenue tile's foot reads "… in Haven · … in Stripe" (the payments
+     line says the same under a filter or a search), and the chart draws an **In Stripe** series beside
      **In Haven**. There is no separate tile: the page keeps its four;
    - opening the row: the payment into the Stripe deposit address, with its
      transaction hash, and no Sales account.
@@ -226,7 +228,11 @@ The Stripe sandbox dashboard is optional, for the joke.
 
 - **Find a payment.** On the Sales page's Overview tab, the payments list has a
   search box and **Product**, **Payer** and **Recorded** filters (#4959, #4960).
-  With a filter set, the tiles and breakdowns follow it.
+  With a filter set, the tiles and the By day chart follow it.
+- **What sold, and who paid.** The **Products** tab is one table, ranked by revenue, with each
+  product's price, network and status beside what it sold, and the **Payers**
+  tab has By payer. Both show the
+  whole period, whatever the Overview filters say (#5137).
 - **Revenue beside spending.** Open **Analytics** and switch from **Spending**
   to **Revenue** (#4901).
 - **The merchant's currency.** Amounts follow the merchant user's display
@@ -336,7 +342,8 @@ curl -s -X DELETE "<DEV_API>/merchant-sales/payments/<TX_HASH>/record" \
 
 1. Create a new key (step 1.3), set it as `MERCHANT_SALES_KEY` and redeploy.
 2. Revoke the old one: on the Sales page's **Setup** tab, under **Sales keys**,
-   choose **Revoke** beside it, then **Revoke key**. It stays listed as Revoked. Through
+   choose **Revoke** beside it, then **Revoke key**. It moves behind the
+   **Show N revoked** row, still listed as Revoked. Through
    the API:
 
    ```bash

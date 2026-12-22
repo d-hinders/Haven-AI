@@ -49,14 +49,17 @@ export interface CdpFacilitator {
  *
  * The search covers the authorization's OWN validity window: USDC executes a
  * `transferWithAuthorization` only while `validAfter < now < validBefore`, so
- * if this payment moved, its event is in that window.
- * - `settled`: an `AuthorizationUsed` for (payer, nonce) in the window, and its
- *   transaction moved exactly `value` from the payer to the merchant.
- * - `used_elsewhere`: an `AuthorizationUsed` in the window whose transaction did
- *   not pay the merchant this amount.
- * - `not_in_window`: the whole window was searched and holds no
+ * if this payment moved, its event is in that window. #5132: a merchant that
+ * bounds the search from its acceptance bound (`acceptanceBoundSeconds`) starts
+ * later than `validAfter` — see `CdpChainReaderOptions`.
+ * - `settled`: an `AuthorizationUsed` for (payer, nonce) in the searched range,
+ *   and its transaction moved exactly `value` from the payer to the merchant.
+ * - `used_elsewhere`: an `AuthorizationUsed` in the searched range whose
+ *   transaction did not pay the merchant this amount.
+ * - `not_in_window`: the whole searched range was searched and holds no
  *   `AuthorizationUsed`. The nonce was consumed by something that is not this
- *   payment — a cancellation, or another authorization with the same nonce.
+ *   payment — a cancellation, another authorization with the same nonce, or a
+ *   transfer before the range a bounded search starts at.
  */
 export type AuthorizationOutcome =
   | { kind: 'settled'; txHash: Hex }
@@ -67,10 +70,17 @@ export interface CdpChainReader {
   /** USDC `authorizationState(authorizer, nonce)`: true once used OR cancelled. */
   authorizationUsed(authorizer: Address, nonce: Hex): Promise<boolean>
   /**
-   * Find what consumed the authorization. `null` when the window could not be
-   * searched in full — longer than `MAX_SEARCH_BLOCKS`, or closed too recently
-   * to rule out a lagging RPC node; a read that fails throws. In both cases the caller serves the buyer with no reference rather
-   * than refuse one whose money may have moved.
+   * #5132: the merchant's own bound on forward validity, in seconds, when it
+   * bounds the recovery search from it (`CdpChainReaderOptions`). Absent, the
+   * search covers the whole signed window, as it always did.
+   */
+  readonly acceptanceBoundSeconds?: bigint
+  /**
+   * Find what consumed the authorization. `null` when the searched range could
+   * not be searched in full — longer than `MAX_SEARCH_BLOCKS`, or closed too
+   * recently to rule out a lagging RPC node; a read that fails throws. In both
+   * cases the caller serves the buyer with no reference rather than refuse one
+   * whose money may have moved.
    */
   findAuthorizationOutcome(params: {
     authorizer: Address
@@ -271,10 +281,29 @@ const MAX_SEARCH_BLOCKS = 21_600n
  * an incomplete search serves the buyer (it cannot prove the payment did not
  * land), so a payer could cancel the nonce and still be served. This
  * merchant's own quote (300 s) never comes close.
+ *
+ * #5132: this is the DEMO MERCHANT's rule. The merchant kit bounds the search
+ * from `CDP_ACCEPTANCE_BOUND_SECONDS` instead and accepts a longer signed
+ * window — see `CdpChainReaderOptions.acceptanceBoundSeconds`.
  */
 export const CDP_MAX_AUTHORIZATION_WINDOW_SECONDS = Number(
   (MAX_SEARCH_BLOCKS - 2n * BLOCK_MARGIN) * BASE_BLOCK_TIME_SECONDS,
 )
+
+/**
+ * #5132: the longest forward validity the core accepts — `validBefore` at most
+ * `MAX_TIMEOUT_SECONDS + MAX_WINDOW_SLACK_SECONDS` (300 + 900 s) ahead of the
+ * merchant's clock at acceptance (`payment-checks.ts`). A merchant that
+ * enforces it can bound the recovery search: every settle call it ever sent
+ * for an authorization was sent after `validBefore - this`, so a transfer
+ * before that moment was not caused by it. The bound comes from the signed
+ * authorization alone, so it is the same on every presentation, after a
+ * release and after a restart.
+ *
+ * Kept here rather than imported from `payment-checks.ts`, which imports this
+ * module; `payment-checks.test.ts` asserts the two agree.
+ */
+export const CDP_ACCEPTANCE_BOUND_SECONDS = 1_200n
 
 /** The viem public client the reader uses. Tests pass a real one over a stub transport. */
 export type ChainReadClient = PublicClient
@@ -303,6 +332,17 @@ export interface CdpChainReaderOptions {
   readTimeoutMs?: number
   /** Upper bound on one `findAuthorizationOutcome`, ms. Default `SETTLE_RESOLVE_MS`. */
   resolveTimeoutMs?: number
+  /**
+   * #5132: the merchant's own bound on forward validity, in seconds — the
+   * value it refuses a payment beyond (`CDP_ACCEPTANCE_BOUND_SECONDS` for the
+   * merchant kit). When set, the recovery search starts at the later of the
+   * signed `validAfter` and `validBefore - this`, less `BLOCK_MARGIN`, instead
+   * of at `validAfter`: the merchant never sent a settle call for the
+   * authorization before that moment, so a transfer before it was not caused
+   * by this merchant. Off by default — the demo merchant keeps searching the
+   * whole signed window, because it serves a buyer when the search cannot tell.
+   */
+  acceptanceBoundSeconds?: bigint
 }
 
 export function createCdpChainReader(client: ChainReadClient, options: CdpChainReaderOptions): CdpChainReader {
@@ -310,6 +350,7 @@ export function createCdpChainReader(client: ChainReadClient, options: CdpChainR
   const logWindows = options.logWindows ?? new LogWindows({ defaultSpan: LOG_CHUNK_BLOCKS })
   const readTimeoutMs = options.readTimeoutMs ?? CHAIN_READ_TIMEOUT_MS
   const resolveTimeoutMs = options.resolveTimeoutMs ?? SETTLE_RESOLVE_MS
+  const acceptanceBoundSeconds = options.acceptanceBoundSeconds
 
   /** One chain read, raced against the per-read bound (and an overall deadline, when given). */
   function read<T>(call: () => Promise<T>, deadline?: number): Promise<T> {
@@ -341,7 +382,15 @@ export function createCdpChainReader(client: ChainReadClient, options: CdpChainR
     // END only, and then an empty result proves nothing (`complete: false`).
     const windowEnd = blockAt(params.validBefore) + BLOCK_MARGIN
     const toBlock = windowEnd < latest.number ? windowEnd : latest.number
-    const windowStart = blockAt(params.validAfter)
+    // #5132: a merchant that refuses a `validBefore` more than
+    // `acceptanceBoundSeconds` ahead of its clock never sent a settle call for
+    // this authorization before `validBefore - acceptanceBoundSeconds`, so a
+    // transfer before that moment was not caused by it. The bound comes from
+    // the signed authorization alone, so it is the same on every presentation.
+    const boundedStart =
+      acceptanceBoundSeconds !== undefined ? params.validBefore - acceptanceBoundSeconds : params.validAfter
+    const searchStart = boundedStart > params.validAfter ? boundedStart : params.validAfter
+    const windowStart = blockAt(searchStart)
     let fromBlock = windowStart > BLOCK_MARGIN ? windowStart - BLOCK_MARGIN : 0n
     // Review of #4851: an empty result REFUSES the buyer, so it must be
     // proof. A load-balanced RPC can answer the log read from a node a few
@@ -396,6 +445,7 @@ export function createCdpChainReader(client: ChainReadClient, options: CdpChainR
   }
 
   return {
+    ...(acceptanceBoundSeconds !== undefined ? { acceptanceBoundSeconds } : {}),
     authorizationUsed(authorizer, nonce) {
       return read(() =>
         client.readContract({

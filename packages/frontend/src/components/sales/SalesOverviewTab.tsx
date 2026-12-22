@@ -22,23 +22,20 @@ import {
   SALES_KIND_LABELS,
   hasSalesFilters,
   isEmptyPeriod,
-  lastPaidText,
   payerSubline,
   productFacetValue,
   salesFiltersFromList,
   payerCount,
   plural,
-  productLines,
   revenueCount,
-  payerKey,
-  payerKindLine,
-  payerName,
   previousSalesRange,
   revenueChangePercent,
-  salesAmountText,
   salesChartDays,
   salesChartFormat,
   salesRangeDays,
+  salesRevenueTile,
+  salesSumAmountText,
+  salesSumText,
   salesTotalText,
   revenueSplitText,
   type SalesCurrency,
@@ -48,46 +45,7 @@ import {
   type SalesSummary,
   type SalesUsdcRates,
 } from '@/lib/sales'
-import { SalesBreakdownCard, type BreakdownLine } from './SalesBreakdownCard'
 import { SalesPaymentsList, type SalesListControls } from './SalesPaymentsList'
-
-/**
- * The By payer lines: contacts and your own accounts by name, every other
- * payer as "Wallet" with a short address, then the folded "Other payers" and
- * the payments from several payers at once. The page never says a payer uses
- * Haven.
- */
-export function payerLines(summary: SalesSummary, money: SalesMoney, now: Date = new Date()): BreakdownLine[] {
-  const lines: BreakdownLine[] = summary.by_payer.map((entry) => ({
-    key: payerKey(entry.payer),
-    name: payerName(entry.payer),
-    detail: payerKindLine(entry.payer),
-    revenue: salesAmountText(entry.amount_raw, money),
-    count: entry.payments,
-    // An older backend sends no `last_paid_at`: the cell stays empty, never "Invalid Date".
-    lastPaid: entry.last_paid_at ? lastPaidText(entry.last_paid_at, now) : undefined,
-  }))
-  const other = summary.by_payer_other
-  if (other.payers > 0 || other.payments > 0) {
-    lines.push({
-      key: 'payer:other',
-      name: 'Other payers',
-      detail: plural(other.payers, 'payer'),
-      revenue: salesAmountText(other.amount_raw, money),
-      count: other.payments,
-    })
-  }
-  if (summary.unattributed.payments > 0) {
-    lines.push({
-      key: 'payer:several',
-      name: 'Several payers',
-      detail: 'Paid by more than one wallet at once',
-      revenue: salesAmountText(summary.unattributed.amount_raw, money),
-      count: summary.unattributed.payments,
-    })
-  }
-  return lines
-}
 
 /**
  * The Product, Payer and Recorded facets (#4960). The options come from the
@@ -143,19 +101,22 @@ const WITHOUT_PRODUCT_HINT =
   'A payment your seller sent no sale record for. It still counts as revenue; the product is what is missing.'
 
 /**
- * The Sales Overview tab (#4900): totals, the by-day chart, the two
- * breakdowns and the payments list for one period.
+ * The Sales Overview tab (#4900): totals, the by-day chart and the payments
+ * list for one period. The two breakdowns live on their own tabs (#5137): what
+ * sold is the Products table's Revenue column (#5188), By payer is on Payers.
  *
- * Every figure is a read of the period, never a sum of loaded rows: the tiles,
- * the chart and both breakdowns come from ONE summary response, and the list's
+ * Every figure is a read of the period, never a sum of loaded rows: the tiles
+ * and the chart come from ONE summary response, and the list's
  * count and revenue line read the same response, so they agree by construction
  * while the rows themselves are paged. Moves from the owner's own accounts or
  * agents are left out of every figure and named once, in the notice.
  *
  * A sale received in Stripe (#4954) is a sale like any other (#4981): every
  * figure counts it, wherever the money landed, and the page says where. The
- * Revenue tile's foot and the list's summary line split the total into "in
- * Haven" and "in Stripe", and the by-day chart draws the two as series.
+ * Revenue tile's foot splits the total into "in Haven" and "in Stripe", as
+ * does the list's summary line under a filter (#5187: unfiltered, the list
+ * states no Revenue, the tile already does), and the by-day chart draws the
+ * two as series.
  * Balances stay Haven-only: this page never says a Stripe sale is in one.
  */
 export function SalesOverviewTab({
@@ -179,7 +140,7 @@ export function SalesOverviewTab({
   controls: SalesListControls
 }) {
   // #4960: ONE filter set for every read on the tab — the summary (tiles,
-  // chart, both breakdowns), the previous period it is compared with, and the
+  // chart), the previous period it is compared with, and the
   // list — so for any filter the figures and the rows describe the same
   // payments. The facet options are the one unfiltered read.
   const filterState = controls.state
@@ -237,7 +198,7 @@ export function SalesOverviewTab({
   const listShownFor = useRef<string | null>(null)
   if (filtered || (data !== null && !emptyUnfiltered)) listShownFor.current = rangeKey
   const showList = !emptyUnfiltered && listShownFor.current === rangeKey
-  const revenueText = data !== null ? salesTotalText(data.revenue_raw, money) : null
+  const revenueText = data !== null ? salesSumText(data.revenue_raw, money) : null
   const splitText = data !== null ? revenueSplitText(data, money) : null
 
   return (
@@ -275,8 +236,8 @@ export function SalesOverviewTab({
 }
 
 /**
- * Everything above the list: the tiles, the own-moves notice,
- * the by-day chart and both breakdowns, all from the ONE (filtered) summary.
+ * Everything above the list: the tiles, the own-moves notice and
+ * the by-day chart, all from the ONE (filtered) summary.
  * While it loads, a skeleton; on a failed read, the retry; a period with no
  * payments says so — unless a filter emptied it, when the list's no-match
  * state under its toolbar says it instead, where the filter can be cleared.
@@ -339,8 +300,6 @@ function OverviewFigures({
   const revenuePayments = revenueCount(data)
   const chart = salesChartFormat(money)
   const chartDays = salesChartDays(data, range, chart.rate)
-  const productRows = productLines(data, money)
-  const payerRows = payerLines(data, money)
   const own = data.own_moves
   // #4981: with a Stripe-held sale in the (filtered) period, the foot says where
   // the money was received; it takes the slot the "no sales before" line has.
@@ -349,14 +308,14 @@ function OverviewFigures({
   // #4963: the bars are struck in the display currency, so the values and the
   // axis ticks format them as they are (USDC in token mode).
   const { formatValue, formatTick } = chart
-  const chartLabel = `Revenue over ${days} days: ${salesTotalText(data.revenue_raw, money)} from ${plural(revenuePayments, 'payment')}.`
+  const chartLabel = `Revenue over ${days} days: ${salesSumText(data.revenue_raw, money)} from ${plural(revenuePayments, 'payment')}.`
 
   return (
     <>
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4" data-testid="sales-tiles">
         <StatTile
           label="Revenue"
-          value={salesTotalText(data.revenue_raw, money)}
+          {...salesRevenueTile(data.revenue_raw, money)}
           {...(change !== null
             ? {
                 delta: change,
@@ -400,7 +359,7 @@ function OverviewFigures({
       {own.count > 0 ? (
         <NoticeRow>
           <strong className="font-semibold text-[var(--v2-ink)]">Not counted:</strong>{' '}
-          {plural(own.count, 'payment')} of {salesAmountText(own.amount_raw, money)} from your own accounts or
+          {plural(own.count, 'payment')} of {salesSumAmountText(own.amount_raw, money)} from your own accounts or
           agents. Moves between your accounts are never revenue.
         </NoticeRow>
       ) : null}
@@ -434,29 +393,6 @@ function OverviewFigures({
         </Card>
       </div>
 
-      {productRows.length > 0 ? (
-        <SalesBreakdownCard
-          testId="sales-by-product"
-          title="By product"
-          description="What sold, ranked by revenue."
-          nameHeader="Product"
-          countHeader="Sales"
-          countNoun="sale"
-          lines={productRows}
-        />
-      ) : null}
-      {payerRows.length > 0 ? (
-        <SalesBreakdownCard
-          testId="sales-by-payer"
-          title="By payer"
-          description="Who paid. Only your contacts and your own agents and accounts are named."
-          nameHeader="Payer"
-          countHeader="Payments"
-          countNoun="payment"
-          lines={payerRows}
-          lastPaidHeader="Last paid"
-        />
-      ) : null}
     </>
   )
 }

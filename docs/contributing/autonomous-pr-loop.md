@@ -625,6 +625,41 @@ Without this, `ship-next` can open PRs but cannot auto-merge them.
    non-cancelled run no longer contains it (renamed or removed); the issue closes
    once none is left. A later `skipped` (a push that routes nothing to that
    job) is not a recovery: that is how `dev` looked green while #3886 stood.
+
+   **Actions policy: `pull_request_target` is allowed for five named workflows
+   only (applied by the owner on 2026-12-03).** Since 2026-12-02 GitHub blocks
+   `pull_request_target` in affected public repositories, this one included,
+   unless an Actions policy allows it. Five workflows use that trigger, which
+   runs the default branch's copy of the workflow rather than the PR's:
+   `external-intake-gate.yml`, `pr-ownership-gate.yml`,
+   `baseline-verdict-gate.yml`, `external-intake-label.yml` and `labeler.yml`.
+   A blocked run looks like this: conclusion `startup_failure`, zero jobs, and
+   one annotation saying "GitHub restricts `pull_request_target` on public
+   repositories by default". It never reports a check run, so the required
+   *External intake gate* waits forever and **every PR into `dev` stays
+   blocked**. That happened on 2026-12-03: PR #5123 sat blocked with all its
+   other checks green.
+
+   The fix is a repository policy (Settings → Actions → **Policies**, id
+   20884, *Allow pull_request_target for gate workflows*):
+   enforcement **Active**, target workflows = exactly those five paths
+   (`.github/workflows/<file>.yml`, with the leading dot), and one
+   *Restrict events* rule allowing `pull_request_target` and `issues`.
+   `issues` is there because `external-intake-label.yml` also runs on
+   `issues` events. GitHub's docs say an event rule controls "which events are
+   permitted", which suggests unlisted events are blocked for the targeted
+   workflows, so `issues` is listed to be safe. Policies are the
+   owner's to change, like rulesets. **Adding or renaming a
+   `pull_request_target` workflow means asking the owner to add its path to
+   this policy**, or it will not start. If the reading of the event rule above
+   is right, adding a new trigger event to one of these workflows also needs
+   that event added to the policy. *Settings → Actions → Policy insights*
+   lists runs that a policy blocked. Read the live policy with:
+
+   ```bash
+   gh api repos/d-hinders/Haven-AI/actions/policies/20884 \
+     -H "X-GitHub-Api-Version: 2026-03-10"
+   ```
 4. **Token/app permissions:** the active GitHub integration or CLI identity needs
    **contents: write, pull_requests: write, issues: write** (issues:write lets
    the loop read epics/labelled issues and close them via `Closes #`). If

@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "products": [
+    {
+      "id": "credits-small",
+      "name": "100 credits",
+      "route": "POST /v1/accounts/{account}/credits/small",
+      "price": "10000",
+      "description": "One top-up of 100 credits on the account named in the path, applied once per payment. The worked example's stand-in credit service; test money only.",
+      "upstream": "credits",
+      "path_parameters": { "account": { "pattern": "[a-z0-9][a-z0-9-]{2,31}" } }
+    },
+    {
+      "id": "credits-medium",
+      "name": "500 credits",
+      "route": "POST /v1/accounts/{account}/credits/medium",
+      "price": "40000",
+      "description": "One top-up of 500 credits on the account named in the path, applied once per payment. The worked example's stand-in credit service; test money only.",
+      "upstream": "credits",
+      "path_parameters": { "account": { "pattern": "[a-z0-9][a-z0-9-]{2,31}" } }
+    },
+    {
+      "id": "credits-large",
+      "name": "2,000 credits",
+      "route": "POST /v1/accounts/{account}/credits/large",
+      "price": "150000",
+      "description": "One top-up of 2,000 credits on the account named in the path, applied once per payment. The worked example's stand-in credit service; test money only.",
+      "upstream": "credits",
+      "path_parameters": { "account": { "pattern": "[a-z0-9][a-z0-9-]{2,31}" } }
+    }
+  ],
+  "free_routes": [
+    {
+      "route": "GET /v1/accounts/{account}/balance",
+      "upstream": "credits_public",
+      "rate_per_minute": 60,
+      "path_parameters": { "account": { "pattern": "[a-z0-9][a-z0-9-]{2,31}" } }
+    }
+  ]
+}

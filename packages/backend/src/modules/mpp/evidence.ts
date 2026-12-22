@@ -27,6 +27,7 @@ import {
   listEvidenceReceiptsForAgent,
   countEvidenceReceiptsForAgent,
   receiptCursorResolvesForAgent,
+  resolveCallFailedForPayment,
   resolveReconciliationForPayment,
   setEvidenceDeliveryReference,
   setEvidencePurchaseGroup,
@@ -61,7 +62,7 @@ import { withParties } from '../../openapi/party-model.js'
 import { toCanonicalAddress } from '../transactions/index.js'
 import type { EvidenceBody, MppHandlerResult } from './types.js'
 import { purchaseGroupRoleForResourceUrl, resolvePurchaseGroup } from './purchase-group.js'
-import { isZeroSettlementTxHash } from '@haven_ai/sdk'
+import { isZeroSettlementTxHash, merchantAnswerNotADeliveryFor } from '@haven_ai/sdk'
 import { deliveryReferenceError } from '@haven_ai/core'
 
 const TX_HASH_RE = /^0x[0-9a-fA-F]{64}$/
@@ -647,6 +648,21 @@ export async function attachMachinePaymentEvidence(
     const referenceError = deliveryReferenceError(normalizedDeliveryReference)
     if (referenceError) throw new Error('delivery_reference_refused')
   }
+  // #5241: a reported merchant response that is the merchant kit's answer
+  // about a settled payment that is NOT a delivery (a failed call, a call still
+  // in flight, a payment for another product, an unknown settled answer) is
+  // never recorded as one. Recording it would close an open failed-call event
+  // and refuse every later report of it. Checked with the input gates, before
+  // the payment is read, so nothing is written on any branch below: no
+  // evidence row, no settlement hash, and no erc7710 intent confirmed. The same
+  // predicate the SDK and the hosted report tool refuse with. A status other
+  // than 200 is never such an answer (the predicate says so itself).
+  if (
+    input.merchantResponse !== undefined &&
+    merchantAnswerNotADeliveryFor(input.merchantStatus ?? 200, input.merchantResponse) !== null
+  ) {
+    throw new Error('merchant_answer_not_a_delivery')
+  }
 
   let payment = await findProtocolPaymentForEvidence(input.agentId, input.paymentId)
   if (!payment) return null
@@ -877,6 +893,12 @@ export async function attachMachinePaymentEvidence(
 
   if (evidence) {
     await resolveReconciliationForPayment(payment.id, input.agentId)
+    // #5199 step 2: this is the attach path, so what was just recorded is a
+    // merchant response (`proofStatusForAttach`): the call was delivered. An
+    // open failed-call event on the payment is closed by it. The settlement
+    // branch above returns before this line, so a settlement proof alone never
+    // closes that event.
+    await resolveCallFailedForPayment(payment.id, input.agentId)
 
     // Post-settlement delegate reconciliation (#716, epic #713): a settle
     // proof just arrived, so for standard x402 (funding went to the agent's
@@ -1286,6 +1308,20 @@ export async function attachEvidenceHandler(
     }
     if (marker === 'merchant_status_invalid') {
       return { statusCode: 400, body: { error: 'merchantStatus must be an HTTP status code' } }
+    }
+    // #5241: the reported merchant response is an answer about a settled
+    // payment that is not a delivery. Nothing was written.
+    if (marker === 'merchant_answer_not_a_delivery') {
+      return {
+        statusCode: 400,
+        body: {
+          error:
+            'merchantResponse refused: it is the merchant\'s answer about a settled payment that is not a ' +
+            'delivery (a failed call, a call still in flight, a payment for another product, or an unknown ' +
+            'settled answer), so it is not recorded as delivered. Nothing was written.',
+          error_code: 'merchant_answer_not_a_delivery',
+        },
+      }
     }
     // #3778: a secret-shaped delivery reference never reaches the row. The
     // wording says WHY it was refused (shape, not length) and what to send

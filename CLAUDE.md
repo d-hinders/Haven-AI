@@ -284,12 +284,13 @@ from branches; `@haven_ai/core` is workspace-private.
 - **Never run `npm publish` by hand.** Run `npm run release:bump -- <version>`,
   commit on a release branch, open the PR **into `dev`**; **Publish packages**
   publishes on the later `dev → main` promotion.
-- **A prerelease also gets `latest` pointed at it**, because a bare
-  `npm install`/`npx` resolves `latest`, never the highest version. That move is
-  a separate `main`-only job with its own token, so a promotion can be **half
-  green**: published, `latest` unmoved. **Verify with
-  `npm view @haven_ai/<pkg> dist-tags`, never a green workflow**; re-run that
-  job or hand-move the tag, never cut a version.
+- **Every production version publishes straight to `latest`**, prerelease or
+  stable, because a bare `npm install`/`npx` resolves `latest`, never the
+  highest version. There is no second dist-tag and no long-lived npm token:
+  the publish job's OIDC credential is the only one, and it authorises
+  `npm publish` and nothing else (#5138). **Verify with
+  `npm view @haven_ai/<pkg> dist-tags`, never a green workflow**; if `latest`
+  is wrong, re-run the publish job, never cut a version.
 - A package-touching push to `dev` also publishes a `0.0.0-dev.*` snapshot under
   a separate `dev` dist-tag; the channels cannot cross.
   [`package-dev-channel.md`](docs/operations/package-dev-channel.md).

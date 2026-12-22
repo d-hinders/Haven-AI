@@ -68,6 +68,7 @@ import { ApprovalRequiredBanner, Address } from '@/components/haven'
 import WalletConnectAction from '@/components/WalletConnectAction'
 import PasskeyElsewhereHint from '@/components/PasskeyElsewhereHint'
 import { formatAllowanceAmount } from '@/lib/allowance-format'
+import { formatTokenAmount } from '@/lib/token-amount'
 import { timeAgo } from '@/lib/format'
 import {
   useAgentRekey,
@@ -91,8 +92,17 @@ const STEP_LABELS = ['Reason', 'New key', 'Review', 'Approve'] as const
 /** USDC everywhere the sweep helper is concerned; see `sweepUsdcAddress`. */
 const RESIDUAL_DECIMALS = 6
 
+/**
+ * The residual on the old signing address: a BALANCE, so it rounds down at
+ * two decimals or four and never reads higher than it is (#5195 step 1b). An
+ * amount the token formatter cannot read keeps the string this printed
+ * before.
+ */
 function formatUsdc(atomic: string): string {
-  return formatAllowanceAmount(atomic, RESIDUAL_DECIMALS, { symbol: 'USDC' })
+  return (
+    formatTokenAmount({ atomic, decimals: RESIDUAL_DECIMALS }, 'down') ??
+    formatAllowanceAmount(atomic, RESIDUAL_DECIMALS, { symbol: 'USDC' })
+  )
 }
 
 /**

@@ -1,12 +1,15 @@
 'use client'
 
 import type { ReactNode } from 'react'
+import Link from 'next/link'
 import { Card } from '@/components/ui/Card'
 import { Row } from '@/components/ui/Row'
 import { Table, tableColumnClass, tableHideFromClass } from '@/components/ui/Table'
+import { salesColumnTexts, type SalesMoney } from '@/lib/sales'
 
 /**
- * One breakdown of the period's revenue (By product, By payer) — the
+ * One breakdown of the period's revenue — By product on the Analytics Revenue
+ * side, By payer on the Sales Payers tab — the
  * Analytics `MerchantsTable` model (#4900): a Table from `lg` up, and below it
  * the same lines as a `Row` list, because a column collapse would silently
  * drop a figure the line exists to show. Each line is one name, its kind or
@@ -26,8 +29,11 @@ export interface BreakdownLine {
   name: string
   /** What the name is: a kind, a short address, or why the line exists. */
   detail?: ReactNode
-  /** Revenue, already formatted. */
-  revenue: string
+  /**
+   * Revenue, atomic USDC (#5193): the card decides the Revenue column's
+   * decimals ONCE for the whole column, so the decimal points line up.
+   */
+  revenueRaw: string
   count: number
   /** A muted line is one that is not a real entity ("No product"). */
   muted?: boolean
@@ -35,9 +41,39 @@ export interface BreakdownLine {
   countNoun?: string
   /** When this payer last paid, already formatted (#4960); absent on a folded or unattributed line. */
   lastPaid?: string
+  /**
+   * A trailing action for this line (#5190) — the Payers tab's "Add to
+   * contacts". The card renders an action COLUMN only when at least one line
+   * carries one, so a card that passes none (Analytics' By product) is
+   * unchanged in markup and in pixels.
+   */
+  action?: ReactNode
+  /**
+   * A stable key for this line's NAME element (#5190), so a caller can move
+   * focus back to it after the line changes — the Payers tab does this once a
+   * saved contact replaces the row's "Wallet". The name is then programmatically
+   * focusable (`tabIndex={-1}`), never a tab stop.
+   */
+  focusKey?: string
+  /**
+   * Where this line's name goes (#5189): the Overview filtered to the payer or
+   * product the line stands for. The NAME is the link, in both layouts; the row
+   * is never one, so a row action (#5190's "Add to contacts") is never nested
+   * inside a link. A line without an href (a folded line, a product with no
+   * sales) renders the plain name it rendered before.
+   */
+  href?: string
 }
 
 const CELL = 'px-4 py-3'
+
+/**
+ * The name-cell link's shape (#5189), as Analytics' Merchants table has it
+ * (`MerchantsTable.tsx`): the name keeps its own ink and gains the standard
+ * focus ring, so a linked row and an unlinked one read the same until focused.
+ * Exported because the Products table's name cell is the same link.
+ */
+export const NAME_LINK_FOCUS = 'rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/80'
 
 /** "Last paid today, 14:17": the column's value inside a sentence ("Today" opens the column's cell, not a clause). */
 function lastPaidPhrase(header: string, value: string): string {
@@ -51,6 +87,7 @@ export function SalesBreakdownCard({
   countHeader,
   countNoun,
   lines,
+  money,
   testId,
   lastPaidHeader,
 }: {
@@ -61,10 +98,22 @@ export function SalesBreakdownCard({
   /** Singular noun for the phone line ("sale" → "3 sales"). */
   countNoun: string
   lines: BreakdownLine[]
+  /** How the figures strike: the Revenue column's decimals are decided from it (#5193). */
+  money: SalesMoney
   testId: string
   /** The "Last paid" column's header; omitted, the card has no such column. */
   lastPaidHeader?: string
 }) {
+  // #5190: the action column exists only when a line carries an action. A card
+  // that passes none renders exactly the markup it rendered before.
+  const hasActions = lines.some((line) => line.action !== undefined)
+  // #5193: ONE precision decision for the Revenue column — four decimals for
+  // every line when any line needs them, two otherwise — so the decimal points
+  // line up down the column. The phone list prints the same strings.
+  const revenues = salesColumnTexts(
+    lines.map((line) => line.revenueRaw),
+    money,
+  )
   return (
     <div data-testid={testId}>
     <Card hover={false} className="overflow-hidden">
@@ -82,16 +131,31 @@ export function SalesBreakdownCard({
                   {lastPaidHeader}
                 </Table.HeaderCell>
               ) : null}
+              {hasActions ? <Table.HeaderCell align="right" srLabel="Actions" /> : null}
             </tr>
           </Table.Head>
           <Table.Body>
-            {lines.map((line) => (
+            {lines.map((line, index) => (
               <tr key={line.key} className="transition-colors duration-150 hover:bg-[var(--v2-surface-hover)]">
                 <td className={CELL}>
                   <span className="inline-flex flex-col">
-                    <span className={`text-sm font-medium ${line.muted ? 'text-[var(--v2-ink-3)]' : 'text-[var(--v2-ink)]'}`}>
-                      {line.name}
-                    </span>
+                    {line.href ? (
+                      <Link
+                        href={line.href}
+                        className={`inline-flex min-w-0 text-left ${NAME_LINK_FOCUS} text-sm font-medium ${line.muted ? 'text-[var(--v2-ink-3)]' : 'text-[var(--v2-ink)]'}`}
+                        data-line-name={line.focusKey}
+                      >
+                        {line.name}
+                      </Link>
+                    ) : (
+                      <span
+                        className={`text-sm font-medium ${line.muted ? 'text-[var(--v2-ink-3)]' : 'text-[var(--v2-ink)]'}`}
+                        data-line-name={line.focusKey}
+                        tabIndex={line.focusKey ? -1 : undefined}
+                      >
+                        {line.name}
+                      </span>
+                    )}
                     {line.detail ? <span className="v2-tabular text-xs text-[var(--v2-ink-3)]">{line.detail}</span> : null}
                     {lastPaidHeader && line.lastPaid ? (
                       <span
@@ -104,7 +168,7 @@ export function SalesBreakdownCard({
                   </span>
                 </td>
                 <td className={`${CELL} text-right`}>
-                  <span className="v2-tabular text-sm font-medium text-[var(--v2-ink)]">{line.revenue}</span>
+                  <span className="v2-tabular text-sm font-medium text-[var(--v2-ink)]">{revenues[index]}</span>
                 </td>
                 <td className={`${CELL} text-right`}>
                   <span className="v2-tabular text-sm text-[var(--v2-ink-2)]">{line.count}</span>
@@ -114,6 +178,11 @@ export function SalesBreakdownCard({
                     <span className="v2-tabular text-sm text-[var(--v2-ink-2)]">{line.lastPaid ?? ''}</span>
                   </td>
                 ) : null}
+                {hasActions ? (
+                  <td className={`${CELL} text-right`} data-testid="breakdown-action-cell">
+                    {line.action ?? null}
+                  </td>
+                ) : null}
               </tr>
             ))}
           </Table.Body>
@@ -121,10 +190,31 @@ export function SalesBreakdownCard({
       </div>
 
       <div className="divide-y divide-[var(--v2-table-row-border)] lg:hidden">
-        {lines.map((line) => (
+        {lines.map((line, index) => (
           <div key={line.key} className="px-4 py-3">
             <Row
-              title={<span className={`truncate ${line.muted ? 'text-[var(--v2-ink-3)]' : ''}`}>{line.name}</span>}
+              title={
+                line.href ? (
+                  // Inline, not `inline-flex`: the row's title paragraph is the
+                  // truncating box, and an atomic inline child would clip a long
+                  // name without an ellipsis.
+                  <Link
+                    href={line.href}
+                    className={`${NAME_LINK_FOCUS} ${line.muted ? 'text-[var(--v2-ink-3)]' : ''}`}
+                    data-line-name={line.focusKey}
+                  >
+                    {line.name}
+                  </Link>
+                ) : (
+                  <span
+                    className={`truncate ${line.muted ? 'text-[var(--v2-ink-3)]' : ''}`}
+                    data-line-name={line.focusKey}
+                    tabIndex={line.focusKey ? -1 : undefined}
+                  >
+                    {line.name}
+                  </span>
+                )
+              }
               subtitle={
                 <span className="v2-tabular">
                   {line.count} {line.countNoun ?? countNoun}
@@ -133,7 +223,16 @@ export function SalesBreakdownCard({
                   {lastPaidHeader && line.lastPaid ? <> · {lastPaidPhrase(lastPaidHeader, line.lastPaid)}</> : null}
                 </span>
               }
-              trailing={<span className="v2-tabular text-sm font-medium text-[var(--v2-ink)]">{line.revenue}</span>}
+              trailing={
+                line.action ? (
+                  <span className="flex flex-col items-end gap-1.5">
+                    <span className="v2-tabular text-sm font-medium text-[var(--v2-ink)]">{revenues[index]}</span>
+                    {line.action}
+                  </span>
+                ) : (
+                  <span className="v2-tabular text-sm font-medium text-[var(--v2-ink)]">{revenues[index]}</span>
+                )
+              }
               density="flush"
             />
           </div>

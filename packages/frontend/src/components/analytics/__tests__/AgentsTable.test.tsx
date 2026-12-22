@@ -499,6 +499,46 @@ describe('AgentsTable — the mobile rows', () => {
     expect(within(firstRow).getByText('NordShield VPN')).toBeTruthy()
   })
 
+  it('never reads 0% or 100% of spend for a share that is neither, on either rendering (#5233)', async () => {
+    // The sub-cent capture's two agents: $312.4983 and $0.0031 of $312.5014.
+    const total = 312.5014
+    const view = render(
+      <AgentsTable
+        agents={[
+          { ...RESEARCH, spent: '312.4983', share: 312.4983 / total },
+          { ...RETIRED, spent: '0.0031', share: 0.0031 / total },
+        ]}
+        currency="USD"
+      />,
+    )
+    const container = view.container as HTMLElement
+    const captions = Array.from(
+      desktopOf(container)!.querySelectorAll('[data-testid="agent-share-caption"]'),
+    ).map((node) => node.textContent)
+    expect(captions).toEqual(['>99% of spend', '<1% of spend'])
+
+    // The phone disclosure prints the same share through the same formatter.
+    const rows = phoneRowsOf(container)
+    const shares: Array<string | null | undefined> = []
+    for (const row of rows) {
+      await userEvent.click(within(row).getByRole('button', { name: 'More' }))
+      shares.push(within(row).getByText('Share of spend').parentElement?.textContent)
+    }
+    expect(shares).toEqual(['Share of spend>99%', 'Share of spend<1%'])
+  })
+
+  it('keeps the share caption on one line, whatever its digits (#5233)', () => {
+    // "100% of spend" wrapped where "0% of spend" did not, so a row's height
+    // followed its share's digit count. The caption never wraps.
+    const captions = Array.from(
+      desktopOf(mount().container)!.querySelectorAll('[data-testid="agent-share-caption"]'),
+    )
+    expect(captions).toHaveLength(2)
+    for (const caption of captions) {
+      expect(caption.className.split(/\s+/)).toContain('whitespace-nowrap')
+    }
+  })
+
   it('names the agent once on the face of the row, not once per open section', () => {
     const mobile = mobileOf(mount().container)!
     const firstRow = mobile.querySelector('div') as HTMLElement
@@ -531,5 +571,69 @@ describe('AgentsTable — the card it lives in', () => {
     const container = view.container as HTMLElement
     expect(container.querySelectorAll('tbody tr').length).toBe(0)
     expect(container.textContent).not.toMatch(/No agent activity/)
+  })
+})
+
+/**
+ * The Spent column decides its decimals once (#5194): four in every cell when
+ * any row is under half a cent, each value rounded to four as received. The
+ * phone card and the disclosure line are standalone figures and decide per
+ * value.
+ */
+describe('AgentsTable — the Spent column under half a cent (#5194)', () => {
+  function mountSpends(spends: string[]) {
+    const agents = spends.map((spent, index) => ({
+      ...(index === 0 ? RESEARCH : RETIRED),
+      id: `agent-5194-${index}`,
+      name: `Agent ${index + 1}`,
+      spent,
+    }))
+    const view = render(<AgentsTable agents={agents} currency="USD" />)
+    return view.container as HTMLElement
+  }
+
+  /** The figure of each desktop Spent cell, without the share line under it. */
+  function spentCells(container: HTMLElement): Array<string | null> {
+    return Array.from(desktopOf(container)!.querySelectorAll('tbody tr')).map(
+      (tr) => tr.querySelectorAll('td')[1].querySelector('span')!.textContent,
+    )
+  }
+
+  it('prints four decimals in every cell when one row is under half a cent', () => {
+    expect(spentCells(mountSpends(['12.4983', '0.0031']))).toEqual(['$12.4983', '$0.0031'])
+  })
+
+  it('prints two decimals in every cell when no row is under half a cent', () => {
+    expect(spentCells(mountSpends(['12.4983', '0.018']))).toEqual(['$12.50', '$0.02'])
+  })
+
+  it('reads "<" for a row under the four-decimal floor, in a four-decimal column', () => {
+    expect(spentCells(mountSpends(['12.4983', '0.00002']))).toEqual(['$12.4983', '<$0.0001'])
+    expect(spentCells(mountSpends(['12.5', '0.0031', '0.00002']))).toEqual(['$12.5000', '$0.0031', '<$0.0001'])
+  })
+
+  it('keeps the phone card per value: compact two decimals beside a sub-cent neighbour', () => {
+    const container = mountSpends(['12.4983', '0.0031'])
+    const [first, second] = phoneRowsOf(container)
+    expect(first.textContent).toContain('$12.50 spent')
+    expect(first.textContent).not.toContain('$12.4983')
+    expect(second.textContent).toContain('$0.0031 spent')
+  })
+
+  it('reads "<" on the phone card for a spend under the four-decimal floor', () => {
+    const [, second] = phoneRowsOf(mountSpends(['12.4983', '0.00002']))
+    expect(second.textContent).toContain('<$0.0001 spent')
+  })
+
+  it('keeps the disclosure Spend line per value', async () => {
+    const container = mountSpends(['12.4983', '0.0031'])
+    const [first, second] = phoneRowsOf(container)
+    const spendLine = (row: HTMLElement) =>
+      Array.from(row.querySelectorAll('dl > div')).find((line) => line.querySelector('dt')?.textContent === 'Spend')
+        ?.querySelector('dd')?.textContent
+    await userEvent.click(within(first).getByRole('button', { name: 'More' }))
+    await userEvent.click(within(second).getByRole('button', { name: 'More' }))
+    expect(spendLine(first)).toBe('$12.50')
+    expect(spendLine(second)).toBe('$0.0031')
   })
 })

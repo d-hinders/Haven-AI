@@ -836,6 +836,37 @@ describe('stranded funds on the retired address', () => {
     // Blocked until the owner says what happened to it.
     expect(screen.getByRole('button', { name: /switch off the old key/i })).toBeDisabled()
   })
+
+  // #5195 step 1b: the residual is a BALANCE. It rounds down at two decimals
+  // or four and never reads higher than it is.
+  it.each([
+    ['12500000', '12.50 USDC'],
+    ['250000000', '250.00 USDC'],
+    ['1239999', '1.2399 USDC'],
+    ['1999999', '1.9999 USDC'],
+    ['2000', '0.0020 USDC'],
+    ['50', '<0.0001 USDC'],
+    // Fallback unchanged: what the token formatter cannot read still prints
+    // through the allowance helper, as before this step.
+    ['1.5', '1.50 USDC'],
+    ['n/a', 'n/a USDC'],
+  ])('the residual %s reads "%s"', async (atomic, text) => {
+    mockApiPost.mockRejectedValueOnce(
+      new ApiRequestError('residual_funds_on_old_delegate', 409, {
+        error: 'residual_funds_on_old_delegate',
+        residual_atomic: atomic,
+        residual_token_address: '0xusdc',
+      }),
+    )
+    renderModal()
+    await waitForSignerReady()
+    fireEvent.click(screen.getByRole('radio', { name: /it is lost/i }))
+    fireEvent.click(screen.getByRole('button', { name: /continue/i }))
+    fireEvent.change(screen.getByLabelText(/new signing address/i), { target: { value: NEXT } })
+    fireEvent.click(screen.getByRole('button', { name: /continue/i }))
+    await waitFor(() => expect(screen.getByText(/money on the old signing address/i)).toBeInTheDocument())
+    expect(screen.getByText(text, { selector: 'strong' })).toBeInTheDocument()
+  })
 })
 
 /**

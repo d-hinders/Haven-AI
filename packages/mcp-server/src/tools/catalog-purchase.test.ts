@@ -266,9 +266,12 @@ describe('haven_discover_tools', () => {
     expect(anchor.suggested_arguments).toEqual({
       url: 'https://api.anchor-x402.test/v1/price/token',
       method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
       body: '{"symbol":"BTC"}',
     })
     expect(() => parseStrict('haven_quote_x402', anchor.suggested_arguments)).not.toThrow()
+    // #5256: the example is marked beside the arguments, never inside them.
+    expect((anchor as { example_arguments?: string[] }).example_arguments).toEqual(['body'])
     expect(anchor.http_method).toBe('POST')
     expect(anchor.body_type).toBe('json')
     expect(anchor.body_example).toEqual({ symbol: 'BTC' })
@@ -282,6 +285,52 @@ describe('haven_discover_tools', () => {
       required: ['prompt'],
     })
     expect(soundside.http_method).toBeNull()
+    // An MCP row's arguments are pinned, not a merchant's example.
+    expect(soundside).not.toHaveProperty('example_arguments')
+  })
+
+  it('a self-submitted plain-HTTP row gets a haven_quote_x402 hint with the call the probe made (#5249)', async () => {
+    const row = {
+      name: 'Company lookup', description: 'One lookup', category: 'api', rail: 'x402', protocol: 'http',
+      tool_name: null, tool_arguments: null, tool_arguments_schema: null,
+      price_display: null, price_atomic: null, asset: null, asset_transfer_methods: null,
+      network: 'eip155:84532', status: 'active', verified_at: '2026-12-22T10:00:00.000Z',
+      source: 'ingestion', domain_verified: true, verified_payable: true,
+    }
+    stubFetch({
+      'GET /catalog': {
+        status: 200,
+        body: {
+          entries: [
+            { ...row, id: 'kit_post', resource_url: 'https://kit.test/v1/enrich', http_method: 'POST', body_type: 'json', body_example: { q: 'acme' } },
+            { ...row, id: 'kit_get', resource_url: 'https://kit.test/v1/lookup', http_method: 'GET', body_type: null, body_example: null },
+            { ...row, id: 'kit_empty', resource_url: 'https://kit.test/v1/run', http_method: 'POST', body_type: 'json', body_example: {}, status: 'degraded' },
+          ],
+        },
+      },
+    })
+    const result = ok<Array<{ id: string; suggested_tool?: string; suggested_arguments?: Record<string, unknown> }>>(
+      await handlers().haven_discover_tools({}),
+    )
+    const [post, get, empty] = result.data
+    // #5256: an empty example is still the merchant's, on a degraded row too.
+    expect(empty.suggested_arguments).toMatchObject({ body: '{}' })
+    expect(empty).toHaveProperty('example_arguments', ['body'])
+    expect(post.suggested_tool).toBe('haven_quote_x402')
+    expect(post.suggested_arguments).toEqual({
+      url: 'https://kit.test/v1/enrich',
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{"q":"acme"}',
+    })
+    expect(get.suggested_tool).toBe('haven_quote_x402')
+    // A GET carries neither a body nor a Content-Type.
+    expect(get.suggested_arguments).toEqual({ url: 'https://kit.test/v1/lookup', method: 'GET' })
+    expect(post).toHaveProperty('example_arguments', ['body'])
+    expect(get).not.toHaveProperty('example_arguments')
+    for (const entry of result.data) {
+      expect(() => parseStrict('haven_quote_x402', entry.suggested_arguments)).not.toThrow()
+    }
   })
 
   it('carries the merchant wire-shaped when the backend sends one, and omits it when it does not (#3078)', async () => {
@@ -523,6 +572,71 @@ describe('haven_quote_catalog_purchase', () => {
     expect(payload.suggested_tool).toBe('haven_quote_x402')
     // Exactly one network call: the catalog lookup. Nothing was contacted or reserved.
     expect(recordedCalls()).toHaveLength(1)
+  })
+
+  // #5252: the refusal carries the row's whole declared call, on both tools
+  // that refuse it, and it is the SAME call discovery suggests for the row.
+  it.each([
+    [
+      'a method and an example body',
+      { http_method: 'POST', body_type: 'json', body_example: { symbol: 'BTC' } },
+      {
+        url: 'https://merchant.test/paid',
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{"symbol":"BTC"}',
+      },
+    ],
+    [
+      'a method without a body',
+      { http_method: 'GET', body_type: null, body_example: null },
+      { url: 'https://merchant.test/paid', method: 'GET' },
+    ],
+    ['neither', { http_method: null, body_type: null, body_example: null }, { url: 'https://merchant.test/paid' }],
+  ])('hands off the same call discovery suggests, for a row with %s (#5252)', async (_shape, declared, call) => {
+    const row = {
+      ...catalogEntry,
+      id: 'cat_http',
+      protocol: 'http',
+      tool_name: null,
+      // The SDK reads the declared call only when this key is on the wire (#3769).
+      tool_arguments_schema: null,
+      resource_url: 'https://merchant.test/paid',
+      ...declared,
+    }
+    stubFetch({
+      'GET /catalog': { status: 200, body: { entries: [row] } },
+      'GET /catalog/cat_http': { status: 200, body: row },
+    })
+
+    const [hint] = ok<Array<{ suggested_tool?: string; suggested_arguments?: Record<string, unknown>; example_arguments?: string[] }>>(
+      await handlers().haven_discover_tools({}),
+    ).data
+    const refusals = [
+      await handlers().haven_quote_catalog_purchase({ catalog_id: 'cat_http' }),
+      await handlers().haven_prepare_catalog_purchase({ catalog_id: 'cat_http', max_amount: '2000000' }),
+    ]
+
+    for (const payload of refusals) {
+      expect(payload.success).toBe(false)
+      if (payload.success) throw new Error('expected failure')
+      expect(payload.code).toBe('CATALOG_ENTRY_UNUSABLE')
+      expect(payload.next_action).toBe('retry_with_explicit_context')
+      expect(payload.next_tool_name).toBe('haven_quote_x402')
+      expect(payload.next_arguments).toEqual(call)
+      expect(payload.next_arguments).toEqual(hint.suggested_arguments)
+      // The next tool accepts the handoff verbatim.
+      expect(() => parseStrict('haven_quote_x402', payload.next_arguments)).not.toThrow()
+      expect(payload.message).toContain('Call haven_quote_x402 with next_arguments; they carry the call this row declares.')
+      // #5256: read off the tool's own answer. The marker and the sentence are
+      // there for a row with an example body and for no other, the same as on the hint.
+      expect(payload.example_arguments).toEqual('body' in call ? ['body'] : undefined)
+      expect('example_arguments' in payload).toBe('body' in call)
+      expect(payload.example_arguments).toEqual(hint.example_arguments)
+      expect(payload.message.includes('put in what the user asked for BEFORE you quote')).toBe('body' in call)
+    }
+    // Three catalog reads and nothing else: no merchant was contacted.
+    expect(recordedCalls()).toHaveLength(3)
   })
 
   // #3423 review round 1 (F4-1): a row that is BOTH a plain-HTTP paywall AND

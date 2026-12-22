@@ -243,3 +243,32 @@ describe('TransactionsLedgerRow — activation', () => {
     expect(onOpen).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('TransactionsLedgerRow — a feed decides per row (#5194)', () => {
+  it('prints a payment under half a cent at four decimals beside one at two', () => {
+    const rows = [
+      tx({ hash: '0xsmall', convertedAmount: '0.0031' }),
+      tx({ hash: '0xlarge', convertedAmount: '12.50' }),
+    ]
+    render(
+      <LocaleProvider>
+        {rows.map((row) => (
+          <TransactionsLedgerRow
+            key={row.hash}
+            tx={row}
+            resolveAddress={() => null}
+            accountNamesByAddress={new Map()}
+            showAccount={false}
+            onOpen={vi.fn()}
+            insetDivider={false}
+          />
+        ))}
+      </LocaleProvider>,
+    )
+    const [small, large] = screen.getAllByRole('button', { name: /./ })
+    // A feed is not a column: the larger row keeps its two decimals.
+    expect(within(small).getByText('-$0.0031')).toBeInTheDocument()
+    expect(within(large).getByText('-$12.50')).toBeInTheDocument()
+    expect(large.textContent).not.toContain('12.5000')
+  })
+})

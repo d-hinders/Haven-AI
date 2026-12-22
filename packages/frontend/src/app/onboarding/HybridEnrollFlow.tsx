@@ -82,11 +82,14 @@ export default function HybridEnrollFlow({
    *   'wall'     — WebAuthn is not available here. Nothing can be created in
    *                this browser, so the hand-off IS the step: agent line
    *                first, then the human sentence beneath it.
-   *   'advisory' — the user agent is a known agent family but WebAuthn works.
-   *                The browser can create a passkey; it just must not be this
-   *                party creating it. Saying "cannot" would be false and
-   *                removing the button would strand a human whose browser
-   *                carries an odd UA, so the line sits above a live button.
+   *   'advisory' — the user agent is a known agent family but WebAuthn works,
+   *                or a create attempt failed with `PasskeyCancelledError`
+   *                (#5109: a `NotAllowedError` is also what an embedded pane
+   *                with no passkey support returns). The browser can create a
+   *                passkey; it just must not be this party creating it. Saying
+   *                "cannot" would be false and removing the button would strand
+   *                a human whose browser carries an odd UA, so the line sits
+   *                above a live button.
    *
    * `null` until the effect runs — `PublicKeyCredential` and
    * `navigator.userAgent` are client-only, so deciding during render would
@@ -163,7 +166,16 @@ export default function HybridEnrollFlow({
     } catch (err) {
       let message = 'Account setup failed. Please try again.'
       if (err instanceof PasskeyCancelledError) {
-        message = 'The passkey prompt was cancelled.'
+        // #5109: `normalizePasskeyError` maps a `NotAllowedError` DOMException
+        // to this error, and an embedded browser pane with no passkey support
+        // answers exactly that — indistinguishable from a real cancel, a
+        // timeout or a permissions-policy refusal. So the sentence names both
+        // possibilities and stays neutral, and the advisory hand-off puts the
+        // link on screen while the create button keeps working for a human who
+        // really did cancel.
+        message =
+          'The passkey prompt was cancelled. If it did not appear, this browser may not support passkeys.'
+        setHandoffKind('advisory')
       } else if (err instanceof PasskeyUnsupportedError) {
         // The wall renders here, not through `onError` (#2524): the human
         // sentence has to sit BENEATH the agent hand-off, and the host

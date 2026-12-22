@@ -133,7 +133,17 @@ export const GOVERNED_PACKAGE_DOCS = [
     // the bridged-leg bullet, the funding_sent paragraph, the MCP/SSE
     // paragraph, and the two resume samples (now `x402RetryHeadersFor`, with
     // its import). Scope: those lines; the rest of the README was NOT re-verified.
-    'last-verified': '2026-11-09',
+    // #5178 (weekly staleness audit, 2026-12-07, at dev `80af7ce70`):
+    // re-verified, NOT edited. The tool table still matches `havenTools` in
+    // src/tools.ts — six entries, `haven_sweep_delegate` included since #4808,
+    // which supersedes the #2966 note above that called it deliberately absent.
+    // The v2 header rule (#4754), the resume section, the phase/nextAction
+    // tables and the error classes were re-read against src/client.ts,
+    // src/tools.ts and src/payment-state.ts; the week's SDK landings (#5086
+    // hosted-delivery binding, #5089 stateless-MCP Accept, #5030/#5031
+    // stored-challenge and checkout-details refusals) add no claim this page
+    // makes. Nothing else re-verified.
+    'last-verified': '2026-12-07',
   },
   {
     doc: 'packages/signer/README.md',
@@ -288,7 +298,15 @@ export const GOVERNED_PACKAGE_DOCS = [
     // SDK's own LLM tool schemas and REST /x402/authorize still spell it
     // `idempotencyKey`). Written against `packages/mcp/src/tools.ts` on this
     // branch. Rest of the README NOT re-verified.
-    'last-verified': '2026-10-15',
+    // #5178 (weekly staleness audit, 2026-12-07, at dev `80af7ce70`): EDITED,
+    // scope = the § Tools list, which named 16 of the 20 tools the local
+    // server registers (`packages/mcp/src/local-tool-contract.golden.json`).
+    // Added `haven_send`, `haven_pay_x402`, `haven_pay_mcp_tool` and
+    // `haven_sweep_delegate`; the audit-log allowlist paragraph was re-read
+    // against `MCP_TOOL_NAMES` in the backend's agentToolAudit.ts and still
+    // matches its eight names. The credential-file, consent, RPC-endpoint and
+    // idempotency sections were re-read and unchanged. Nothing else re-verified.
+    'last-verified': '2026-12-07',
   },
   {
     doc: 'packages/connect/README.md',
@@ -492,7 +510,16 @@ export const GOVERNED_PACKAGE_DOCS = [
     // #4754: the paid-MCP sequence's tools/call line re-read against the SDK's
     // `deliverPayment` → `x402PaymentHeaderNamesFor` (v2 → PAYMENT-SIGNATURE
     // alone; v1 → both). Scope: that line; the rest of the README was NOT re-verified.
-    'last-verified': '2026-11-09',
+    // #5111 (weekly staleness audit, 2026-11-30, at dev `842ac5a3e`):
+    // re-verified, no edit. The table's 20 rows plus the nine named omissions
+    // still add up to the 29 tools pinned in src/tools-list.snapshot.json; the
+    // #5096 X-PAYMENT-as-v1-only wording matches the sequence diagram's
+    // "PAYMENT-SIGNATURE; X-PAYMENT too only for an x402 v1 payload"; the
+    // #5089 Accept-on-every-MCP-request and #5086 stored-endpoint binding
+    // changed the transport, not a claim here; `createHostedHavenClient` still
+    // throws on a delegate key; Run's endpoints are as written (POST /v1
+    // Bearer-authenticated, GET /healthz unauthenticated, http.ts).
+    'last-verified': '2026-11-30',
   },
   {
     // The private operations console (#3515). Its README documents the env
@@ -569,7 +596,16 @@ export const GOVERNED_PACKAGE_DOCS = [
     // over-budget legs' 403/remaining/control assertions, revert-reason.ts
     // deleted, the seed's routes, reuse statuses, SEED_* defaults and output
     // block, the 410 on POST /user/safes, the balances faucet and cron.
-    'last-verified': '2026-10-24',
+    // #5111 (weekly staleness audit, 2026-11-30, at dev `842ac5a3e`):
+    // re-verified, no edit. SCENARIOS still opens with the three direct legs
+    // plus the erc7710 sibling and then the delegation-rail legs (src/run.ts);
+    // the three budget-authority legs still exist by name
+    // (src/scenarios/{task-budget-lifecycle,sub-budget-redemption,merchant-locked-budget}.ts);
+    // loadQaConfig still requires exactly QA_HAVEN_API_URL and QA_PAYMENT_TO;
+    // qa-dev.yml still passes QA_REQUIRE_ALL_LEGS from the repo variable;
+    // qa:balances, src/balances-cli.ts and the 0.004 ETH merchant target are
+    // unchanged; the seed's SEED_* table and the 410 on POST /user/safes hold.
+    'last-verified': '2026-11-30',
   },
   {
     doc: 'packages/demo-merchant-mcp/README.md',
@@ -662,7 +698,18 @@ export const GOVERNED_PACKAGE_DOCS = [
     // not a repository measurement; the rest was verified against
     // src/stripe.ts, src/invoice.ts, src/stripe-reconcile.ts and src/http.ts.
     // Nothing else re-verified in this pass.
-    'last-verified': '2026-11-17',
+    // #5111 (weekly staleness audit, 2026-11-30, at dev `842ac5a3e`):
+    // re-verified, no edit. The Sales-account section's three states, the
+    // half-set table and the report/retry rules match src/sales.ts and
+    // src/http.ts; #5093 moved the "appears on the Sales account" decision
+    // into `salesAccountRoute` (src/products.ts) without changing which
+    // products the committed fixture offers, so the "Field Notes and, with
+    // Stripe recording on, the joke" sentence still holds; #5101's
+    // buyer-other-than-the-owner paragraph matches the same rule; the
+    // #5069/#5075 payment-gate section matches src/http.ts and
+    // src/products.ts; the discovery document at /.well-known/x402 is
+    // src/kit-discovery.ts as written.
+    'last-verified': '2026-11-30',
   },
   {
     // The merchant kit's paywall proxy (#4891). Its README is the merchant's
@@ -683,6 +730,10 @@ export const GOVERNED_PACKAGE_DOCS = [
       // user and the one-process-per-store rule.
       'packages/paywall-proxy/Dockerfile',
       'packages/paywall-proxy/Dockerfile.dockerignore',
+      // #5159: the test buyer. The README's section on it quotes the script's
+      // output and lists what it refuses, so a change to the script re-checks
+      // that prose.
+      'packages/paywall-proxy/test-buyer/**',
     ],
     // Registered with the README's first version (#4891): the settings table,
     // the discovery document's fields and the answer table were written against
@@ -760,7 +811,60 @@ export const GOVERNED_PACKAGE_DOCS = [
     // prerequisite 3 names a no-key echo upstream for a first call. The Railway
     // dashboard wording is from Railway's docs pages on 2026-11-26, not from
     // the dashboard itself.
-    'last-verified': '2026-11-26',
+    // Re-verified 2026-11-28 (#5108, the first paid inference run): the `check`
+    // table gains the `upstream` row and its example output line, *All settings*
+    // gains `UPSTREAM_CHECK_PATH`, *You monitor* gains `empty_answer`, the
+    // reasoning-model caveat is general (hidden reasoning counts toward the cap,
+    // and a streamed answer is not inspected), and the Railway recipe's step 1
+    // says `railway init` links the folder and every later `railway up` must run
+    // from it. The `upstream` row's texts are read from `check.ts`'s
+    // `checkUpstream`; the event's fields from `handler.ts`'s `logEmptyAnswer`.
+    // Re-verified 2026-12-05 (#5129): § "Path parameters" is new and was read
+    // from `products.ts` (`readRoutePath`, `routeIdentity`, `routesOverlap`,
+    // `refusedParameter`), `handler.ts` (`refuseInvalidPathParameter`, the
+    // literal-first match and the 405/`OPTIONS` answer) and `discovery.ts`
+    // (`listedRoute`); the `products[].route` row, the discovery `products[]`
+    // row, Quickstart step 5 and the answer table's `invalid_path_parameter`
+    // row point at it.
+    // Re-verified 2026-12-05 (#5130): § "Free routes" is new and was read from
+    // `products.ts` (`parseFreeRoutes`, `assertFreeRoutesConfigured`,
+    // `indexProducts`), `handler.ts` (`answerFree`, `forwardFree`,
+    // `freeRouteRateLimited`, `freeAtCapacity`), `limits.ts`
+    // (`RouteRateLimiter`, the `free*` defaults), `discovery.ts`
+    // (`free_routes`) and `main.ts` (`startupFreeRouteFields`); the
+    // `free_routes[]` rows, the discovery `free_routes` row, the answer table's
+    // free-route rows, the `started`/`free_forward` log lines and the `check`
+    // output point at it.
+    // Re-verified 2026-12-05 (#5150): § "Running from source" now starts with
+    // `npm ci` and names Node 24 (`engines.node`), loads `.env` with
+    // `node --env-file` instead of a shell `source`, and says `PRODUCTS_FILE`
+    // and `PAYMENTS_DB` stay set; Quickstart step 5 says its "delete two lines"
+    // applies to the image and gains the `OPERATOR_CONTACT` row; § Settings
+    // names the same loader; `.env.example`'s header says it is not a shell
+    // file. The loader was measured: `node --env-file` and
+    // `docker run --env-file` read every variable in the shipped file to the
+    // same value, and the section's commands were run from a fresh clone to
+    // `/healthz`.
+    // #5218 (weekly staleness audit, 2026-12-15, at dev `44214ab02`):
+    // re-verified, no edit. The answer table's codes were read back out of the
+    // code that emits them — `sell_check_refused`, `sell_check_rate_limited`,
+    // `preview_no_payment`, `preview_local_only`, `stopping`,
+    // `merchant_not_ready`, `free_route_rate_limited`, `free_at_capacity`,
+    // `invalid_path_parameter`, `payment_in_flight`,
+    // `payment_already_delivered` (src/handler.ts, src/main.ts) and
+    // `settlement_unknown` (src/sqlite-store.ts) — and every row's status
+    // matches. The optional-settings table was read against src/config.ts:
+    // `PREVIEW`, `UPSTREAMS` and the per-name `UPSTREAM_<NAME>_CHECK_PATH`
+    // (`${prefix}CHECK_PATH`), `RESERVATION_DEADLINE_MS`,
+    // `DIRECTORY_LISTING`, `SALES_OUTBOX`, `HAVEN_SALES_URL`, `BASE_PATH` and
+    // `CLIENT_IP_HEADER` all exist with the defaults the table states. The
+    // sections the 2026-12-05..12-13 commits added (#5129 path parameters,
+    // #5130 free routes, #5151 --help/--version, #5153 the Sales key,
+    // #5154 the upstream refusal, #5156 stopping, #5160 preview, #5183 the
+    // payment reference, #5184 sell_check, #5185 the credits example, #5198
+    // MERCHANT_CHECK_REFUSED, #5206 the retry note) are those commits' own doc
+    // passes and were re-read against src/ rather than re-derived here.
+    'last-verified': '2026-12-15',
   },
   {
     doc: 'packages/backend/src/modules/accounting/README.md',

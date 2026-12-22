@@ -35,6 +35,9 @@ named where they belong below.
 
 | Date | Decision | Refs |
 |---|---|---|
+| 2026-12-21 | Displayed token amounts (balances, budgets) follow the two-or-four rule: always two, balances and what is left rounded down, used rounded up and capped at the budget, `<0.0001` as the floor; typed, signed and priced amounts stay exact | #5195 (builds on #5192; answers d-hinders gave 2026-12-10) |
+| 2026-12-10 | A booked or converted figure shows four decimals only under half a cent; in a four-decimal column each cell shows its booked figure | #5194 (answers question 4 of #5192) |
+| 2026-12-09 | Amounts show two decimals by default and four when needed, app-wide; tables decide per column | #5192, #5193 (supersedes the 2026-10-22 "under a cent" and 2026-11-25 "revenue sums" decisions) |
 | 2026-10-29 | Accounting enabled in production for every account; Accounted first, Fortnox later | #4497 (supersedes #2858's dev-only exposure, except Fortnox) |
 | 2026-10-29 | A superseded agent keeps its tint until it is archived, and a replacement is never recoloured — reverses the inheritance half of #4428 (a) | #4448 (supersedes #4428's inheritance half) |
 | 2026-10-26 | Agents carry a stored tint, unique among a user's first six; merchants and contacts keep the name hash | #4428 |
@@ -60,6 +63,125 @@ named where they belong below.
 | 2026-07-12 | Session rail retired outright; AllowanceModule import-only | #834 (AllowanceModule half superseded) |
 | — | Approval-queue history readability waived | #2021, #2055 |
 | — | Historical: POC scope and phased roadmap | — |
+
+---
+
+## 2026-12-21 — displayed token amounts follow the two-or-four rule; typed, signed and priced amounts stay exact (#5195)
+
+The last part of epic #5192: how a displayed **token** amount reads (a balance,
+a budget figure), as opposed to the exact Sales amounts of #5193 and the booked
+figures of #5194.
+
+**What it is written from.** d-hinders, 2026-12-10, on #5192: two decimals by
+default, four when the third or fourth is not zero, never three or five, and
+more than four is rounded **down** to four; a balance never reads higher than
+it is; displayed budget figures follow the same rule, rounded down; an amount
+the user types, prefills or is about to sign stays exact; a non-zero amount
+under 0.0001 never reads 0.0000.
+
+**The decisions.** Antonio, 2026-12-21, on the seven readings the spec of #5195
+left open:
+
+1. **Always two.** Token balances and budgets are padded to two decimals
+   everywhere: `250.00 USDC per day`, `187.50 USDC left`, a zero balance
+   `0.00`.
+2. **`<0.0001`.** A non-zero token amount that rounds down to 0.0000 reads
+   `<0.0001` (as Holdings does), not its exact digits.
+3. **Prices stay exact.** The marketplace card's price and the Sales product
+   price are not rounded: a price rounded down would read lower than what is
+   charged.
+4. **Used up, left down.** In a budget line the remaining and the budget
+   figures round down; a used or spent figure rounds **up** to four decimals,
+   so no line shows more room than there is.
+5. **Capped at the budget.** A used figure never prints higher than the budget
+   printed beside it: used = budget = 1.239999 reads `1.2399 of 1.2399 USDC
+   used`, not `1.24 of 1.2399`. The cap corrects rounding only (Antonio,
+   2026-12-21, at step 1b): it applies only when the exact used amount is not
+   above the exact budget, so a used amount truly above its budget, as after a
+   budget is lowered mid-period, prints as it is (`3.00 of 2.00`): an
+   overspend is never hidden.
+6. **Just signed is exact.** The connect flow's done sentence ("… can now spend
+   up to X …") shows the exact amount, as the approval step before it does.
+7. **Naming an existing budget at a signature.** The Stop-budget confirm reads
+   the same string as the budget row it belongs to (the signature carries no
+   amount). The replaced budget inside the Fund review step is exact, like the
+   old amount in the Edit review step.
+
+The same day's reading that rounding down covers token amounts only (a fiat
+valuation of a balance is a booked figure) is recorded in the entry below.
+
+**Where it lives.** `formatTokenAmount` in
+`packages/frontend/src/lib/token-amount.ts` is the one formatter, with a
+rounding direction; `docs/product/design-system.md` ("Token amounts") states
+the rule and the exemption list. #5195 lands in three steps: 1a (the
+formatter, token balances, the fiat balance totals through `formatFiatDisplay`,
+the Sales rounding fixes), 1b (every budget line, where decisions 4, 5 and 7
+first have a caller) and 2 (a lint against hand-rolled amount formatting).
+
+## 2026-12-10 — a booked or converted figure shows four decimals only under half a cent (#5194)
+
+Question 4 of #5192, left open by the entry below: how "needs four" is judged
+where only a booked or converted figure is known (Transactions, the dashboard,
+Analytics spend, account pages). The choice was A, frontend only, the figure
+under half a cent as before plus the column rule; or B, carry the exact token
+amount on the reads, a backend change.
+
+**The decisions.** d-hinders, 2026-12-10, verbatim: *"on the last question do
+A"*. Antonio, 2026-12-21, on two readings the spec review of #5194 raised: in a
+four-decimal column each cell shows its booked figure rounded to four decimals
+(`$12.4983` beside `$0.0031`), not a two-decimal rounding padded with zeros;
+and "a balance never reads higher than it is" covers token amounts only, so a
+fiat valuation of a balance rounds to nearest like any other booked figure.
+
+**Where it lives.** `fiatDecimals` in `packages/frontend/src/lib/format.ts`,
+asked by `formatFiatDisplay`; `docs/product/design-system.md` states the rule
+and lists which surfaces are columns, standalone figures and feeds. Fiat
+balance totals, token figures and budgets are #5195.
+
+## 2026-12-09 — amounts show two decimals by default and four when needed (#5192, #5193)
+
+Owner decisions, 2026-12-04 in session and 2026-12-09 on scope. One rule for how
+many decimals an amount shows, everywhere in the dashboard: **two by default,
+four when needed, never three or five.** Haven's amounts are often under a cent,
+so two decimals alone hides money; always four makes every ordinary figure read
+like `$12.5000`.
+
+**The decisions, verbatim.** 2026-12-04, in session: *"It is true that we need
+to support more decimals, up to 4 makes sense. Can that be dynamic so we
+sometimes keep 2 but use 4 when needed."* 2026-12-09, asked whether the change
+was Sales-only or app-wide: *"App-wide"*. 2026-12-10, restating the rule: *"if
+the amount has non 0 in the decimals so that 4 is required to show the actual
+amount, then show 4. If decimal 3 and 4 are just 0s, then we can stick with 2.
+yes round down if needed on the 4 decimals."*
+
+**The rule.** Tables choose precision per **column** — two decimals unless any
+value in the column needs four, then every value shows four so the decimal
+points line up. Standalone figures (tiles, totals) decide on their own value.
+Feeds (lists that load in pages or update live) decide per value, so an amount
+already on screen never changes format when another row arrives. Averages show
+two decimals unless the average is under a cent. "Needs four", where the exact
+token amount is known (Sales and Analytics revenue, whose reads carry atomic
+`*_raw` amounts): the amount rounded down to four decimals is not a whole cent —
+unconverted that is the whole test, and in a converted currency only a remainder
+under half a cent after conversion counts, so a figure struck at today's rate
+never claims precision it lacks. The `<$0.0001` floor stays. "Needs four", where
+only a booked or converted figure is known (Transactions, the dashboard,
+Analytics spend, account pages), was **not settled** here — owner question 4;
+answered 2026-12-10, see the entry above.
+
+**Supersession.** This supersedes two owner decisions this log never recorded:
+the 2026-10-22 "under a cent" rule (four decimals for a non-zero figure under
+half a cent, superseding #3897's "<$0.01") and the 2026-11-25 "revenue sums"
+exception (owner decision 3 on #5088, "Yes, make the exception"). Both are
+replaced by the one rule above. `formatFiatDisplay` keeps its signature and
+threshold, so the surfaces that know only a booked or converted figure keep the
+2026-10-22 output until #5194.
+
+**Where it lives.** `amountDecimals` in
+`packages/frontend/src/lib/sales.ts` is the one decision, and
+`docs/product/design-system.md` states the rule. #5193 is the first slice (the
+rule, the shared decision, and the Sales and Analytics revenue surfaces); #5194
+and #5195 build on it.
 
 ---
 

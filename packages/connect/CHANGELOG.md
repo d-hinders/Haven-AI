@@ -15,6 +15,15 @@ required") is refused — reword to "no update needed", or quote it in a code sp
 
 ## Unreleased
 
+## 0.16.0-alpha.0 — 2026-12-22
+
+### Changed
+
+- **The commands this connector prints follow the `latest` channel (#5138).** Re-run, repair and re-key commands named the `alpha` tag, which no longer moves.
+- **The installed skill covers a paid call the merchant failed to serve (#5199, #5241).** An agent on the hosted tools signs the merchant's sign-in challenge with `haven_sign_siwx` and sends the same paid request again, at most twice and never as a new payment, then reports `call_failed` if no retry delivered. It never reports such an answer as `accepted`.
+- **The installed skill also says** what `MERCHANT_CHECK_REFUSED` means (#5198), to replace a merchant's example before quoting a catalogue entry (#5252, #5256), and to open a passkey step in the user's own default browser (#5109).
+- **The installed skill says the settlement scheme is chosen among the merchant's options on your account's network (#5205).** One sentence in the signing step, and the quote-stop list names the stop for a merchant with no payment option on your account's network. Wording only; no update needed.
+
 ## 0.15.0-alpha.0 — 2026-11-26
 
 ### Changed

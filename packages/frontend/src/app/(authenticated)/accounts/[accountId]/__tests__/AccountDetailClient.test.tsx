@@ -513,6 +513,95 @@ describe('AccountDetailClient', () => {
       })
     })
 
+    // #5195: the Holdings amount is the token rule (two or four, rounded
+    // down, always two), and the page total is a booked figure per value.
+    describe('token amounts and the total (#5195)', () => {
+      function pageWith(formatted: string, totalUsd: number) {
+        mockUsePortfolio.mockReturnValue({
+          totalUsd,
+          totalEur: totalUsd,
+          totalSek: totalUsd,
+          breakdown: [
+            { symbol: 'USDC', balance: '1234000', formatted, usdValue: totalUsd, eurValue: totalUsd, sekValue: totalUsd },
+          ],
+          loading: false,
+          error: null,
+          refetch: vi.fn(),
+        })
+        render(<AccountDetailClient />)
+        return screen.getByRole('region', { name: 'Holdings' })
+      }
+
+      it('a third decimal prints four, never three; the served string stays the tooltip', () => {
+        const section = pageWith('1.234', 1.23)
+        expect(within(section).getByText('1.2340')).toHaveAttribute('title', '1.234')
+        expect(within(section).queryByText('1.234')).toBeNull()
+      })
+
+      it('an amount served without decimals is padded to two', () => {
+        const section = pageWith('1250', 1250)
+        expect(within(section).getByText('1250.00')).toHaveAttribute('title', '1250')
+      })
+
+      it('the page total under half a cent reads four decimals, never $0.00', () => {
+        pageWith('0.0031', 0.0031)
+        const balance = screen.getByRole('region', { name: 'Balance' })
+        expect(within(balance).getByText('$0.0031')).toBeInTheDocument()
+        expect(within(balance).queryByText('$0.00')).toBeNull()
+      })
+
+      it('the page total of half a cent or more stays at two, rounded to nearest', () => {
+        pageWith('12.4983', 12.4983)
+        expect(within(screen.getByRole('region', { name: 'Balance' })).getByText('$12.50')).toBeInTheDocument()
+      })
+    })
+
+    // #5194: each Holdings value is a secondary line under its own token,
+    // not a column, so it decides per value: a holding under half a cent
+    // reads four decimals and never raises the ones beside it.
+    describe('Holdings values under half a cent (#5194)', () => {
+      function holdingsWith(values: number[]) {
+        const symbols = ['USDC', 'ETH', 'DAI']
+        mockUsePortfolio.mockReturnValue({
+          totalUsd: values.reduce((sum, value) => sum + value, 0),
+          totalEur: 0,
+          totalSek: 0,
+          breakdown: values.map((value, index) => ({
+            symbol: symbols[index],
+            balance: '1000000',
+            formatted: '1.00',
+            usdValue: value,
+            eurValue: value,
+            sekValue: value,
+          })),
+          loading: false,
+          error: null,
+          refetch: vi.fn(),
+        })
+        render(<AccountDetailClient />)
+        const section = screen.getByRole('region', { name: 'Holdings' })
+        /** symbol → its value line, the first paragraph of the token's row. */
+        return Object.fromEntries(
+          Array.from(section.querySelectorAll('li')).map((li) => [
+            li.querySelector('span.truncate')?.textContent ?? '',
+            li.querySelector('p')?.textContent ?? null,
+          ]),
+        )
+      }
+
+      it('prints each value on its own count: two beside four', () => {
+        expect(holdingsWith([1234.5612, 0.0031])).toEqual({ USDC: '$1,234.56', ETH: '$0.0031' })
+      })
+
+      it('reads "<" for a value under the four-decimal floor, the others still at two', () => {
+        expect(holdingsWith([12.4983, 0.00002, 0.018])).toEqual({ USDC: '$12.50', ETH: '<$0.0001', DAI: '$0.02' })
+      })
+
+      it('prints two decimals when no value is under half a cent', () => {
+        expect(holdingsWith([1234.5612, 0.018])).toEqual({ USDC: '$1,234.56', ETH: '$0.02' })
+      })
+    })
+
     it('the Security & details tab carries ONE heading and no intro sentence (#4474)', () => {
       tabParam = 'security'
       render(<AccountDetailClient />)

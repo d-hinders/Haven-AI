@@ -129,7 +129,7 @@ const boundary: ClientBoundary = {
     "async reportDeliveryQuality(input: { paymentId: string; quality: 'ok' | 'unusable' | 'partial'; note?: string; }): Promise<{ payment_id: string; quality: string; note: string | null; updated_at: string; }>",
     "async resumeAuthorizedX402(input: ResumeAuthorizedX402Input): Promise<X402Receipt>",
     "async resumeX402Payment(input: ResumeX402PaymentInput | X402ResumeState): Promise<Response>",
-    "async reportX402MerchantOutcome(input: { paymentId: string; outcome: X402MerchantOutcome; merchantStatus: number; merchantBody?: string; deliveryReference?: string; purchaseGroupId?: string; merchantResponse?: Record<string, unknown>; }): Promise<X402MerchantOutcomeReport>",
+    "async reportX402MerchantOutcome(input: { paymentId: string; outcome: X402MerchantOutcome; merchantStatus: number; merchantBody?: string; deliveryReference?: string; purchaseGroupId?: string; merchantResponse?: Record<string, unknown>; receiptSettlementTxHash?: string; }): Promise<X402MerchantOutcomeReport>",
     "async reportSettlementEvidence(paymentId: string, settlementTxHash: string, options: { paymentHeader?: string; } = {}): Promise<EvidenceReportOutcome>", // #4061 paymentHeader
     "async settleX402Erc7710(paymentRequired: X402PaymentRequired, options: { resourceUrl?: string; } = {}): Promise<X402Erc7710Settlement>",
     "async submitCatalogEntry(resourceUrl: string, options: { website?: string; } = {}): Promise<HavenCatalogSubmission>",
@@ -154,6 +154,10 @@ const boundary: ClientBoundary = {
       'throwIfNonSignableAuthorizationState',
     ],
     'local-signing': ['signForData'],
+    // #5207: the chain decision the pay methods make before selecting — the
+    // gate that keeps a single-network challenge free of an agent read, and
+    // the read itself (which swallows a failure into the unknown case).
+    'x402-chain-decision': ['chainDecisionNeeded', 'readAgentForChain'],
   },
   // These are ratchets, not targets. When an extraction removes ownership
   // from HavenClient, lower the matching ceiling in the same change. Never
@@ -161,8 +165,9 @@ const boundary: ClientBoundary = {
   privateCeilings: {
     'haven-http-status': 3,
     'local-signing': 1,
+    'x402-chain-decision': 2,
   },
-  privateTotalCeiling: 4,
+  privateTotalCeiling: 6,
   localImports: [
     './account-reads.js',
     './client-checkout-details.js', // #4872: the checkout-details answer decided before authorisation and attached to the paid retry
@@ -184,6 +189,7 @@ const boundary: ClientBoundary = {
     './tool-adapter.js',
     './types.js',
     './userop-binding.js',
+    './x402-chain.js', // #5207: the chain decision the pay methods make before selecting
     './x402-erc7710.js',
     './x402-funding-leg.js',
     './x402-protocol.js',
@@ -439,6 +445,10 @@ describe('HavenClient structural boundary', () => {
       // the runbook: same rules, different reader, one source.
       'AGENT_APPROVAL_RELAY_JSON_SENTENCE',
       'AGENT_APPROVAL_RELAY_PROSE_SENTENCE',
+      // #5207: the two chain-refusal codes, now published from the SDK so the
+      // hosted tools, the local @haven_ai/mcp tools and the SDK client answer
+      // with the same strings.
+      'AGENT_CHAIN_REFUSAL_CODES',
       'AGENT_COMMAND_MODIFICATION_SENTENCE',
       'AGENT_JSON_MODE_SENTENCE',
       'AGENT_LOCAL_KEY_SENTENCE',
@@ -506,10 +516,16 @@ describe('HavenClient structural boundary', () => {
       'HavenUserOpBindingError', // #3271
       'HavenZeroSettlementHashError',
       'INSECURE_RETRY_TARGET_CODE', // #3097
+      'MAX_SETTLED_CALL_RETRIES', // #5199
+      'MAX_SETTLED_CALL_WAIT_SECONDS', // #5199
       'MAX_TASK_BUDGET_TTL_SECONDS', // #3329
+      'MERCHANT_CALL_FAILED_ERRORS', // #5199
+      'MERCHANT_CALL_FAILED_STATUS', // #5199
+      'MERCHANT_CHECK_REFUSED_AFTER_FUNDING_NOTE', // #5198
       'MERCHANT_DISCOVERY_PATHS',
       'MERCHANT_EGRESS_REFUSED_CODE', // #3747
       'MERCHANT_EGRESS_RESPONSE_CAP_CODE', // #3747
+      'MERCHANT_SETTLED_NOT_FAILED_ERRORS', // #5199
       'MerchantEgressRefusedError', // #3747
       'MerchantEgressResponseCapError', // #3747
       'MerchantTimeoutError',
@@ -523,6 +539,7 @@ describe('HavenClient structural boundary', () => {
       'SDK_CLIENT_IDENTITY', // #3303
       'SDK_VERSION', // #3303
       'SIGNER_UPDATE_FALLBACK',
+      'SIGN_IN_WITH_X_HEADER', // #5199
       'SKILL_FOLDER_NAME',
       'SWEEP_BASE_CHAIN_ID',
       'SWEEP_BASE_SEPOLIA_CHAIN_ID',
@@ -534,7 +551,10 @@ describe('HavenClient structural boundary', () => {
       // task-budget handoffs report in signer_compatibility.
       'TASK_SIGN_CONTEXT_VERSION',
       'TRANSFER_WITH_AUTHORIZATION_TYPES',
-      'TYPED_DATA_NOT_ALLOWED', // #3283
+      'TYPED_DATA_NOT_ALLOWED',
+      // #5207: the typed chain refusal (extends HavenApiError, `code` carries
+      // X402_NO_OPTION_ON_AGENT_CHAIN / X402_AGENT_CHAIN_UNKNOWN).
+      'X402AgentChainError',
       'X402AlreadySettledError',
       'X402Erc7710AlreadySettledError', // #3417
       'X402PaymentHeaderValidationError',
@@ -563,6 +583,10 @@ describe('HavenClient structural boundary', () => {
       'buildX402ExpectedMessage',
       'canonicalizePassportReceipt', // #4723: the ONE canonicalizer (SDK + backend)
       'catalogFundingLegExpected', // #3839
+      // #5207: the chain decision itself, published so all three surfaces make
+      // it once.
+      'challengeOnAgentChain',
+      'challengeOnFundedChain',
       'checkPassport', // #4723: fetch-and-verify wrapper
       'checkoutDetailsChallengeUnreadableError', // #5030
       'checkoutDetailsRefusalError', // #4872
@@ -597,6 +621,16 @@ describe('HavenClient structural boundary', () => {
       'isSweepableChain',
       'isTaskChildTypedData', // #3329
       'isZeroSettlementTxHash', // #2970
+      // #5207: the agent's chain, read the one way every surface reads it.
+      'knownAgentChainId',
+      'merchantAnswerNotADeliveryFor', // #5241
+      'merchantCallFailedAfterSettlementFor', // #5199
+      // #5198: the one classifier for a merchant kit check refusal (#5184).
+      'merchantCheckRefusalBeforePayment',
+      'merchantCheckRefusalFor',
+      'merchantCheckRefusalMeaning',
+      'merchantSettledAnswerFor', // #5199
+      'narrowX402PaymentRequiredToChain', // #5205
       'normalizePaymentRequired',
       'packedUserOperationHash', // #3271
       // #3727: the PAYMENT-RESPONSE decoder the hosted outcome report reuses
@@ -607,6 +641,8 @@ describe('HavenClient structural boundary', () => {
       'parsePaymentRequired',
       'parsePaymentRequiredResponse',
       'publicHttpsMerchantUrlRefusal', // #3747
+      // #5207: the quote form of the chain decision.
+      'quoteOnAgentChain',
       'readBodyCapped', // #3747
       'readCheckoutDetailsAvailability', // #4872
       'readClientUpdate', // #3303
@@ -618,6 +654,7 @@ describe('HavenClient structural boundary', () => {
       'resolveTokenBySymbol', // #3410
       'resolveTokenFromAddress',
       'resolveX402RetryTarget', // #3097
+      'retrySettledCall', // #5199
       'sameUrl',
       'selectErc7710PaymentOption',
       'selectPaymentOption',
@@ -644,9 +681,12 @@ describe('HavenClient structural boundary', () => {
       'x402AssetTransferMethod',
       'x402AuthorizationAmount',
       'x402FacilitatorAddresses',
+      'x402OptionsOnChain', // #5205
+      'x402PayableChainIds', // #5205
       // #3727: the live header-name rule and the ready-made retry headers
       // built from it (barrel and edge).
       'x402PaymentHeaderNamesFor',
+      'x402QuoteForChain', // #5205
       'x402RetryHeadersFor',
       // #2361: the shared v2 payment envelope (resource/extensions echoes) —
       // exported so the edge signer builds the same envelope as the SDK's
@@ -716,10 +756,17 @@ describe('HavenClient structural boundary', () => {
       'HavenPaymentReceiptsPage', // #3128
       'MachinePaymentRail',
       'McpSurface', // #4796
+      'MerchantAnswerNotADelivery', // #5241
+      'MerchantAnswerNotADeliveryCode', // #5241
+      'MerchantCallFailedAfterSettlement', // #5199
+      'MerchantCallFailedCode', // #5199
+      'MerchantCheckRefusalCode', // #5198
       'MerchantEgressPolicy', // #3747
       'MerchantEgressRefusalReason', // #3747
       'MerchantEgressTimeouts', // #3747
       'MerchantEgressUse', // #3747
+      'MerchantSettledAnswer', // #5199
+      'MerchantSettledAnswerCode', // #5199
       'NextStep', // #3101
       'NextStepArguments', // #3101
       'NextStepHandoff', // #3101
@@ -753,6 +800,9 @@ describe('HavenClient structural boundary', () => {
       'ReceiptVerification',
       'ResumeAuthorizedX402Input',
       'ResumeX402PaymentInput',
+      'SettledCallRetryInput', // #5199
+      'SettledCallRetryResult', // #5199
+      'SettledCallRetryStop', // #5199
       'SettlementChildExpectation', // #3283
       'SharedToolKey',
       'SignData',

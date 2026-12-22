@@ -137,7 +137,10 @@ Two of those steps you can do yourself, from the shell with \`@haven_ai/cli\`
 
 **Four steps are your user's, and each one needs a human:** create the account
 and its passkey, fund the wallet, approve every agent's budget, and rotate a
-credential. You can compose the funding message for them with
+credential. Never do a passkey step in your own or an embedded browser: if you
+have a shell on their machine, open the link in their default browser
+(\`open "<url>"\`, \`xdg-open "<url>"\`, \`start "" "<url>"\`); otherwise send
+them the link. You can compose the funding message for them with
 \`haven wallets funding\`, but you cannot send the money — that transfer is
 theirs, from a wallet you have no access to.
 
@@ -236,16 +239,21 @@ the budget in the Haven dashboard, or wait for the period reset.
    and \`next_arguments\` name the exact next call — act on those first; the
    prose in this section is fallback and debugging detail. If the catalog
    row is a plain-HTTP x402 paywall (no MCP tool metadata), the response
-   instead names \`mcp__haven__haven_quote_x402\` with the entry's resource
-   URL as \`url\`. If an MCP row is degraded or has no tool name, the response
+   instead names \`mcp__haven__haven_quote_x402\` with the call the
+   row declares (\`url\`, and \`method\`, \`headers\` and \`body\` when it has
+   them). Values named in \`example_arguments\` are the merchant's example:
+   keep the fields and put in what the user asked for BEFORE you quote — the
+   body you quote is the one you pay for. If an MCP row is degraded or has no tool name, the response
    instead names \`mcp__haven__haven_pay_mcp_tool\` (merchant URL, tool name,
    arguments) as the manual fallback.
 
 **Signing:** which signer tool to call depends on the settlement scheme the
 prepare/pay response already named as \`next_tool\` — follow that field, never
 hard-code a choice. **erc7710** (direct settlement — chosen per merchant when
-its 402 advertises \`assetTransferMethod: "erc7710"\` AND your account is on
-the delegation rail; never a blanket default): \`mcp__haven-signer__haven_sign\`
+its 402 advertises \`assetTransferMethod: "erc7710"\` on your account's
+network AND your account is on the delegation rail; never a blanket default.
+Haven chooses among the merchant's options on your account's network only, so
+an option on another network is never the one paid): \`mcp__haven-signer__haven_sign\`
 with \`payment_id\` ONLY; the signer fetches the settlement child itself.
 **EIP-3009** (the bridge — used otherwise, whenever the merchant offers a
 standard entry): \`mcp__haven-signer__haven_sign_x402\` with \`payment_id\` ONLY —
@@ -340,7 +348,19 @@ on the **EIP-3009** scheme (the pay result names
 building the header, so the call can only refuse. Then tell Haven what the
 merchant answered: \`mcp__haven__haven_report_x402_outcome\` with the
 \`payment_id\`, \`outcome\` (\`"accepted"\` for a 2xx, else \`"rejected"\`)
-and the \`merchant_status\` you got. On a rejection, also pass the merchant's
+and the \`merchant_status\` you got. One 2xx is not an acceptance: a 200
+whose body says the payment settled but the call failed (\`error\` such as
+\`upstream_failed_after_settlement\`, with \`payment.tx_hash\`). First try to
+get the call you paid for: if the body carries \`sign_in_with_x\`, sign it with
+\`mcp__haven-signer__haven_sign_siwx\` (\`url\` = the URL you called) and send
+the SAME request again with the SAME payment header plus the
+\`SIGN-IN-WITH-X\` header it returns. At most twice, only to that URL, and
+never a new payment. Then report once: \`"accepted"\` if a retry delivered,
+otherwise \`"call_failed"\` with, as \`merchant_body\`, the last body that says
+the call failed, and the evidence fields below. Never sweep for it, and tell
+the user. Never report such a body, or one saying \`payment_in_flight\` or
+\`payment_used_for_other_product\`, as \`"accepted"\`: Haven refuses it and
+records nothing. On a rejection, also pass the merchant's
 body as \`merchant_body\` so its reason is recorded. Because Haven never sent
 that paid request, this is the only way it can learn the purchase failed —
 without it a failed purchase reads as complete for fifteen minutes. If the merchant's
@@ -423,7 +443,9 @@ for example, an invoice carrying an \`x402_payment_url\` to POST with its
   When it returns \`safe_to_continue: false\` — the amount exceeds the budget, the
   price does not match what you expected, or the price could not be compared at
   all (\`price_comparison_made: false\`; follow its \`next_action\` — re-quote once
-  when the agent read failed, otherwise stop) — it prefills no cap and names no
+  when the agent read failed, otherwise stop), or the merchant offers no payment
+  option on your account's network (\`quote_stop_cause\`; re-quote once when it is
+  \`X402_AGENT_CHAIN_UNKNOWN\`, otherwise stop) — it prefills no cap and names no
   next tool: stop and tell the user. If the x402 challenge itself is wrong (a
   price wildly off the invoice) and NOTHING has been paid via x402, the
   invoice's own deposit address MAY be an alternative, but only with the
@@ -512,6 +534,15 @@ fields a success does; follow them first, then branch on \`code\` and surface
   one) — this is not a wrong or broken endpoint. An out-of-gas refusal
   (\`settlement_wallet_out_of_gas\`) needs the merchant's operator to top up
   its settlement wallet first; retrying before then is refused again.
+- \`MERCHANT_CHECK_REFUSED\`: the merchant's own pre-payment check refused
+  this request before asking for payment (a 400 \`sell_check_refused\`). That
+  call created no payment and funded nothing. The message carries the merchant's code: \`not_found\` (the
+  target does not exist) and \`not_allowed\` (the target may not buy this
+  product) are final for this target — do not retry, tell the user;
+  \`unavailable\` means the merchant's check did not answer — try again
+  later. If the same refusal comes back on the PAID request instead, it is
+  a rejection after funding: report it with
+  \`mcp__haven__haven_report_x402_outcome\` and follow its recovery step.
 - \`MERCHANT_REJECTED_AFTER_FUNDING\`: the merchant refused the paid retry.
   On eip3009 (\`rail\` not \`erc7710\`): Stop-and-sweep — stop retrying the
   merchant and use \`mcp__haven__haven_sweep_delegate\` to recover stranded

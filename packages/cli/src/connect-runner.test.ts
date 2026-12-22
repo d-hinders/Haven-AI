@@ -25,7 +25,7 @@ import {
  * fixture invented quotes the builder does not add, and that test caught it.
  */
 const REAL_COMMAND =
-  'npx -y @haven_ai/connect@alpha --setup hv_setup_abc123 --api https://api.haven.example --ack-local-tools'
+  'npx -y @haven_ai/connect@latest --setup hv_setup_abc123 --api https://api.haven.example --ack-local-tools'
 
 function spawnerReturning(
   stdout: string,
@@ -44,7 +44,7 @@ function spawnerReturning(
 describe('splitConnectorCommand', () => {
   it('splits the real backend-built command, keeping quoted values whole', () => {
     expect(splitConnectorCommand(REAL_COMMAND)).toEqual([
-      'npx', '-y', '@haven_ai/connect@alpha',
+      'npx', '-y', '@haven_ai/connect@latest',
       '--setup', 'hv_setup_abc123',
       '--api', 'https://api.haven.example',
       '--ack-local-tools',
@@ -185,7 +185,7 @@ describe('runConnector', () => {
     expect(seen).toHaveLength(1)
     expect(seen[0].command).toBe('npx')
     expect(seen[0].args).toEqual([
-      '-y', '@haven_ai/connect@alpha',
+      '-y', '@haven_ai/connect@latest',
       '--setup', 'hv_setup_abc123',
       '--api', 'https://api.haven.example',
       '--ack-local-tools',

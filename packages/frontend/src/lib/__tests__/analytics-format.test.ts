@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { currentPeriodBounds } from '@haven_ai/core'
 import {
+  analyticsColumnDecimals,
+  analyticsCurrencyLocale,
   budgetBandsCaption,
   formatAnalyticsAmount,
   formatAnalyticsAmountCompact,
@@ -89,6 +91,25 @@ describe('formatSharePercent', () => {
     expect(formatSharePercent(0.9615)).toBe('96%')
     expect(formatSharePercent(0.0385)).toBe('4%')
     expect(formatSharePercent(0)).toBe('0%')
+    expect(formatSharePercent(1)).toBe('100%')
+  })
+
+  it('never reads 0% for a share that is not zero (#5233)', () => {
+    // The sub-cent fixture's second agent: $0.0031 of $312.5014.
+    expect(formatSharePercent(0.0031 / 312.5014)).toBe('<1%')
+    expect(formatSharePercent(0.0049)).toBe('<1%')
+    // The other side of the boundary rounds to a real 1%.
+    expect(formatSharePercent(0.005)).toBe('1%')
+    // Exactly nothing is still nothing.
+    expect(formatSharePercent(0)).toBe('0%')
+  })
+
+  it('never reads 100% for a share that is not the whole (#5233)', () => {
+    expect(formatSharePercent(0.994)).toBe('99%')
+    expect(formatSharePercent(0.995)).toBe('>99%')
+    // The sub-cent fixture's first agent: $312.4983 of $312.5014.
+    expect(formatSharePercent(312.4983 / 312.5014)).toBe('>99%')
+    // Exactly all of it is still all of it.
     expect(formatSharePercent(1)).toBe('100%')
   })
 })
@@ -268,5 +289,109 @@ describe('SEK renders in the sv-SE voice (#3127)', () => {
     expect(formatAnalyticsAmountCompact('1234.00', 'SEK')).toBe('1,23\u00a0tn\u00a0kr')
     expect(formatAnalyticsValue(1234.56, 'SEK')).toBe('1\u00a0234,56\u00a0kr')
     expect(formatAnalyticsTick(1240, 500, 'SEK')).toBe('1\u00a0240\u00a0kr')
+  })
+})
+
+/**
+ * The two-or-four rule for a booked figure (#5194): two decimals, or four
+ * when the figure is non-zero and under half a cent, "<" under the
+ * four-decimal floor. A table column asks `analyticsColumnDecimals` once and
+ * hands the answer to every cell.
+ */
+describe('booked figures under half a cent (#5194)', () => {
+  it('formatAnalyticsAmount prints four decimals under half a cent, two otherwise', () => {
+    expect(formatAnalyticsAmount('0.0031', 'USD')).toBe('$0.0031')
+    expect(formatAnalyticsAmount('0.00002', 'USD')).toBe('<$0.0001')
+    expect(formatAnalyticsAmount('12.5', 'USD')).toBe('$12.50')
+    expect(formatAnalyticsAmount('0', 'USD')).toBe('$0.00')
+    expect(formatAnalyticsAmount('0.018', 'USD')).toBe('$0.02')
+    expect(formatAnalyticsAmount('0.005', 'USD')).toBe('$0.01')
+  })
+
+  it('keeps the currency voice at four decimals', () => {
+    expect(formatAnalyticsAmount('0.0031', 'SEK')).toBe('0,0031\u00a0kr')
+    expect(formatAnalyticsAmount('0.0031', 'EUR')).toBe('0,0031\u00a0€')
+    expect(formatAnalyticsAmount('0.00002', 'SEK')).toBe('<0,0001\u00a0kr')
+    expect(formatAnalyticsAmount('-0.0031', 'SEK')).toBe('\u22120,0031\u00a0kr')
+  })
+
+  it('prints a column cell at the column count, the value rounded to four as received', () => {
+    expect(formatAnalyticsAmount('12.4983', 'USD', 4)).toBe('$12.4983')
+    expect(formatAnalyticsAmount('12.5', 'USD', 4)).toBe('$12.5000')
+    expect(formatAnalyticsAmount('0.00002', 'USD', 4)).toBe('<$0.0001')
+    expect(formatAnalyticsAmount('12.4983', 'USD', 2)).toBe('$12.50')
+    // A column count of two cannot hide a figure under half a cent.
+    expect(formatAnalyticsAmount('0.0031', 'USD', 2)).toBe('$0.0031')
+  })
+
+  it('analyticsColumnDecimals answers four when any row is under half a cent', () => {
+    expect(analyticsColumnDecimals(['12.4983', '0.0031'])).toBe(4)
+    expect(analyticsColumnDecimals(['12.4983', '0.018'])).toBe(2)
+    expect(analyticsColumnDecimals(['0.005'])).toBe(2)
+    expect(analyticsColumnDecimals(['0.0049'])).toBe(4)
+    expect(analyticsColumnDecimals(['-0.0031', '5'])).toBe(4)
+    expect(analyticsColumnDecimals([])).toBe(2)
+    // A booked zero is not a figure under half a cent.
+    expect(analyticsColumnDecimals(['0', '0.00', '12.5'])).toBe(2)
+  })
+
+  it('formatAnalyticsValue prints four decimals under half a cent, two otherwise', () => {
+    expect(formatAnalyticsValue(0.0031, 'USD')).toBe('$0.0031')
+    expect(formatAnalyticsValue(0.00002, 'USD')).toBe('<$0.0001')
+    expect(formatAnalyticsValue(0, 'USD')).toBe('$0.00')
+    expect(formatAnalyticsValue(0.018, 'USD')).toBe('$0.02')
+    expect(formatAnalyticsValue(1234.5678, 'USD')).toBe('$1,234.57')
+    expect(formatAnalyticsValue(0.0031, 'SEK')).toBe('0,0031\u00a0kr')
+  })
+
+  it('spentComparisonCaption carries a previous window under half a cent at four decimals', () => {
+    expect(spentComparisonCaption('0.0031', 30, 'USD')).toBe('vs $0.0031 the 30 days before')
+    expect(spentComparisonCaption('0.00002', 7, 'USD')).toBe('vs <$0.0001 the 7 days before')
+    expect(spentComparisonCaption('0.0031', 30, 'SEK')).toBe('vs 0,0031\u00a0kr the 30 days before')
+  })
+})
+
+describe('formatAnalyticsAmountCompact under half a cent (#5194)', () => {
+  const CURRENCIES = ['USD', 'EUR', 'SEK'] as const
+  // Built here, not imported: the compact form at or above half a cent must
+  // stay byte-identical to what it was before #5194.
+  const compactBefore = (value: number, currency: (typeof CURRENCIES)[number]) =>
+    new Intl.NumberFormat(analyticsCurrencyLocale(currency), {
+      style: 'currency',
+      currency,
+      notation: 'compact',
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(value)
+
+  const unchanged = ['0.005', '0.01', '0.5', '999', '1234', '1234567'].flatMap((amount) =>
+    CURRENCIES.map((currency) => [amount, currency] as const),
+  )
+  it('a negative figure keeps the compact form from half a cent up, and the full form below', () => {
+    expect(formatAnalyticsAmountCompact('-1234', 'USD')).toBe(compactBefore(-1234, 'USD'))
+    expect(formatAnalyticsAmountCompact('-0.0031', 'USD')).toBe('-$0.0031')
+  })
+
+  it.each(unchanged)('%s %s is the compact Intl output, unchanged', (amount, currency) => {
+    expect(formatAnalyticsAmountCompact(amount, currency)).toBe(compactBefore(Number.parseFloat(amount), currency))
+  })
+
+  it('pins the locale the comparison is built on', () => {
+    expect(CURRENCIES.map(analyticsCurrencyLocale)).toEqual(['en-US', 'de-DE', 'sv-SE'])
+    expect(compactBefore(1234, 'USD')).toBe('$1.23K')
+  })
+
+  it('reads as the full form under half a cent, never a compacted zero', () => {
+    expect(formatAnalyticsAmountCompact('0.0031', 'USD')).toBe('$0.0031')
+    expect(formatAnalyticsAmountCompact('0.0049', 'USD')).toBe('$0.0049')
+    expect(formatAnalyticsAmountCompact('0.00002', 'USD')).toBe('<$0.0001')
+    expect(formatAnalyticsAmountCompact('0.0031', 'SEK')).toBe('0,0031\u00a0kr')
+    expect(formatAnalyticsAmountCompact('0.0031', 'EUR')).toBe('0,0031\u00a0€')
+    expect(formatAnalyticsAmountCompact('0.00002', 'EUR')).toBe('<0,0001\u00a0€')
+  })
+
+  it('keeps a booked zero at two decimals', () => {
+    expect(formatAnalyticsAmountCompact('0', 'USD')).toBe('$0.00')
+    expect(formatAnalyticsAmountCompact('0', 'SEK')).toBe('0,00\u00a0kr')
   })
 })

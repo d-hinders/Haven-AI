@@ -167,7 +167,13 @@ export type DiscoveryHint =
   // haven_quote_x402's schema (url, method, headers, body), which already
   // takes all three; a GET-only hint for a POST-declared resource is what
   // made the Anchor rows unbuyable as listed.
-  | { suggested_tool: 'haven_quote_x402'; suggested_arguments: { url: string; method?: string; body?: string } }
+  // #5256: `example_arguments` names the arguments whose values are the
+  // merchant's example, beside the arguments and never inside them.
+  | {
+      suggested_tool: 'haven_quote_x402'
+      suggested_arguments: { url: string; method?: string; headers?: Record<string, string>; body?: string }
+      example_arguments?: ['body']
+    }
   | { suggested_tool_omitted_reason: string }
 
 /** One `haven_discover_tools` entry on the hosted surface (wire-shaped). */
@@ -571,10 +577,15 @@ export const toolSchemas = {
     // on-chain is refused exactly as that tool refuses it, so the report
     // still cannot say anything Haven has not checked itself.
     payment_id: z.string().min(1),
-    outcome: z.enum(['accepted', 'rejected'], {
+    // #5199: `call_failed` is a 200 whose body says the payment settled and
+    // the call was not delivered. It is recorded only for a payment whose
+    // settlement Haven has verified, so the call carries the same folded
+    // evidence an accepted outcome may carry, and it is verified FIRST.
+    outcome: z.enum(['accepted', 'rejected', 'call_failed'], {
       required_error:
         'outcome is required: "accepted" if the merchant served the resource (2xx), ' +
-        '"rejected" if it refused (non-2xx).',
+        '"rejected" if it refused (non-2xx), "call_failed" if it answered 200 with a body saying ' +
+        'the payment settled and the call was not delivered.',
     }),
     merchant_status: z
       .number()
@@ -1291,12 +1302,12 @@ const QUOTE_CATALOG_PURCHASE_DESCRIPTION = composeDescription({
 
 const COMPLETE_MCP_TOOL_DESCRIPTION = composeDescription({
   summary:
-    'Final step of the decomposed x402 MCP purchase: deliver the signed merchant payment header (both x402 wire names) and return the tool result.',
+    'Final step of the x402 MCP purchase: deliver the signed payment header (PAYMENT-SIGNATURE; X-PAYMENT too only for x402 v1) and return the tool result.',
   behavior:
     'Pass payment_id and payment_header (from haven_x402_sign_header); merchant_url/tool_name/arguments/mcp_transport are optional — rehydrated by payment_id. Call only after haven_submit confirmed funding. The header is a signed, single-use, amount/merchant/nonce-bound authorization — not a key. ' +
     'Merchant-issued credentials in `result` (JWTs, *_token/*_link/session fields) are withheld unless include_merchant_credentials=true — if you receive one, use it with the merchant it came from and never echo or log it. ' +
     'Optionally pass delivery_reference — a NON-SECRET pointer to what the merchant delivered (product, order id) shown on the owner\'s receipt; a credential-shaped value is refused before the call. ' +
-    'On a settled x402 payment the allowance block reports remainingAtomic / remainingDisplay / resetPeriodMin / tokenSymbol / tokenAddress (same names/values as haven_get_agent) beside the deprecated snake_case spellings. ' +
+    'On a settled payment the allowance block reports remainingAtomic / remainingDisplay / resetPeriodMin / tokenSymbol / tokenAddress (same names/values as haven_get_agent) beside deprecated snake_case spellings. ' +
     'settled:true only after on-chain verification, never a merchant 2xx; unverified: settled:false, delivered:true, code SETTLEMENT_PENDING or DELIVERED_UNSETTLED, SETTLEMENT_UNCONFIRMED warning, null settlement_tx_hash, no purchase_summary — poll haven_get_payment_status after ~3 minutes; sweep only if merchant_settlement_recorded is still not true. ' +
     'Exceptional states: PAYMENT_WINDOW_EXPIRED (retry_with_new_quote=true); MERCHANT_REJECTED_AFTER_FUNDING on eip3009 means stranded funds — verify with haven_get_payment_status before haven_sweep_delegate. erc7710 settles via haven_settle_mcp_tool.',
   nextActionGuidance:
@@ -1438,6 +1449,9 @@ const REPORT_X402_OUTCOME_DESCRIPTION = [
   'with; a reported settlement is recorded only with it). Haven reads only the transaction',
   'from payment_response, verifies the hash on-chain BEFORE recording (a mismatch is refused), and the',
   'purchase is complete with no further tool. A rejection records no evidence.',
+  'A 200 whose body says the payment settled but the call failed (error upstream_failed_after_settlement',
+  'or alike, with payment.tx_hash) is outcome "call_failed": pass that body as merchant_body and the same',
+  'evidence fields; Haven verifies the settlement first. Never sweep for it.',
   'Optionally pass delivery_reference — a NON-SECRET pointer to what the merchant',
   "delivered (product, order id) on the owner's receipt; code/token/key shapes are refused,",
   'so relay the secret to the owner.',
@@ -1614,6 +1628,12 @@ export interface ToolFailure {
    * cap refusal.
    */
   retry_with_new_quote?: boolean
+  /**
+   * #5256: the names of the `next_arguments` whose values are the merchant's
+   * EXAMPLE, to be replaced with what the user asked for before the call.
+   * Absent when there is none.
+   */
+  example_arguments?: string[]
   /**
    * #3609: on `PREPARE_REVERTED`, the short reason the simulation revert
    * named (a decoded enforcer error; never an AA code — those answer

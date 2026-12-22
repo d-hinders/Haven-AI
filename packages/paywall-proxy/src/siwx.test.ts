@@ -45,7 +45,7 @@ describe('the SIGN-IN-WITH-X challenge (§6 "The challenge")', () => {
   const challenge = buildSiwxChallenge({ ...siwxBinding(RESOURCE), chainId: CHAIN_ID, nonce: liveNonce(nowMs) })
 
   it('is the { info, supportedChains } form, bound to the URL being called, with what Haven\'s signer requires', () => {
-    // packages/signer/src/siwx.ts validateSiwxChallenge, rule by rule.
+    // validateSiwxChallenge, rule by rule (packages/sdk/src/siwx.ts since #5199; the signer re-exports it).
     expect(challenge.info.domain).toBe('proxy.example.com')
     expect(challenge.info.domain).not.toMatch(/\s/)
     expect(new URL(challenge.info.uri).origin).toBe(new URL(RESOURCE).origin)

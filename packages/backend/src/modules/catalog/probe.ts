@@ -13,6 +13,17 @@
  * observed and nothing more: *this endpoint answered a real x402 quote.* Not
  * that the merchant is honest, competent, or will still be there tomorrow.
  *
+ * ## MCP only; the plain-HTTP path is next door
+ *
+ * This module verifies an MCP endpoint and nothing else. A plain-HTTP x402
+ * merchant (a merchant kit proxy) answers `initialize` with a non-200, which
+ * is reported here as `not_mcp` on the `initialize` leg. Since #5249 the
+ * lifecycle (`lifecycle.ts`) answers exactly that outcome, and no other, by
+ * calling `http-probe.ts`, which reads the merchant's `/.well-known/x402`
+ * document and sends one unpaid request to a product route. Nothing in this
+ * file changed for it except the two leg names `ProbeLeg` gained; the walk
+ * below and its import pin are as they were.
+ *
  * ## Read-only, structurally
  *
  * The probe **never signs and never pays**. That is not a convention here, it
@@ -124,7 +135,11 @@ export interface ProbeFailure {
  */
 export type SubmissionProbeResult = ProbeSuccess | ProbeFailure
 
-export type ProbeLeg = 'initialize' | 'tools/list' | 'tools/call'
+/**
+ * `discovery` and `product` are the two legs of the plain-HTTP path
+ * (`http-probe.ts`, #5249); the MCP walk in this file never reports them.
+ */
+export type ProbeLeg = 'initialize' | 'tools/list' | 'tools/call' | 'discovery' | 'product'
 
 /** A queue row, reduced to what the probe actually needs. */
 export interface ProbeCandidate {

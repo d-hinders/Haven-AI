@@ -404,6 +404,48 @@ export const analyticsOverviewEmpty =
   } satisfies AnalyticsOverviewResponse
 
 /**
+ * Spend under half a cent (#5194) — the `spend-subcent` scenario's body.
+ *
+ * DERIVED from the populated report, so it stays the harness's shape and only
+ * the booked amounts move: one agent and one merchant spent 0.0031, which puts
+ * both Spent columns at four decimals, and the rows beside them carry booked
+ * third and fourth decimals (312.4983, 225.2483) so the capture shows a column
+ * printing every value at four as received. The fee flag is on at 0.0031 and
+ * the previous window is 0.0049, so the tiles carry a four-decimal figure and
+ * a four-decimal comparison while the Spent total itself stays at two.
+ *
+ * The parts still add up, as the harness requires of a fixture: the agents,
+ * the merchants and `by_day` each sum to `totals.spent` (312.5014). That is
+ * pinned in `fixture-shape-parity.test.ts`.
+ */
+export const analyticsOverviewSpendSubCent: AnalyticsOverviewResponse = {
+  ...analyticsOverview,
+  totals: {
+    ...analyticsOverview.totals,
+    spent: '312.5014',
+    spent_previous: '0.0049',
+    fees: { amount: '0.0031', previous: '0', flag_on: true },
+  },
+  by_day: analyticsOverview.by_day.map((day): AnalyticsOverviewResponse['by_day'][number] =>
+    day.date === '2026-07-07'
+      ? { ...day, spent_by_agent: { 'agent-research': '85.9983', 'agent-retired': '0.0031' } }
+      : { ...day, spent_by_agent: { 'agent-research': day.spent_by_agent['agent-research'] } },
+  ),
+  agents: analyticsOverview.agents.map((agent) =>
+    agent.id === 'agent-research'
+      ? { ...agent, spent: '312.4983', share: 312.4983 / 312.5014 }
+      : { ...agent, spent: '0.0031', share: 0.0031 / 312.5014 },
+  ),
+  merchants: analyticsOverview.merchants.map((merchant) =>
+    merchant.kind === 'contact'
+      ? { ...merchant, spent: '225.2483' }
+      : merchant.kind === 'unknown'
+        ? { ...merchant, spent: '0.0031' }
+        : merchant,
+  ),
+}
+
+/**
  * The outage the `analytics-error` capture scenario serves: the harness’s own
  * `httpError(503, { error: 'Service Unavailable' })`, flattened to the status
  * and body the Playwright route has to fulfil. A 503 and not a 500 because that

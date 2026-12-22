@@ -88,7 +88,7 @@ covers:
   - packages/backend/src/middleware/ops-auth.ts
   - packages/ops/**
   - packages/frontend/scripts/check-kit-analytics-define.mjs
-last-verified: "2026-11-17"
+last-verified: "2026-12-10"
 ---
 
 # Delegation rail — security model & exit story (epic #821, gate G4)
@@ -1241,6 +1241,28 @@ The rail settles x402 two ways, selected per payment (`routes/x402.ts`):
   signs a standard EIP-3009 header client-side and the facilitator settles
   EOA→merchant.
 
+**Which of the merchant's options is settled is scoped to the agent's chain
+(#5205, #5207).** A 402 can offer more than one network in `accepts`, and the
+SDK's option selectors are positional and take no chain. Every surface — the
+hosted tools, the published local `@haven_ai/mcp` tools and the SDK client's
+own pay methods — therefore narrows `accepts` to the agent's chain before
+anything is selected, capped, stored or signed (`challengeOnAgentChain` /
+`quoteOnAgentChain`, the SDK's one copy of the decision). This removes
+candidates only: the amount, asset, recipient and network of the entry settled
+are the merchant's own values for that entry, unchanged, and the backend's
+network check, the signer's binding check and the caveat stack are untouched
+and still decisive. Two consequences matter here. First, an erc7710 entry on
+another chain is never preferred over a standard entry on the agent's own
+chain, so the rail preference cannot move a payment off the agent's chain.
+Second, the challenge stored with a payment carries agent-chain entries only,
+which is what a signer that re-selects by position reads — so a signer
+installed before #5205 cannot build a header for the other chain's entry after
+the funding leg has already executed, which is the stranded-delegate-balance
+case §8.1's verify-then-sweep rule exists to recover. A resume narrows by the
+FUNDED payment's chain (`status.chainId`), never by an agent read: the money
+has already moved, so the payment's own chain is the only authority on which
+entry its header may be built from.
+
 What the bridge deliberately gives up, for 3009 payments only — and the
 compensating controls:
 
@@ -1336,6 +1358,18 @@ reads. A confirmed row whose merchant has not pulled yet is excluded, so the
 card cannot claim a payment the merchant never took. The read is a per-user
 `SELECT … LIMIT 1` through `DELEGATION_RAIL_JOIN`; it writes nothing, signs
 nothing, and grants no authority. Re-verified for this document on 2026-11-08.
+
+**A payment whose merchant call failed is excluded too (#5199) — no invariant
+moves.** The card's exclusion of a payment with an open
+`merchant_retry_rejected_after_payment` event now also names
+`merchant_call_failed_after_settlement`: the merchant took the payment and its
+call failed, so nothing was delivered and it is not the payment the card
+shows. A settlement receipt can be attached to such a payment, which would
+otherwise qualify it. The covered `infra/repositories/transaction-history.ts`
+gains a second `LEFT JOIN` on the same events table, for the new type, inside
+the same `pi.user_id` scope and account join as the first; it projects the
+event type only, so a payment reads as needing attention. Both changes are
+reads: they write nothing, sign nothing and grant no authority.
 
 ### 8.1 The settlement child — verified signer, honest bearer semantics (#1061)
 
@@ -1576,7 +1610,11 @@ signer imports:
   refused, because no funding leg put that amount in the delegate EOA the
   header spends from. `haven_sign_x402` refuses a settlement child before
   signing it. Since #4248 a settlement-child binding is retired at mint and
-  never held, so the signer keeps no payment context for it. And **the sweep home**, against Haven's recovery binding (see
+  never held, so the signer keeps no payment context for it. When the 402
+  offers more than one network, the header is built for the entry on the
+  binding's recorded network (#5205); which entry is checked changed, what
+  passes the check did not, and with no entry on that network the signer
+  refuses as before. And **the sweep home**, against Haven's recovery binding (see
   residual 2).
 - **A task-budget child `Delegation` (#3329)** — a self-delegation: delegator
   AND delegate are this key's own delegate account, authority is the agent's
@@ -1949,6 +1987,16 @@ Historical verification records for this document are kept in the [archive](../a
 > than a fourth copy of either, so the rail filter and the #3755 netting are
 > the same ones §8 already describes. The rest of this document was not re-read
 > for it, and `last-verified` is not bumped.
+
+> **#5199 (2026-12-21).** This diff touches `packages/sdk/src/client.ts` in
+> this document's coverage list. `HavenClient.reportX402MerchantOutcome`
+> gained one optional input field, `receiptSettlementTxHash`, which it passes
+> through unchanged to the outcome report: on a `call_failed` report the
+> merchant's body must name that same transaction or the report is refused.
+> The field narrows what is accepted; it signs nothing, moves nothing and
+> reaches no payment path. No authority, custody, signer or settlement fact
+> changes. The rest of this document was not re-read for it, and
+> `last-verified` is not bumped.
 
 > **#4808 (2026-11-11).** This diff touches `packages/sdk/src/client.ts` in
 > this document's coverage list. `HavenClient.executeTool` gained the missing

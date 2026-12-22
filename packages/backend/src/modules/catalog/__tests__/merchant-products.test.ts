@@ -205,6 +205,26 @@ describeDb('the merchant catalogue (#4899)', () => {
     expect(row?.last_read_at).not.toBeNull()
   })
 
+  it('stores a templated route unchanged (#5129)', async () => {
+    const { accountId } = await seedMerchantAccount()
+    await db.query(
+      `INSERT INTO merchant_catalogue_sources (merchant_account_id, deployment_url) VALUES ($1, $2)`,
+      [accountId, DEPLOYMENT],
+    )
+
+    const templated = document({
+      products: [{ id: 'item', route: 'GET /v1/items/{id}', price: '30000', description: 'One item.' }],
+    })
+    const outcome = await read(accountId, async () => ok(templated))
+    expect(outcome).toMatchObject({ status: 'ok', mismatch: false, productsWritten: 1 })
+
+    const rows = await db.query<{ product_id: string; route: string | null }>(
+      `SELECT product_id, route FROM merchant_products WHERE merchant_account_id = $1`,
+      [accountId],
+    )
+    expect(rows.rows).toEqual([{ product_id: 'item', route: 'GET /v1/items/{id}' }])
+  })
+
   it('reads the discovery document at /.well-known/x402, never the deployment root', async () => {
     const { accountId } = await seedMerchantAccount()
     // A read runs only for a saved source, and writes only while its address is
@@ -561,6 +581,15 @@ describe('parseDiscoveryDocument (#4899)', () => {
       outputTokenCap: 1000,
       network: NETWORK,
     })
+  })
+
+  it('keeps a templated route as the document spells it (#5129)', () => {
+    const parsed = parseDiscoveryDocument(
+      document({ products: [{ id: 'item', route: 'GET /v1/items/{id}', price: '30000', description: 'One item.' }] }),
+    )
+    expect(parsed.ok).toBe(true)
+    if (!parsed.ok) return
+    expect(parsed.document.products[0]).toMatchObject({ productId: 'item', route: 'GET /v1/items/{id}' })
   })
 
   it('refuses a document with no version — it is not a kit document', () => {

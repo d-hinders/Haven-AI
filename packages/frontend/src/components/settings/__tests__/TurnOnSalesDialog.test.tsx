@@ -201,7 +201,7 @@ describe('TurnOnSalesDialog — the first turn-on (#4904)', () => {
     expect(turnOn).not.toHaveBeenCalled()
     expect(
       screen.getByText(
-        'This browser can’t use a passkey. Open Haven in Safari, Chrome, or Edge on the device that holds your passkey.',
+        'This browser can’t use a passkey. Open Haven in your default browser, or on your phone, and try again.',
       ),
     ).toBeInTheDocument()
   })

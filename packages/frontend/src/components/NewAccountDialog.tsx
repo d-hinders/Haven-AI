@@ -593,8 +593,8 @@ function RefusalMessage({
     case 'passkey_unsupported':
       return (
         <InlineAlert>
-          This browser can&rsquo;t use a passkey. Open Haven in Safari, Chrome, or Edge on the device that holds
-          your passkey.
+          This browser can&rsquo;t use a passkey. Open Haven in your default browser, or on your phone, and try
+          again.
         </InlineAlert>
       )
     case 'passkey_failed':

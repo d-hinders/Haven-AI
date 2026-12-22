@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { useState } from 'react'
 import { HAVEN_FALLBACK_NAME } from '@haven_ai/core'
 import {
+  analyticsColumnDecimals,
   formatAnalyticsAmount,
   formatAnalyticsAmountCompact,
   formatAnalyticsDay,
@@ -220,6 +221,10 @@ export function MerchantsTable({
   const roster = new Map(
     agents.map((agent) => [agent.id, { name: agent.name, avatarTint: agent.avatar_tint }] as const),
   )
+  // #5194: the Spent column decides once, over the rows this table receives
+  // (the server's top ten): four decimals in every cell when any row is under
+  // half a cent. The mobile card is a standalone figure and decides per value.
+  const spendDecimals = analyticsColumnDecimals(merchants.map((merchant) => merchant.spent))
 
   return (
     <Card hover={false} className="overflow-hidden">
@@ -263,7 +268,7 @@ export function MerchantsTable({
                   </td>
                   <td className={`${COLUMN_PAD} text-right`}>
                     <span className="v2-tabular text-sm font-medium text-[var(--v2-ink)]">
-                      {formatAnalyticsAmount(merchant.spent, currency)}
+                      {formatAnalyticsAmount(merchant.spent, currency, spendDecimals)}
                     </span>
                   </td>
                   <td className={`${COLUMN_PAD} text-right`}>

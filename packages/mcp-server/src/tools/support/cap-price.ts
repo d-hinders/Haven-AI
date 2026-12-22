@@ -14,13 +14,20 @@ import {
   AgentPaymentFailureCode,
   AgentPaymentNextAction,
   AgentPaymentWarningCode,
+  AGENT_CHAIN_REFUSAL_CODES,
   HavenApiError,
+  X402AgentChainError,
+  challengeOnAgentChain as sdkChallengeOnAgentChain,
+  quoteOnAgentChain as sdkQuoteOnAgentChain,
   resolveTokenFromAddress,
   selectErc7710PaymentOption,
   selectX402SettlementScheme,
   x402AuthorizationAmount,
   type AgentPaymentWarning,
+  type HavenAgent,
   type X402PaymentOption,
+  type X402PaymentRequired,
+  type X402Quote,
 } from '@haven_ai/sdk'
 import { HostedToolError } from './errors.js'
 import { refusalNextStep } from './guidance.js'
@@ -472,4 +479,84 @@ export function quoteWarnings(args: {
     })
   }
   return warnings
+}
+
+// ── #5205/#5207: the option on the AGENT'S chain ────────────────────────────
+//
+// The DECISION moved to `packages/sdk/src/x402-chain.ts` in #5207. It had to:
+// three surfaces make it — these hosted tools, the published local
+// `@haven_ai/mcp` tools and the SDK client's own pay methods — and only the
+// SDK is importable by all three. What stays here is the hosted SHAPE of the
+// refusal: a `HostedToolError` carrying the typed next step, which is a
+// hosted-MCP concept the SDK has no business knowing. The decision table, the
+// refusal text and the codes exist once, in the SDK.
+
+/**
+ * The two refusal codes {@link challengeOnAgentChain} and
+ * {@link quoteOnAgentChain} raise. Re-exported from the SDK so the hosted
+ * call sites (`haven_quote_x402`'s stop shape) keep one import path.
+ */
+export { AGENT_CHAIN_REFUSAL_CODES }
+
+/**
+ * #5207: the SDK's typed chain refusal, re-shaped as the hosted tool error.
+ *
+ * The message and the status code are the SDK's own, unchanged — the hosted
+ * tests pin them. Only the typed next step is added, because "what should the
+ * agent do next" is a hosted-MCP contract: a challenge spanning two chains
+ * with the agent unread is worth ONE re-call, and no payable option on the
+ * agent's chain is a stop with no tool to follow.
+ */
+function hostedAgentChainRefusal(err: unknown): unknown {
+  if (!(err instanceof X402AgentChainError)) return err
+  const unknownChain = err.code === AGENT_CHAIN_REFUSAL_CODES.agentChainUnknown
+  return new HostedToolError({
+    code: err.code,
+    message: err.message,
+    statusCode: err.statusCode,
+    nextStep: unknownChain
+      ? refusalNextStep({
+          nextAction: AgentPaymentNextAction.RetryWithExplicitContext,
+          nextTool: null,
+          nextToolOmittedReason:
+            'no other Haven tool follows: the agent read failed, so the option on the agent\'s ' +
+            'network could not be chosen — re-call this same tool once with the same arguments ' +
+            'before telling the user',
+        })
+      : refusalNextStep({
+          nextAction: AgentPaymentNextAction.StopAndTellUser,
+          nextTool: null,
+          nextToolOmittedReason:
+            "no Haven tool follows: the merchant offers no payment option on the agent's network, " +
+            'so no call can pay it — tell the user',
+        }),
+  })
+}
+
+/**
+ * #5205 — the challenge narrowed to the AGENT'S chain, before anything is
+ * selected, capped, stored or passed to the SDK. Thin wrapper over the SDK's
+ * decision; see `packages/sdk/src/x402-chain.ts` for the rule itself.
+ */
+export function challengeOnAgentChain(
+  paymentRequired: X402PaymentRequired,
+  agent: HavenAgent | undefined,
+): X402PaymentRequired {
+  try {
+    return sdkChallengeOnAgentChain(paymentRequired, agent)
+  } catch (err) {
+    throw hostedAgentChainRefusal(err)
+  }
+}
+
+/**
+ * #5205 — the quote re-described for the AGENT'S chain. Thin wrapper over the
+ * SDK's decision, same two refusals as {@link challengeOnAgentChain}.
+ */
+export function quoteOnAgentChain(quote: X402Quote, agent: HavenAgent | undefined): X402Quote {
+  try {
+    return sdkQuoteOnAgentChain(quote, agent)
+  } catch (err) {
+    throw hostedAgentChainRefusal(err)
+  }
 }

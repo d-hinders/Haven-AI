@@ -69,4 +69,22 @@ describe('the merchant kit’s discovery document is read by Haven’s catalogue
   it('stays under the reader’s response cap, with the largest example products file (#4990)', () => {
     expect(Buffer.byteLength(FIXTURE, 'utf8')).toBeLessThan(MERCHANT_CATALOGUE_MAX_BYTES)
   })
+
+  it('ignores the free_routes field a kit document may carry (#5130)', () => {
+    // #5130: the kit lists the routes it forwards without a payment apart from
+    // the products. Haven's catalogue reads products only, so the field must
+    // change nothing it stores: the same products, the same prices, no skip.
+    const withFreeRoutes = JSON.parse(FIXTURE) as Record<string, unknown>
+    withFreeRoutes.free_routes = [{ route: 'GET /status' }, { route: 'GET /api/docs/{page}' }]
+    const parsed = parseDiscoveryDocument(JSON.stringify(withFreeRoutes))
+    expect(parsed.ok).toBe(true)
+    if (!parsed.ok) return
+    expect(parsed.document.skippedProducts).toBe(0)
+    expect(parsed.document.products.map((p) => [p.productId, p.priceAtomic])).toEqual([
+      ['gpt-5-mini-1k', '10000'],
+      ['ministral-3b-2k', '5000'],
+    ])
+    // The reader keeps no free-route field of its own: it is not a product.
+    expect(Object.keys(parsed.document)).not.toContain('freeRoutes')
+  })
 })

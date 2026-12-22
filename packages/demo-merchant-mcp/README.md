@@ -482,7 +482,10 @@ warning and does not offer the product; it still starts. `/healthz` carries a
   version, quoted option, resource, recipient, amount, signature and validity
   window are checked before CDP is called at all. A signed window
   (`validBefore - validAfter`) longer than 42,600 s (just under 12 h) is
-  refused too: the recovery search below could not cover it in full.
+  refused too: the recovery search below could not cover it in full. This rule
+  is the demo merchant's own — the merchant kit (`packages/paywall-proxy`)
+  bounds its recovery search from the 1,200 s forward-validity bound instead
+  and accepts a longer window (#5132).
 - **The chain decides every failure.** After any settle failure or timeout
   (30 s per call), the merchant reads USDC's `authorizationState` itself and
   matches no facilitator error string. Used: USDC's events decide whether it
@@ -745,7 +748,9 @@ if the address was registered at or before the payment's block time, and the
 merchant never resends a refused report, so a joke paid before registration
 never appears on the Sales page. The address
 is the owner's own statement and is shown as "registered by you, not verified by
-Haven". **Any x402 buyer can pay, but only a buyer other than the Sales
+Haven". **Any x402 buyer can pay, provided the authorization's validity window
+(`validBefore - validAfter`) is at most 42,600 s — the rule stated above — but
+only a buyer other than the Sales
 account's owner makes a sale:** a Field Notes payment from the owner's own agent
 goes through and is a move between the owner's accounts ("Not counted", outside
 Revenue), and a joke from one goes through too, but Haven refuses its sale, so
@@ -1033,8 +1038,11 @@ merchant's state: a restart forgets them. `/healthz` counts `reported`,
 `/healthz` field or error names the Sales key.
 
 **A sale needs a buyer other than the Sales account's owner.** Any x402 buyer
-can pay (every live run so far used a Haven agent; no live payment from a buyer
-outside Haven has been exercised). Haven counts a transfer from the owner's own
+can pay, provided the authorization's validity window (`validBefore -
+validAfter`) is at most 42,600 s — the rule stated above; x402's own v2 EVM
+client signs `validAfter: "0"` and is refused. Every live run so far used a
+Haven agent; no live payment from a buyer
+outside Haven has been exercised. Haven counts a transfer from the owner's own
 addresses — every delegate address of the owner's agents included — as a move
 between the owner's accounts, not a sale. On EIP-3009 the payer is the buying
 agent's delegate, so a sale bought by the Sales account owner's own agent is

@@ -199,7 +199,8 @@ describe('generic skill content', () => {
       HAVEN_SKILL_MD.indexOf('**Signing:**'),
     )
     expect(step4).toMatch(/plain-HTTP x402 paywall[\s\S]*?haven_quote_x402/)
-    expect(step4).toContain('as `url`')
+    // #5252: the handoff carries the row's whole declared call, not the URL alone.
+    expect(step4).toMatch(/with the call the\s+row declares \(`url`, and `method`, `headers` and `body` when it has\s+them\)/)
     expect(step4).toMatch(/degraded or has no tool name[\s\S]*?haven_pay_mcp_tool/)
   })
 
@@ -215,6 +216,18 @@ describe('generic skill content', () => {
     expect(signing).toMatch(/erc7710[\s\S]*?delegation rail/i)
     expect(signing).toMatch(/NOT on the\s+delegation rail is\s+refused/i)
     expect(signing).toContain('does not fall back to EIP-3009')
+  })
+
+  // #5205: the preference is decided among the merchant's options on the
+  // account's network. A 402 can offer several networks, and the rule as it
+  // was written read as if another network's erc7710 entry could be chosen.
+  it('states the scheme is chosen among the options on the account\'s network (#5205)', () => {
+    const signing = HAVEN_SKILL_MD.slice(
+      HAVEN_SKILL_MD.indexOf('**Signing:**'),
+      HAVEN_SKILL_MD.indexOf('**Settle:**'),
+    )
+    expect(signing).toMatch(/erc7710"\\?`? on your account's\s+network AND your account is on the delegation rail/)
+    expect(signing).toMatch(/options on your account's network only/)
   })
 
   // #3423 review round 2 (N1): "used when the merchant does not advertise

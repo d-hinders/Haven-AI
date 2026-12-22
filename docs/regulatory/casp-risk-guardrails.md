@@ -111,6 +111,7 @@ covers:
   - packages/demo-merchant-mcp/src/**
   - packages/merchant-payments/src/**
   - packages/paywall-proxy/src/**
+  - packages/paywall-proxy/test-buyer/**
   - scripts/release-bump.mjs
   - scripts/release-version-order.mjs
   - scripts/release-version-constants.mjs
@@ -121,7 +122,7 @@ covers:
   - packages/sdk/src/merchant-discovery.test.ts
 satisfied-by:
   - docs/regulatory/casp-changelog/**
-last-verified: "2026-11-23"
+last-verified: "2026-12-21"
 ---
 
 # Haven CASP / MiCA Risk Minimisation Guardrails
@@ -547,6 +548,27 @@ Preferred pattern:
 - Do not provide third-party merchants with commercial payment acceptance, validation, balances, or settlement services.
 - Do not let funds flow through Haven.
 
+Merchant services review (#4888), decided by the owner on 2026-12-21. No line above is removed or changed. The decision is recorded part by part [on the issue](https://github.com/d-hinders/Haven-AI/issues/4888#issuecomment-7909489848) and in [its changelog entry](casp-changelog/2026-12-21-4888.md).
+
+- **Allowed, with a condition:**
+  - The merchant kit. The merchant runs the proxy, settles with its own Coinbase developer keys and receives into its own account. The kit has no default that points at a Haven Coinbase key, a Haven-operated endpoint or a Haven receiving address, and its README says the merchant supplies all three.
+  - Receiving into the Sales account. It stays a standard user-owned account, with no Haven signer and no special delegation.
+  - Sale records and the Sales page. They are reporting. Haven's answer to a sale report is never a signal a merchant delivers on.
+  - Directory listings. A listing never routes payment through Haven and never hosts the endpoint.
+  - A Stripe receiving mode in the kit. The key lives only in the merchant's own kit configuration. Haven never receives, stores or proxies it.
+  - The kit's receipt and VAT treatment. Seller details and the VAT rule are the merchant's configuration, with no tax default that makes a judgment for them, and the documents say the merchant is responsible for its treatment.
+  - Stripe as the receiving wallet, on dev and the Stripe sandbox only. Haven reads transfers to a registered deposit address from the chain and shows them marked as Stripe-held, outside every Haven balance, with no Stripe key and no Stripe write. Production needs a proof of deposit-address ownership and a new owner decision.
+- **Allowed as is:** revenue analytics, and Haven as merchant of record for its own demo products.
+- **Not allowed:**
+  - Haven's own Coinbase key used for a merchant other than Haven, outside Haven-run demos on Base Sepolia.
+  - A fee taken as a deduction from, or a split of, a merchant's settlement. A software fee billed separately gets its own review when it is scheduled.
+  - A signed "you got paid" webhook that a merchant fulfils on. An informational notification is decided when that slice is filed.
+  - Haven as merchant of record for a third party's sales.
+- **Not touched:** settling merchant balances. No part keeps a balance for a merchant.
+- **Not applicable:** the Haven-run inference demo, which was not built. If such a demo is ever run, the conditions are Base Sepolia only, marked an internal technical demo, and Haven's seller details.
+
+The review does not open Base mainnet for the merchant kit. That is a separate go-live step by the owner (#5061).
+
 ### 9. Reporting, Accounting, Or Tax Assertions
 
 Never implement without review:
@@ -846,7 +868,15 @@ Escalate for legal and product review if a proposal or PR introduces any of the 
 > transfer to their own saved venue deposit address. The full entry,
 > including the authority invariants the build holds, is
 > [docs/regulatory/casp-changelog/2026-09-27-3333.md](casp-changelog/2026-09-27-3333.md).
-> The position is recorded by counsel, not asserted by the slice.
+> Neither half carried counsel's sign-off when it was recorded.
+>
+> **Update, 2026-12-21 (#4888).** The owner confirmed the receiving half as
+> part of the merchant services review under section 8: receiving into one's
+> own self-custody account for one's own sales is not a service to others, on
+> the standing condition that the Sales account is a standard user-owned
+> account with no Haven signer and no special delegation. This is the owner's
+> confirmation; no counsel sign-off is recorded. The off-ramp half is not part
+> of that decision and stays as recorded above.
 
 ## Third-Party On-Ramp Integration
 
@@ -1059,15 +1089,18 @@ scope. Re-measured again on `6165f1376` with the same scope: **17** and **51**
 once more on `b9657c08c`: **17** and **57** (56 `.ts` modules plus the
 `README.md`; 121 tracked files in all — the merchant-sales, merchant-sales-reads,
 merchant-deposit-addresses, merchant-keys and merchant-catalogue repositories
-landed in that directory this week). That is the point: requote it with its denominator or
+landed in that directory this week). Re-measured at `80af7ce70`: unchanged at
+**17** and **57** (56 `.ts` modules plus the `README.md`; 121 tracked files in
+all). That is the point: requote it with its denominator or
 not at all. The `EXEMPT` map's own comments in
 `scripts/ci/money-path.test.mjs` carry the same two bare counts and drift the
 same way.
 
 **The floor is measured, and the number moves (#2300, #3098, #3283, #3649, #3661, #4122, #4120, #4381, #4890, #4893, #4895, #4896, #4897, #4899, #4903, #4952, #5007).**
-Measured at `b9657c08c`, the pin asserts **59 of the 99
+Measured at `80af7ce70`, the pin asserts **59 of the 99
 globs**: the 61 runtime `globs` minus the two `EXEMPT` entries above, and none
-of the 38 `controlGlobs` (measured at `83d3faff5` it was 57 of 78 — 59 runtime
+of the 38 `controlGlobs` (measured at `b9657c08c` it was 59 of 99 — 61 runtime
+globs and 38 control globs; at `83d3faff5` it was 57 of 78 — 59 runtime
 globs and 19 control globs; at `6165f1376` 56 of 77 — 58 runtime
 globs and 19 control globs; at `fc8ac1eb6` 52 of 71 — 54 runtime
 globs and 17 control globs; at `ffca80f36` 50 of 67 — 52 runtime globs and 15
@@ -1390,7 +1423,7 @@ is still re-derived server-side from the authenticated subject, whether API-key
 generation stays server-side, where the user JWT is stored and sent, and whether
 anything in the client began deciding rather than relaying.
 
-## Scope of the current `last-verified` (2026-11-23, weekly docs audit #5066)
+## Scope of the current `last-verified` (2026-12-07, weekly docs audit #5178)
 
 The front-matter date is date-only by the #1496 chain reset, which leaves it
 unable to say **how much** of the document a verification pass covered. That
@@ -1400,7 +1433,7 @@ is the failure a `last-verified` exists to prevent. So the scope lives here,
 where it has room to be honest, and it is rewritten — not appended to — by
 whoever bumps the date next.
 
-**This pass (2026-11-23) read the body at dev `b9657c08c`.** The claims the
+**This pass (2026-12-07) read the body at dev `80af7ce70`.** The claims the
 week's commits could have moved were checked against the code at that head:
 the "Current state" blockquotes (the erc7710 settlement observer, the passport
 reference and its #4722 extension-gating, the merchant-receipt SSRF path), the
@@ -1415,20 +1448,25 @@ fail-open pre-checks, #3500 and #3503, as the evidence table says;
 enforcers), the relayer/binding/receipt key roles, the refusal ledger, the
 `covers:` maintenance section, and the release-plumbing and agent-authority
 sections. The week's money-path landings were read for authority movement: the
-merchant surfaces (sales, keys, services, catalogue, deposit addresses, the
-transfer index — #4895/#4896/#4897/#4899/#4903/#4952), the paywall proxy's
-container image and CI publishing (#4893/#5007), checkout details on the hosted
-paths (#4872 part 2a/2b), the sweep's `outcome_unknown` booking (#5035), the
-MCP stored-challenge fail-closed read (#5030) and the Fortnox Comments host
-fold (#5036). None adds a signing surface, a custody path or a new authority
-grant: the merchant key is receive-only, the merchant surfaces are reads and
-sale records, the paywall proxy settles through the existing
-`merchant-payments` core, and the checkout-details answer is unsigned. Two
-figures above were re-measured and corrected: the money-path glob counts (59 of
-99) and the two `infra/` layer sizes (17 and 57). No authority, custody or
-refusal claim changed.
+paywall proxy's preview mode (#5160), its stop-on-upstream-refusal (#5154),
+named upstreams (#5127), path parameters and their constraints (#5129/#5155),
+routes forwarded without payment (#5149/#5130), the drain-on-stop and SIGHUP
+(#5156), the Sales-key check (#5153), the 24-hour undelivered sale record
+(#5128), the validity-window refusal (#5131), the v2 EVM client acceptance
+(#5132), `--help`/`--version`/`/healthz` (#5151) and the operator routines
+(#5158); the merchant-payments refusal naming (#5162); the mcp-server's
+`MERCHANT_NOT_READY` mapping (#5174); the release dist-tag change (#5138); the
+qa-agent per-merchant eval pass (#5135); the Sales overview tabs (#5139); and
+the passkey default-browser refusal (#5109/#5116). None adds a signing surface,
+a custody path or a new authority grant: the paywall proxy is merchant-run
+software that settles through the existing `merchant-payments` core and holds
+no Haven key, the merchant key is receive-only, preview mode takes no payment,
+the refusal naming and the MCP mapping are messages, and the release change
+moves dist-tags only. Two figures above were re-measured and unchanged: the
+money-path glob counts (59 of 99) and the two `infra/` layer sizes (17 and 57).
+No authority, custody or refusal claim changed.
 
-**Limits of this pass.** The read at `b9657c08c` was the audit builder's; the
+**Limits of this pass.** The read at `80af7ce70` was the audit builder's; the
 independent review of it spot-checked the claims named above against the code
 and did not re-read the whole body. Not covered at all: the external legal
 references (Finansinspektionen, MiCA, ESMA, EBA), which are citations rather

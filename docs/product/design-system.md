@@ -9,6 +9,9 @@ covers:
   - packages/frontend/src/components/connect-agent/CloseGuardPanel.tsx
   - packages/frontend/src/context/MerchantServicesContext.tsx
   - packages/frontend/src/components/sales/SalesOverviewTab.tsx
+  - packages/frontend/src/components/sales/SalesPayersTab.tsx
+  - packages/frontend/src/components/sales/SalesBreakdownCard.tsx
+  - packages/frontend/src/components/sales/SalesProductsTab.tsx
   - packages/frontend/src/lib/money-flow-tally.ts
   - packages/frontend/src/app/globals.css
   - packages/frontend/src/components/connect-agent/ConnectSteps.tsx
@@ -20,6 +23,9 @@ covers:
   - packages/frontend/src/components/ui/DialogActions.tsx
   - packages/frontend/src/components/BudgetGrantAction.tsx
   - packages/frontend/src/components/EditBudgetModal.tsx
+  - packages/frontend/src/components/DelegationBudgetCard.tsx
+  - packages/frontend/src/components/connect-agent/DelegationApprovalStep.tsx
+  - packages/frontend/src/components/haven/BudgetRemainingList.tsx
   - packages/frontend/src/components/EditAgentModal.tsx
   - packages/frontend/src/components/MoveAgentModal.tsx
   - packages/frontend/src/components/ConnectAgentModal.tsx
@@ -114,7 +120,11 @@ covers:
   - packages/frontend/src/__tests__/token-contrast.test.ts
   - packages/frontend/src/__tests__/z-index-scale.test.ts
   - packages/frontend/src/app/(authenticated)/accounts/AccountsOverviewClient.tsx
+  - packages/frontend/src/lib/token-amount.ts
+  - packages/frontend/src/lib/account-holdings.ts
+  - packages/frontend/src/components/marketplace/MerchantCard.tsx
   - packages/frontend/src/app/(authenticated)/contacts/page.tsx
+  - packages/frontend/src/components/contacts/ContactDialog.tsx
   - packages/frontend/src/components/AgentPanel.tsx
   - packages/frontend/src/components/ConfirmDialog.tsx
   - packages/frontend/src/components/InfoModal.tsx
@@ -140,7 +150,7 @@ covers:
   - packages/frontend/src/components/connect-agent/SetupStates.tsx
   - packages/frontend/src/components/haven/DirectionMark.tsx
   - packages/frontend/src/components/settings/ProfileNameEditor.tsx
-last-verified: 2026-11-19
+last-verified: 2026-12-21
 ---
 
 # Haven Design System
@@ -982,16 +992,18 @@ hand-rolled chip is gone.
 | `received` | **Received** | `success` | `lib/payment-status.ts` `SALES_STATUS` — the detail panel's status for a sale; a ledger row carries no badge |
 | `not_counted` | Not counted | `neutral` | `SALES_STATUS` — a move from the owner's own agent or account, shown on Sales and left out of its figures |
 | `no_longer_offered` | No longer offered | `neutral` | `SALES_STATUS` — a product the seller's product list no longer lists |
+| `not_in_list` | Not in your list | `neutral` | `SALES_STATUS` — a product that sold but the seller's product list never held; a row of the Products table (#5188, owner decision 2026-12-10), shown only beside a real list |
 
 Approved with the Sales mockup on [#4894](https://github.com/d-hinders/Haven-AI/issues/4894) (2026-11-16) and added by
-[#4908](https://github.com/d-hinders/Haven-AI/issues/4908). None of the three
+[#4908](https://github.com/d-hinders/Haven-AI/issues/4908); the fourth, **Not in your list**, joined with the one
+Products table ([#5188](https://github.com/d-hinders/Haven-AI/issues/5188)). None of the four
 is a `PaymentStatus`, so they are their own map, and
 `status-vocabulary.test.ts` walks it in **both** directions: a map entry with
 no row here goes red, and so does a row here with no map entry.
 
 **Received is panel-only.** A sale's ledger row carries no badge, by the same
 rule as a confirmed payment (#3897, #4608): the direction is already the
-amount's sign and tone. **Not counted** and **No longer offered** are neutral:
+amount's sign and tone. **Not counted**, **No longer offered** and **Not in your list** are neutral:
 they are facts about what the figures include and what the seller lists, not
 problems. The table maps the labels and wires nothing; the Sales screens
 (#4900, #4901) read the map. Today the detail panel's fallback labels every
@@ -1161,7 +1173,7 @@ shape everywhere.
   inside it. That is a **class**, not a list of exceptions (owner decision
   2026-11-02, on #4608): Accounting's "Available as an add-on" and "Sent
   transactions", the dashboard money card's two "Agent spending" labels,
-  `NeedsYou.tsx:199`, `ComingSoon.tsx:53` and `HowToBuyPanel.tsx:351`'s "How
+  `NeedsYou.tsx:229`, `ComingSoon.tsx:53` and `HowToBuyPanel.tsx:353`'s "How
   to buy" are instances of it, and none of them moves onto `SectionHeading`.
 - **An optional trailing link on the heading's line** (#4475; owner-approved
   2026-10-27 as a new design-system pattern). A section whose content has a
@@ -1209,7 +1221,8 @@ shape everywhere.
   row's actions AND the section's add in that row's ⋯ `DropdownMenu`: Edit
   budget, Add budget, a separator, then Stop budget… in the danger tone. No
   visible Edit, Stop or Add button competes with the rows; the row's identity
-  rides on the trigger's `aria-label` ("Budget options 250 USDC per week").
+  rides on the trigger's `aria-label` ("Budget options 250.00 USDC per week":
+  the row's own string, § Token amounts).
   Choosing Add opens the form in place. A section with **no rows** has no menu
   to carry the add, so it keeps a visible add (Set budget, a ghost button). The
   `/design-system` specimen shows both states. This bullet is **detail-page
@@ -1314,8 +1327,12 @@ full ARIA contract (`aria-valuemin`, `aria-valuemax`, `aria-valuenow`,
 or malformed read can never push the fill past its track or the ARIA value
 outside its own declared range — and a `label`; an optional `caption` slot
 carries the meter's line. That caption is the shared budget-caption helper's
-output (`lib/budget-caption.ts`, #3806): token amounts at two decimals
-("1.25 of 5.00 USDC used this period") — or fiat when the caller supplies a
+output (`lib/budget-caption.ts`, #3806): token amounts at two decimals, or
+four when the amount needs them ("1.25 of 5.00 USDC used this period",
+"0.0015 of 0.0025 USDC used this period"; #5195 step 1b, § Token amounts: the
+budget rounds down, the used figure rounds up and never reads higher than the
+budget beside it, and each of the two figures decides its decimals for
+itself) — or fiat when the caller supplies a
 rate, with at most ONE leading "≈", and only where the one rule
 (`shouldMarkApprox`, § Amount: currency mode) says the conversion changes the
 number: USDC shown in USD carries none — followed by the earlier of the refill and the
@@ -1385,6 +1402,21 @@ hint), never essential copy: § Tooltips' rules bind the call site. Ops tiles
 pass nothing and are unchanged; the hint carries no colour of its own, so a
 tile with a hint still renders its figure in ink in every state.
 
+**The `valueSize` prop (#5105).** `compact` sets the card value one size down
+(`text-xl`); `default` is every other caller's `text-2xl`. It exists for the
+#4400 rule (a money figure never wraps): a caller whose longest realistic
+figure does not fit the four-across row at `text-2xl` asks for the smaller
+size, and the caller decides, because it knows the figure. Its one user is the
+Sales and Analytics Revenue tile in USDC mode (no rate for the display
+currency). There, `salesRevenueTile` (`lib/sales.ts`) puts "USDC" in the unit
+slot and asks for `compact` from 1,000 USDC. Measured at desktop 1280 at
+`8caf959d0` (2026-11-26, a local Playwright probe), the
+tile's text track is 190px; `12,345.6789 USDC` at `text-2xl` was 227px. The
+other display modes fit at the default size: `$123,456.7891` is 184px and
+`≈129 629,63 kr` is at most 186px (the probe measured it with a space after
+the ≈, which the page does not render). Owner decision on #5105, 2026-11-26. The inline
+variant ignores it.
+
 ### Amount: currency mode (#3805)
 
 `Amount` has two modes. The token mode is the original contract: a
@@ -1410,29 +1442,241 @@ the component), and optionally `approx`. It formats through
 `Intl.NumberFormat` — so `9,09 kr`, `$0.96` and `0,88 €` are byte-for-byte
 the formatter's output, NBSPs included.
 
-**Under a cent (owner decision 2026-10-22, superseding #3897's "<$0.01"):** a
-non-zero figure with `|value| < 0.005` (`isSubCent`) renders with EXACTLY 4
-decimals in the currency's own format — `$0.0010`, `$0.0049`, `0,0010 kr`,
-`0,0010 €` — and one that would still show `0.0000` (`|value| < 0.00005`)
-renders `<$0.0001` (`<0,0001 kr`, `<0,0001 €`). The sign still comes from the
-caller (`-$0.0040` in activity, `≈0,0040 kr of 10,00 kr` in a SEK budget
-caption). Zero stays `$0.00`; everything from `0.005` up rounds at 2 decimals
-as before. The rule lives
-in `formatFiatDisplay`, not `formatFiat`, which also drives the balance
-count-up, the "since yesterday" line and /accounts and keeps plain rounding.
-`Amount`'s currency mode, the budget caption's fiat mode and the dashboard
-summary use it; the summary goes further and reads a week under a cent as a
-payment count rather than any figure. The sign comes only
-from `direction` (a negative magnitude cannot double-sign it); `symbol` is
-not allowed in this mode. `≈` (with `title="Converted at today's rate"`) goes
-before the sign: `≈ -9,09 kr`.
+**Two decimals by default, four when needed (epic #5192; owner decisions
+2026-12-04 and 2026-12-09).** One rule for how many decimals an amount shows,
+everywhere in the dashboard: **two by default, four when needed, never three or
+five.** Haven's amounts are often under a cent, so two decimals alone hides
+money; always four makes every ordinary figure read like `$12.5000`. The owner,
+2026-12-04, in session: *"It is true that we need to support more decimals, up
+to 4 makes sense. Can that be dynamic so we sometimes keep 2 but use 4 when
+needed."* Asked on 2026-12-09 whether this was Sales-only or app-wide, the owner
+answered: *"App-wide"*.
+
+- **Tables:** precision is chosen per **column**. Two decimals unless any value
+  in the column needs four; then every value in the column shows four, so the
+  decimal points line up (right-aligned, tabular digits).
+- **Standalone figures** (tiles, totals): two unless that value itself needs
+  four.
+- **Feeds** (lists that load in pages or update live, such as the Sales payments
+  list): per value, so an amount already on screen never changes format when
+  another row arrives.
+- **Averages:** two unless the average is under a cent.
+- **"Needs four", where the exact token amount is known** (Sales and Analytics
+  revenue, whose reads carry atomic `*_raw` amounts): the amount rounded DOWN to
+  four decimals is not a whole cent. Unconverted — `$` at the USDC peg, or USDC
+  mode — that is the whole test, so 0.018 reads `$0.0180`, 1.2345 reads
+  `$1.2345`, 1.00001 reads `$1.00` and 0.30 + 0.20 still reads `$0.50`. In a
+  converted currency ("≈") only a remainder under half a cent after conversion
+  does (`isSubCent`), so a figure struck at today's rate never claims precision
+  it lacks. The floor (#5195): unconverted, a non-zero amount under 0.0001
+  reads `<$0.0001` (`<0.0001 USDC` in USDC mode), never `$0.00` and never
+  `$0.0001`, which would read higher than it is. Converted, such an amount
+  keeps its own magnitude at four decimals (60 atomic at a rate of 10.5 reads
+  `0,0006 kr`), and `<0,0001 kr` only when the converted figure is itself
+  under `0.00005`.
+- **"Needs four", where only a booked or converted figure is known**
+  (Transactions, the dashboard, Analytics spend and balance, the agent page's
+  spent figure, the per-token values on account pages; #5194, owner answer A,
+  2026-12-10: frontend only, *"on the last question do A"*): only a non-zero
+  figure with `|value| < 0.005` (`isSubCent`). It renders with EXACTLY 4
+  decimals in the currency's own format — `$0.0010`, `$0.0049`, `0,0010 kr`,
+  `0,0010 €` — and one that would still show `0.0000` renders `<$0.0001`. Zero
+  stays `$0.00`; everything from `0.005` up rounds at 2 decimals, so a booked
+  0.018 reads `$0.02` here where an exact 0.018 reads `$0.0180` on Sales. These
+  reads carry no exact token amount: the third and fourth decimals of a booked
+  figure are a rate's rounding, not money.
+  - **In a column** the rule above applies: if any value is under half a cent
+    every cell shows four. Each cell then shows its booked figure rounded to
+    four decimals as received — `$12.4983` beside `$0.0031`, not a two-decimal
+    rounding padded with zeros (owner decision, Antonio, 2026-12-21). That
+    four-decimal form is the booked figure, not an exact amount. A zero in
+    such a column reads `$0.0000`, as in the Sales Revenue column. The columns:
+    the Spent column of Analytics' agents and merchants tables (decided once
+    over the rows the table receives), the Money panel's rows on the dashboard
+    (the agents, "N other agents" and "Agents since removed"; the headline
+    above them is standalone), and the per-token value rows of each card on
+    the accounts overview.
+  - **Standalone, per value:** tiles, the comparison caption, the Money
+    panel's "since yesterday" amount, the mobile card of each Analytics table
+    and its disclosure line, the Last 30 days figures, and the value under
+    each holding on the account page (a secondary line under its token, not a
+    column). Chart tooltips, data tables and spoken summaries are per value.
+  - **Feeds, per value:** the Transactions ledger and the dashboard activity.
+  - Rounding is to nearest. "A balance never reads higher than it is" covers
+    token amounts; a fiat valuation of a balance is a booked figure like any
+    other (owner decision, Antonio, 2026-12-21).
+  - The decision is `fiatDecimals` in `lib/format.ts`, for one value or a
+    column; `formatFiatDisplay` asks it, and takes a column's answer as an
+    optional third argument that can only raise precision. `Amount`'s currency
+    mode passes it on as `decimals`; Analytics' `formatAnalyticsAmount`,
+    `formatAnalyticsAmountCompact` and `formatAnalyticsValue` print through
+    `formatFiatDisplay`. The compact form has no four-decimal notation, so
+    under half a cent it reads as the full form does. The fiat balance totals
+    (the dashboard total, the accounts overview card total, the account page
+    total), the sparkline's spoken range and the rate line print through
+    `formatFiatDisplay`, per value, since #5195 step 1a. The dashboard total
+    decides once, on its end value: a total that needs four decimals is shown
+    at once with no count-up, and any other total, on its entrance, counts up with every frame
+    at two. Since #5195 step 1b the mixed-token budget total in
+    `lib/agent-spend-summary.ts` prints through `formatFiatDisplay` too, and
+    `formatFiat` (plain two decimals) has no caller left outside
+    `lib/format.ts`. The dashboard summary goes further and reads a week
+    under a cent as a payment count rather than any figure.
+  - Not reachable from the frontend: a transaction under 0.00005 arrives as
+    `0` in the four-decimal wire fields and reads `$0.00`.
+
+Settled details (spec review, 2026-12-09; none changes the rule above): judged
+on the magnitude, so a negative figure follows the same rule; judged on the
+amount rounded down to four decimals, so 1.00001 reads `$1.00`, not `$1.0000`;
+in a column each value is judged by its own rule and the column shows four if
+any value needs it; a value under the floor inside a four-decimal column still
+reads `<$0.0001`; chart axis ticks keep their own step rule (whole steps show no
+decimals) and are exempt, while chart tooltips, By day bars and spoken totals
+are per value; a count-up animation decides once, on its end value.
+
+Where the exact amount is known the decision is ONE function — `amountDecimals`
+in `lib/sales.ts`, which answers for one atomic amount and for a set of them (a
+column) — and `salesAmountText`, `salesNumberText`, `salesSumAmountText`
+(through `salesAmountText`) and `SalesBreakdownCard`'s Revenue column
+(`salesColumnTexts`) ask it. `tokenText` and `usdcText` do not: a per-value
+USDC figure is decided and printed by the token formatter (`formatTokenAmount`,
+below), which every USDC-mode figure of the functions above prints through too,
+so the two agree. Where only a booked figure is
+known it is `fiatDecimals` in `lib/format.ts` (#5194). A converted figure is
+judged by the same threshold in both, `isSubCent`. `formatFiatDisplay`'s output for a single value is what
+it was before #5194.
+
+**Token amounts (#5195; owner decisions d-hinders 2026-12-10 on #5192, Antonio
+2026-12-21).** A displayed token amount — a balance or a budget figure — follows
+the same two-or-four rule through ONE formatter, `formatTokenAmount` in
+`lib/token-amount.ts`, in integer and string arithmetic (never a float):
+
+- **Two or four, always two.** Two decimals, four when the amount rounded to
+  four is not a whole hundredth; never one, three, five or none. d-hinders,
+  2026-12-10: two by default, four when the third or fourth is not zero, never
+  three or five, and more than four is rounded down to four. Antonio,
+  2026-12-21: **always two** — token balances and budgets are padded to two
+  decimals everywhere (`250.00 USDC per day`, `187.50 USDC left`, a zero
+  balance `0.00`).
+- **Balances round down.** d-hinders, 2026-12-10: a balance never reads higher
+  than it is. `1.239999` reads `1.2399`, `1.234` reads `1.2340`, `1.00001`
+  reads `1.00`. Antonio, 2026-12-21: rounding down covers token amounts only; a
+  fiat valuation of a balance is a booked figure (nearest, four decimals only
+  under half a cent).
+- **Budgets: left and budget down, used up.** d-hinders, 2026-12-10: displayed
+  budget figures follow the same rule, rounded down. Antonio, 2026-12-21: in a
+  budget line the remaining and the budget figures round **down**; a **used**
+  or **spent** figure rounds **up** to four decimals, so no line shows more
+  room than there is.
+- **Capped at the budget.** A used figure never prints higher than the budget
+  printed beside it: used = budget = 1.239999 reads `1.2399 of 1.2399 USDC
+  used`, not `1.24 of 1.2399` (Antonio, 2026-12-21).
+- **The floor string.** Rounded down, a non-zero amount that would print
+  `0.0000` prints `<0.0001` (Antonio, 2026-12-21: as Holdings does, not its
+  exact digits; d-hinders, 2026-12-10: a non-zero amount under 0.0001 never
+  reads 0.0000). Rounded up, the smallest non-zero output is `0.0001` and the
+  floor string is never printed.
+- **Grouping is the caller's.** Holdings and the accounts overview are
+  ungrouped (`1250.00`); Sales groups (`1,234.50 USDC`).
+
+Where it applies after step 1a: the Holdings amount on the account page and the
+token amount on an accounts-overview card (both through `holdingDisplayAmount`
+in `lib/account-holdings.ts`, rounded down, with the served string as the
+figure's tooltip), and Sales' USDC figures (`tokenText`, `usdcText` and the
+USDC mode of `salesAmountText`, `salesNumberText` and `salesColumnTexts` in
+`lib/sales.ts`, rounded down, grouped). The average sale in USDC mode keeps
+the 2026-10-22 rule.
+
+**Budget lines, since step 1b.** Every displayed budget line prints through
+the budget-figure layer in `lib/budget-figure.ts`, where the call site says
+what its figure is and the direction follows:
+
+- **Down** (`budgetFigure`): a budget or cap, what is left, a reserved sum and
+  an "at least … spent" floor. That is the budget row's title on the agent
+  page ("250.00 USDC per week"), its ⋯ menu label and its Stop confirm (one
+  string for all three), the replaced-budget notice and its Stop label, a
+  task-budget row ("up to 15.00 USDC"), the sub-budget tree, grant and
+  received-grant rows, the "Editing the X budget" line and the
+  previous-budget phrase in the edit dialog, the picker option and
+  "{name}'s budget is X" in the sub-budget dialog, "X left of Y this period"
+  in the merchant page's budgets list and How-to-buy line, "X left" and
+  "At least X spent through sub-budgets" in `BudgetRemainingList`, the budget
+  figure of the budget caption, and the same-token total on the account
+  page's Agents tab (summed in atomic units, then rounded: 1.999999
+  reads `1.9999`).
+- **Up, capped** (`usedFigure`): the used figure of the budget caption and of
+  `BudgetRemainingList` ("U of B used this period"), and "incl. X by {agent}"
+  (nothing stands beside it, so nothing caps it). The cap is decided on the
+  two four-decimal integers, not on the printed strings: when the used amount
+  rounded up would exceed the budget rounded down, the used figure prints the
+  budget's own string. A budget that prints `<0.0001` caps a non-zero used
+  figure at `<0.0001` (`0.0001` would read higher); a used amount of zero
+  reads `0.00`. The cap corrects rounding only (Antonio, 2026-12-21): it
+  applies only when the exact used amount is not above the exact budget, so a
+  used amount truly above its budget, as after a budget is lowered
+  mid-period, prints as it is (`3.00 of 2.00`, and `1.24 of 1.2399` for an
+  excess under 0.0001): an overspend is never hidden.
+- **The reserved note rounds down.** "X reserved for task budgets" is the
+  exact sum of the task-budget caps, rounded down, so it never reads above
+  them. With one task budget it reads that row's own figure ("up to 1.2399
+  USDC" beside "1.2399 USDC reserved for task budgets"); with several it can
+  differ from the rows' printed figures added up by a few ten-thousandths,
+  because each row rounds on its own (two caps of 1.23995 print 1.2399 each,
+  and the note 2.4799).
+- **The residual on an old signing address** in the replace-key dialog is a
+  balance: down.
+- The budget caption's currency mode (a caller-supplied rate) is unchanged,
+  and the mixed-token total on the Agents tab is a converted figure on the
+  booked rule (`formatFiatDisplay`).
+- An amount the formatter cannot read (an unknown token, a malformed or
+  negative amount) keeps the fallback each site had: the raw atomic string
+  where a token is unknown, the exact `formatUnits` path otherwise.
+
+**Exempt — these stay exact and never pass through the formatter:**
+
+- **Typed, prefilled, about to be signed, and just signed.** d-hinders,
+  2026-12-10: an amount the user types, prefills or is about to sign stays
+  exact. Antonio, 2026-12-21: just signed is exact — the connect flow's done
+  sentence ("… can now spend up to X …") shows the exact amount, as the
+  approval step before it does. The Stop-budget confirm reads the same string
+  as the budget row it belongs to (the signature carries no amount); the
+  replaced budget inside the Fund review step is exact, like the old amount in
+  the Edit review step. The exact sites, each pinned by a test: the grant
+  form's prefill (`DelegationBudgetCard`), the edit dialog's opening amount
+  and its review step's old and new amounts (`EditBudgetModal`), the
+  start-again prefill (`lib/start-again.ts`), the send dialog's button, review
+  amount and sent title (`DelegationSendModal`), the Fund review amount and
+  the replaced-budget amount beside it (`FundMerchantModal`), the Budget row
+  on the connect approval step (`DelegationApprovalStep`), the done sentence
+  (`describeBudgetGrant` in `lib/budget-period.ts`), the credential prompt
+  handed to an agent (`useAgentConnectionSetup`), and the refused-attempt row
+  on the agent's Activity tab (an attempted amount in a ledger whose other
+  rows print the backend's exact string). These print through
+  `formatAllowanceAmount` / `formatAllowanceForToken` or viem's `formatUnits`,
+  which step 1b did not change.
+- **Prices.** Antonio, 2026-12-21: prices stay exact — the marketplace card's
+  price (`MerchantCard`) and the Sales product price (`usdcExactText`) are not
+  rounded, since a price rounded down would read lower than what is charged.
+- **The arrival line** (`formatUsdcArrival` in `lib/usdc-arrival.ts`): the
+  arrived amount in the funds toast and in Receive, up to six decimals.
+- **Backend strings shown as served**: `tx.valueFormatted`, `price_display`,
+  `amountHuman`, `delegateBalance.usdc`, `sweep_min_usdc`,
+  `minimum_useful_human`.
+
+The sign still comes only from `direction` (a negative magnitude cannot
+double-sign it); `symbol` is not allowed in `Amount`'s currency mode. `≈` (with
+`title="Converted at today's rate"`) goes before the sign: `≈ -9,09 kr`.
 
 **The "≈" rule — one helper (#4165, owner decision 2026-10-20: "it is over
 complicating things").** `Amount` gets only a currency, not the token, so it
 does not decide the mark: every caller passes `approx` from ONE rule,
 `shouldMarkApprox` in `@haven_ai/core` (`approx-mark.ts`), which the backend's
-dashboard spend windows ask too. "≈" means a figure was converted at today's
-rate AND the conversion changed the number:
+dashboard spend windows ask too. Both of `Amount`'s modes take `approx` — the
+currency mode since #3805, the token mode since #5193 for a caller that formats
+the figure itself (`salesAmountText`) — and the mark is always drawn INSIDE the
+figure span, so it inherits the figure's size and tone. Never a sibling span:
+that renders at the inherited body size in default ink. "≈" means a figure was
+converted at today's rate AND the conversion changed the number:
 
 - **A list row never carries it** (#3950) — the transactions ledger, the
   account page's ledger and the dashboard's activity rows alike. Rows render
@@ -1861,7 +2105,7 @@ its *text* colour on hover (`ink-2` → `ink`), pinned by
 That difference has a shipped consequence, and it is the rule to take from it: **tertiary
 needs surrounding structure to be legible as pressable.** It works inside a dialog's action
 row or at the end of a card, where position tells you it is a control. It fails in running
-content — `connect-agent/SetupStates.tsx:214` records the case where a tertiary button
+content — `connect-agent/SetupStates.tsx:236-242` records the case where a tertiary button
 "rendered as stray bold text in the middle of a checklist rather than a control", and was
 changed to ghost for the border alone while keeping secondary weight. Reach for ghost when
 the control has to announce itself; tertiary when its context already has.
@@ -1878,9 +2122,9 @@ revoke/remove, delete contact):
   (`packages/ui/tailwind.preset.js`) and would work there too. The mixed spelling in one class string is the tell — where the
   two forms sit side by side, the one with a modifier is the one that has to be semantic.
 
-**Distribution, with the command that produced it.** Ghost dominates: 239 ghost, 37 tertiary,
-8 primary, 4 danger — 288 literal occurrences, from `packages/frontend` (measured
-2026-11-23 at `b9657c08c`; 210 / 33 / 8 / 4 = 255 on 2026-11-17 at `83d3faff5`; 205 / 33 / 8 / 4 = 250 on 2026-11-10 at `3d4874a70`; 191 / 31 / 8 / 4 = 234 on 2026-11-03 at `1344f3a83`; 182 / 30 / 8 / 5 = 225
+**Distribution, with the command that produced it.** Ghost dominates: 243 ghost, 37 tertiary,
+8 primary, 4 danger — 292 literal occurrences, from `packages/frontend` (measured
+2026-12-15 at `44214ab02`; 242 / 37 / 8 / 4 = 291 on 2026-12-07 at `80af7ce70`; 239 / 37 / 8 / 4 = 288 on 2026-11-23 at `b9657c08c`; 210 / 33 / 8 / 4 = 255 on 2026-11-17 at `83d3faff5`; 205 / 33 / 8 / 4 = 250 on 2026-11-10 at `3d4874a70`; 191 / 31 / 8 / 4 = 234 on 2026-11-03 at `1344f3a83`; 182 / 30 / 8 / 5 = 225
 on 2026-10-25 at `fb2da6b92`; re-measured weekly as row `ds-button-variant-distribution` in
 `docs/quality/scan-baselines.json`):
 
@@ -2394,6 +2638,29 @@ Precedents for an ink-3 time in a trailing slot: the compact `Row` specimen
 ("12m ago") and BudgetMeter's "Last paid …" caption on `/design-system`. Shown on `/design-system` →
 *Sales patterns*.
 
+### A row's name is the link ([#5189](https://github.com/d-hinders/Haven-AI/issues/5189))
+
+A table row that stands for one entity opens that entity's payments, and the
+**name** is the link — never the row. The row stays a row so a row action (the
+Sales Payers tab's *Add to contacts*, #5190) is never nested inside a link, and
+the name keeps its own ink: the link adds only the standard focus ring
+(`rounded focus-visible:outline-none focus-visible:ring-2
+focus-visible:ring-brand/80`), exactly as Analytics' Merchants table has it
+(`MerchantsTable.tsx`, documented in [`analytics.md`](analytics.md)). It is a
+tab stop in both layouts — the `lg` table and the phone `Row` list — and the
+phone link is inline rather than `inline-flex`, so the row's truncating title
+still ellipsises a long name.
+
+The Sales page's Payers tab and Products table are the consumers (#5189): a
+payer row opens `/sales?payer=<address, lowercased>`, a product row
+`/sales?product=<productFacetValue(product_id)>`, and "No product"
+`/sales?recorded=no_product`, each carrying the page's period as the list codec
+writes it (the default 30 days omitted, a preset kept a preset, a custom range
+as `from`/`to`). A line with no filter value — "Other payers", "Several
+payers", "Other", a product with no sales in the period — renders the plain
+name it rendered before. Analytics' By product card passes no href, so it is
+unchanged. Shown on `/design-system` → *Sales patterns*.
+
 ### StackedBarChart ([#4908](https://github.com/d-hinders/Haven-AI/issues/4908))
 
 `components/ui/StackedBarChart.tsx` — daily bars stacked by series, used by
@@ -2869,8 +3136,9 @@ so a default ✕ would otherwise be the one unguarded way out of a request in
 flight. Every busy-guarded caller passes `closeButtonDisabled` — the pattern
 `NewAccountDialog` already used. Fifteen call sites across fourteen files:
 `ApiKeyConnectModal` (`busy`), `BackfillDialog` (`busy`), the contact add/edit
-dialog (`saving`) and the contact delete dialog (`deleting`) — both in
-`contacts/page.tsx` — the company-details delete (`deleting`),
+dialog (`saving`) — `components/contacts/ContactDialog.tsx` since #5190 — and
+the contact delete dialog (`deleting`) in `contacts/page.tsx` — the
+company-details delete (`deleting`),
 `ConnectAgentModal` (`flow.busy`), `EditAgentModal` (`busy`),
 `EditBudgetModal` (`busy`), `FundMerchantModal` (`busy`),
 `IssueSubBudgetModal` (`busy`), `ListManagerModal` (`saving || deleting`),
@@ -2989,7 +3257,8 @@ changes height never moves. The wrapper exposes the choice as
 `data-modal-placement`.
 
 **Actions belong in the `footer` prop.** `ConfirmDialog`, `AccountSignersCard`,
-`ReplaceSigningKeyModal` and `contacts/page.tsx` do this. Do not add new dialogs
+`ReplaceSigningKeyModal` and the contact dialog
+(`components/contacts/ContactDialog.tsx`) do this. Do not add new dialogs
 that render an action row as the last children *inside* the scroll body.
 
 [#1946](https://github.com/d-hinders/Haven-AI/issues/1946) named three dialogs
@@ -3013,7 +3282,9 @@ is ENABLED and pressing it again is the user's next action, so being off-screen
 cost them the action itself. That is the case this dialog most needed fixing
 for, and it also overflows by more. Both states are asserted at both viewports.
 
-Only `contacts/page.tsx` was moved. The other two need a viewport under ~340px
+Only the contact dialog was moved — out of `contacts/page.tsx` into
+`components/contacts/ContactDialog.tsx` (#5190), where the Sales Payers tab is
+its second consumer. The other two need a viewport under ~340px
 tall before their action row goes below the fold, which this app does not
 support, so they were left as they are rather than restructured for symmetry —
 `DelegationSendModal` especially, being a money-movement dialog whose §6 claims
@@ -3021,6 +3292,22 @@ live in a contract doc. **A consistency argument is not a defect**, and the two
 short viewports that made the contacts case real are not hypothetical ones:
 844x390 is a phone in landscape, and 640x400 is this app at 200% browser zoom,
 which WCAG 1.4.4 requires to work.
+
+**The contact dialog is one component with two copy variants (#5190).** It lives
+in `components/contacts/ContactDialog.tsx`; the Contacts page is its first
+consumer and the Sales Payers tab its second, so there is no second dialog. The
+extraction adds exactly two things, both reachable only from the payer side:
+`prefilledAddress` — the address field holds the FULL address and is read-only,
+because the row it came from is a fact about a payment that already happened,
+and focus starts in the name field, the only field left to fill — and
+`copy="payer"`, which says "Save a name for this address. Haven shows the name
+wherever the address appears." under the label "Address". The Contacts page
+keeps its own copy ("a recipient address … who you are paying", label "Recipient
+address"), which is written for someone you are about to pay and is wrong for
+someone who paid you. The dialog's title and its buttons are the same in both
+variants: a second set of labels for the same dialog would be a second dialog in
+everything but markup, and `e2e/modal-action-row-reachability.spec.ts` keys on
+them.
 
 **Moving an action row out of a `<form>` needs the `form` attribute, not an
 `onClick` rewrite.** The footer is a flex sibling of the body, so a submit
@@ -3665,6 +3952,11 @@ through this action**: a new export surface consumes it, it does not copy it
   **The toggle's text carries the group's state** (`facetGroupToggleLabel`):
   "Show 14 inactive" when collapsed, "Hide 14 inactive" when open, and
   "14 inactive" when locked. The group's rows appear when it is open.
+  `facetGroupToggleLabel` has a **second consumer** outside the menus: the
+  shared list disclosure row (`ListDisclosureRow`, § List disclosure row), which
+  is the phone sheet's toggle and a page list's. The function is not renamed and
+  its label rule is unchanged — a noun phrase that is not pluralised, so it
+  reads the same at 1 and at 14.
   In the menu the toggle is a `menuitem` with `aria-expanded`, so arrows, Home
   and End reach it, and it **stays mounted** when the group expands — focus is
   not lost and the next arrow key continues from it. In the phone sheet it is a
@@ -3812,6 +4104,13 @@ disclosure over rows already loaded, not a paged list, and the dashboard
 agents "View all N agents" link (`AgentsSection.tsx`) is navigation, not
 paging. Unifying the three looks is a candidate follow-up, not this rule.
 
+The dashboard's one-way "Show N more" is **not** the list disclosure row
+(§ List disclosure row): it caps a count — it reveals a fixed number of rows
+and never closes again — while the disclosure row hides a **named group** and
+names that group and its size in both states ("Show 3 revoked" / "Hide 3
+revoked"). A row that only ever opens is paging or a cap; a row that opens and
+closes over a named group is `ListDisclosureRow`.
+
 #### URL state
 
 `useListUrlState(schema, { filtering })` mirrors `ListState` to the URL with
@@ -3873,6 +4172,86 @@ render `ListToolbar`; an intentional exception is a hand edit to the baseline
 in its own reviewed commit, and the ratchet only ever shrinks. `packages/ops`
 is exempt (owner decision 2026-10-20), as are `packages/ui/src`, the
 `FilterPill` shim, and the `/design-system` demos.
+
+### List disclosure row (`ListDisclosureRow`, [#5203](https://github.com/d-hinders/Haven-AI/issues/5203))
+
+`components/ui/ListDisclosureRow.tsx` hides a **secondary, named group of a
+list's rows** behind one button, closed by default, and names the group and its
+size in both states: "Show 3 revoked" / "Hide 3 revoked". Owner-approved
+2026-12-10 (answer A on #5191, verbatim: "On #5191 I prefer A"); #5191 is its
+first page consumer.
+
+**When to use it.** A group of rows that most visits do not need — revoked
+agents, archived items, a long tail — sitting in a list the reader is already
+scanning. The group is *named* ("revoked") and *counted*, and the row says which
+way it moves.
+
+**When not to.**
+
+- **Paging** is `ListShowMore` (§ Paging): it adds the next page, only ever
+  opens, and its label is "Show N more". A disclosure row hides rows that are
+  already loaded.
+- **Technical details** are the `<details>` markup pattern (§ Technical details
+  disclosure), not this component.
+- **A menu's option group** stays a `menuitem` inside the menu (`FacetMenu`):
+  arrows reach it, and a menu is not a page list.
+
+**Why a button and not `<details>`.** `<details>` keeps the hidden rows in the
+DOM — so a screen reader and the tab order still walk them — and its label
+cannot change text by itself: `<summary>` has no state-driven text, so "Show 3
+revoked" would have to become "Hide 3 revoked" through CSS content or a second
+element. A `<button>` with `aria-expanded` and a region the component owns puts
+the rows in the DOM only when they are showing, and lets the label follow the
+state.
+
+**Anatomy.** A plain `<button type="button">`, reached by Tab, with the filter
+group row's treatment: a lucide `ChevronDown` at `h-3.5 w-3.5` (14 px, § 5 →
+Size), `-rotate-90` closed and upright open, `motion-safe:transition-transform`,
+a `min-h-11` touch target, and `listFocusRing`. The row renders **after** the
+visible rows and carries its own top hairline (`border-t
+border-[var(--v2-border)]`, the `divided` prop) in a page list. The group's rows
+render **below** it, in a region the component owns, and come in as `children` —
+a second `DetailList`, for example, because a `DetailList` is a `<dl>` and the
+button cannot sit inside one. The row stays mounted and does not move when it
+opens; only its text and chevron change.
+
+**Copy rule.** The label comes from `facetGroupToggleLabel` in
+`list-controls-copy` — the same function the filter menus and the phone sheet
+call — with `'collapsed'`, `'open'` or `'locked'`. The component holds no
+Show/Hide template of its own, and a test scans its source for one, so a copy
+cannot pass. The group's `label` is the page's own noun phrase ("revoked",
+"inactive agents") and is **not pluralised**: the count carries the number, so
+it reads the same at 1 and at 14.
+
+**Accessibility contract.**
+
+- `aria-expanded` follows the state; `aria-controls` names the region, which
+  **stays mounted and empty while closed** so the attribute always points at an
+  element. Only the rows are absent from the DOM.
+- The region is a plain element with an id from `useId` — no `role="region"`,
+  no landmark.
+- The locked state is a **state, not an action**: the group is open because it
+  holds the selected value and cannot be collapsed. The row reads "3 revoked"
+  (no verb), carries `aria-disabled="true"` and `aria-expanded="true"`, stays in
+  the Tab order, and clicking it is a no-op — `onOpenChange` is never called.
+  `aria-disabled`, never `disabled`: a native disabled button leaves the Tab
+  order.
+- At `count` 0 the component renders nothing at all — no row, no region.
+- `ref` is React 19 ref-as-prop and reaches the `<button>`, so a consumer can
+  move focus to the row (#5191 moves focus there after a revoke).
+
+**Who owns the open state.** The component owns it by default — closed, unless
+`defaultOpen`. A caller that derives the open state from something else passes
+`open` and `onOpenChange` and owns it instead; the two modes are never mixed.
+The phone filter sheet is the controlled caller: a group holding the selected
+value is open on every render, derived from the URL, so the sheet passes
+`open={group.open}`. The `/design-system` specimen's open instance is
+`defaultOpen` — interactive, so the page renders at rest for the pixel gate.
+
+**One button, not two.** The phone filter sheet's option-group toggle is this
+component (#5203): `SHEET_GROUP_TOGGLE_CLASSES` is gone, and the sheet's
+disclosure row and a page list's are the same code. The desktop filter menus are
+unchanged — their toggle is a `menuitem` inside a menu.
 
 ### Combobox ([#4640](https://github.com/d-hinders/Haven-AI/issues/4640))
 
@@ -4121,8 +4500,11 @@ pattern, and it leads with the answer:
    status badge), one line saying who, where and when ("Paid by Atlas from Main
    · <date>"), and, when the record needs one, a `NoticeRow` callout: needs
    attention (the shared stranded-funds sentence for a merchant retry rejected
-   after payment, otherwise "This payment needs your attention", and an "Open
-   agent" link when the row names its agent) or
+   after payment; for a payment the merchant took and whose call failed, the
+   sentence in `lib/merchant-call-failed-copy.ts`, which says the money is with
+   the merchant and never that it is in the agent's wallet (#5199); otherwise
+   "This payment needs your attention"; and an "Open agent" link when the row
+   names its agent) or
    an on-chain failure ("The transaction failed on-chain. Nothing left your
    account.").
 2. **Details** — a few plain-word rows per kind, never repeating the header:
@@ -4244,7 +4626,7 @@ The public website (epic [#3572](https://github.com/d-hinders/Haven-AI/issues/35
 
 - **No entrance animations on first paint.** Respect `prefers-reduced-motion`.
 - **Allowed:** hover transitions (≤200ms), toast enter/exit transitions, the pulsing brand dot in eyebrow pills and "live" indicators, hover lift on cards, the slow `v2-step-halo` on one active user-turn marker inside a dialog, and **`Milestone`** (#4702) — Peak's `check-pop` + `v2-bloom` on a first in your Haven life, Step's `check-pop` on a change you watch happen, and Live's 1600ms brand-soft row fade on a row that arrives while the page is open. Each plays once per event, and the first-paint ban below still holds for everything else.
-- **Allowed: the dashboard balance count-up, on entrance only** (#4704; owner decision 3 on #4701). The balance counts up the first time it appears after Haven opens in a tab, launches on a phone, or after signing out and back in. A reload, a return from another page, and any balance change while the page is open show the number straight away, and a balance that first loads as zero uses up the entrance, so funding later shows straight away too. "Has this tab had its entrance?" is the entry latch (`lib/entry-latch.ts`), per tab and per user in `sessionStorage`, one key per consumer; sign-out clears it. Reduced motion shows the final number from the first render. Accepted residual: switching back to an installed phone app usually does not reload it, so the count-up there seems to happen only sometimes.
+- **Allowed: the dashboard balance count-up, on entrance only** (#4704; owner decision 3 on #4701). The balance counts up the first time it appears after Haven opens in a tab, launches on a phone, or after signing out and back in. A reload, a return from another page, and any balance change while the page is open show the number straight away, and a balance that first loads as zero, or under half a cent (it needs four decimals and is shown at once, #5195), uses up the entrance, so funding later shows straight away too. "Has this tab had its entrance?" is the entry latch (`lib/entry-latch.ts`), per tab and per user in `sessionStorage`, one key per consumer; sign-out clears it. Reduced motion shows the final number from the first render. Accepted residual: switching back to an installed phone app usually does not reload it, so the count-up there seems to happen only sometimes.
 - **Allowed on the public site** (`components/marketing/site/**`, #3575): in-view animation loops **inside a product frame or mini card** — the home page's hero payment loop, the how-it-works cards (step 3's terminal printing its lines among them) and the accounting feed, each cycling the mockup's choreography only while its region is in view and the tab is visible, resetting to the section's settled state between cycles — the developers band's **402-session transcript** (#3684), its lines revealing one step at a time to the full transcript, on the same in-view-and-visible gate — and the enforcement receipt's **row-by-row assembly, replaying on each entry**. A public-site loop shows its settled state under `prefers-reduced-motion: reduce`, never shifts layout, never announces (no live region, no inserted or removed text; the animated frames are hidden from assistive technology — the two terminals, step 3's connector terminal and the developers transcript, stay real content: their reveals are opacity-only, so the full text is readable at every moment), and confirms with text and a check icon in the success colour — never a pill or a button.
 - **Banned everywhere:** staggered fade‑ups, page‑level animated blobs, shimmer on text, parallax, multiple step halos on one screen, a step halo outside a dialog, and entrance animation on first paint outside the allowances above — nothing animates on first paint above the fold except inside the hero product frame.
 
@@ -4299,7 +4681,7 @@ The two 18/22 sites are the clearest case in the set: they are the **same slot i
 - **NOT enforced, and not enforceable cheaply:** *which rung*. No gate can know that a chevron belongs at 12 rather than 14. That part is the table above — precedents keyed to the container, so a reviewer and an author can at least argue about the same thing. Saying this plainly is the point: the previous two attempts at this section died by pretending a judgement was a rule.
 - **The scale itself is closed.** "Half the container" tells you *which* of the six to use; it cannot mint a seventh. A 64 px medallion does not get a 32 px icon — it gets an edit to this table. That is deliberate, and it is the same posture as the one-file arrow allowlist below.
 
-**Why the gate scans elements, not lines.** A `<Icon>`'s `className` routinely sits two or three lines below the tag, and inside a template literal. A line-based `grep` for `<Icon.*h-\[13px\]` returns **zero** on `AgentPanel.tsx:212`, a real instance — which is exactly how an earlier line-regex census reported 110 sized sites against the true 120. `scanElements` walks brace depth to each element's real `>`. The test asserts both halves: that the gate sees the multiline case, *and* that the line-based form does not.
+**Why the gate scans elements, not lines.** A `<Icon>`'s `className` routinely sits two or three lines below the tag, and inside a template literal. A line-based `grep` for `<Icon.*h-4` returns **zero** on `agent-panel/AgentOrganizationTree.tsx:177`, a real instance: its `className` (`h-4 w-4` in a template literal) is on line 179. That is exactly how an earlier line-regex census reported 110 sized sites against the true 120. `scanElements` walks brace depth to each element's real `>`. The test asserts both halves: that the gate sees the multiline case, *and* that the line-based form does not.
 
 **Re-derive the distribution; do not cite a number from here.**
 
@@ -4612,6 +4994,7 @@ This system is enforced by automated gates (epic [#904](https://github.com/d-hin
 | **Visual regression** (every `e2e/**/*.visual.spec.ts`, #2318) | Unreviewed pixel drift in any shared primitive, and whole-screen drift on the routes that have a baseline | Blocking CI; Linux baselines. Scope is `frontend.md` §4's table, not this row — the job prints the baselines it compared into its own summary, and a screen absent from that list is not covered |
 | **Design-system coupling** (`npm run design:coupling:strict -w packages/frontend`) | A new `ui/`/`haven/` primitive missing from `/design-system` | **Blocking** on every PR (*Design-system coupling (strict)*, #1023); a sticky comment explains the finding |
 | **copy-lint** (`npm run lint:copy`) | Banned multi-word technical terms in user-facing copy | Blocking CI; shrink-only baseline |
+| **amount-format ratchet** (`npm run lint:amount-format`, #5195) | New hand-rolled amount formatting in `packages/frontend/src` (`formatUnits(`, `.toFixed(`, `toLocaleString(`, `Intl.NumberFormat`, fraction-digit options) instead of the shared formatters (`formatFiatDisplay`, `formatTokenAmount`, `budgetFigure`/`usedFigure`). A use that is not money, or an amount that must stay exact, carries `// amount-format: <reason of at least 20 characters>`. String slicing and float division are not seen | Blocking CI; shrink-only baseline |
 | **haven-design-reviewer** | Rendered-UX issues (visual weight, spacing rhythm, states, touch targets) reviewed from the screenshot evidence | Review pass; a `blocking`/`should-fix` finding pauses auto-merge (a `nit` does not, #2636), cleared by a clean re-review rather than a human ack (#1968) |
 
 Two rules are enforced by a **compiled-CSS guard** rather than by a line scanner,

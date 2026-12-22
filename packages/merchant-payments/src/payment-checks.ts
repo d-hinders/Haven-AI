@@ -519,12 +519,39 @@ export function parseBigIntField(value: string, field: string): bigint {
  * Review of #4851: refuse, before any chain read or CDP call, a window the
  * recovery search could not cover in full — see
  * `CDP_MAX_AUTHORIZATION_WINDOW_SECONDS`.
+ *
+ * #5131: the refusal names the field, the longest window accepted and what to
+ * do, in the shape #4989 gave the other refusals. It carries no `code`, so the
+ * proxy's answer stays `payment_invalid`. The message is unchanged: the demo
+ * merchant builds its body from the message and `reasonCode` only.
+ *
+ * #5132: the check is on the range the search will actually cover, not on the
+ * signed window. A merchant that bounds the search from its acceptance bound
+ * (`acceptanceBoundSeconds`, the reader's own option) searches from
+ * `validBefore - bound` when that is later than the signed `validAfter`, so a
+ * long signed window passes: the range is the bound plus the margin, well
+ * inside the cap. Without the option the range is the signed window, exactly
+ * as before — the demo merchant's rule.
  */
-export function assertCdpWindowSearchable(authorization: Pick<Eip3009Authorization, 'validAfter' | 'validBefore'>): void {
-  if (BigInt(authorization.validBefore) - BigInt(authorization.validAfter) > BigInt(CDP_MAX_AUTHORIZATION_WINDOW_SECONDS)) {
+export function assertCdpWindowSearchable(
+  authorization: Pick<Eip3009Authorization, 'validAfter' | 'validBefore'>,
+  opts: { acceptanceBoundSeconds?: bigint } = {},
+): void {
+  const validAfter = BigInt(authorization.validAfter)
+  const validBefore = BigInt(authorization.validBefore)
+  const boundedStart =
+    opts.acceptanceBoundSeconds !== undefined ? validBefore - opts.acceptanceBoundSeconds : validAfter
+  const searchStart = boundedStart > validAfter ? boundedStart : validAfter
+  if (validBefore - searchStart > BigInt(CDP_MAX_AUTHORIZATION_WINDOW_SECONDS)) {
     throw new PaymentError(
       `Payment authorization validity window is longer than ${CDP_MAX_AUTHORIZATION_WINDOW_SECONDS} s ` +
         '(validBefore - validAfter); sign it with a validAfter close to now.',
+      undefined,
+      {
+        field: 'payload.authorization.validAfter',
+        expected: CDP_MAX_AUTHORIZATION_WINDOW_SECONDS,
+        next: `Sign the authorization with a validAfter close to now, so validBefore - validAfter is at most ${CDP_MAX_AUTHORIZATION_WINDOW_SECONDS} s.`,
+      },
     )
   }
 }
@@ -607,6 +634,22 @@ export async function verifyAuthorization(
   } catch {
     valid = false
   }
-  if (!valid) throw new PaymentError('Invalid EIP-3009 signature')
+  if (!valid) {
+    // #5162: viem's top-level `verifyTypedData` recovers a signer from the
+    // signature and compares addresses; it makes no chain call, and its own
+    // docstring says it does not support contract accounts. A contract wallet
+    // signs through its contract (ERC-1271), so the recovery lands on the
+    // wallet's owner and never on the wallet. The refusal names that limit in
+    // words a buyer's agent can act on, instead of a bare "invalid signature".
+    throw new PaymentError(
+      'Invalid EIP-3009 signature: it does not recover to the payer address. ' +
+        'This merchant cannot verify a contract wallet (ERC-1271) signature; pay from an ordinary key.',
+      undefined,
+      {
+        field: 'payload.authorization.from',
+        next: 'Sign the authorization with the key that owns the paying address. A contract wallet (ERC-1271) cannot pay this merchant; pay from an ordinary key.',
+      },
+    )
+  }
   return { expired }
 }

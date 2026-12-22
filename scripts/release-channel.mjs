@@ -1,6 +1,7 @@
 /**
  * The npm dist-tag a release version publishes under — and the ONE place that
- * rule is written down on the JavaScript side (#2423, slice 3 of epic #2420).
+ * rule is written down on the JavaScript side (#2423, slice 3 of epic #2420;
+ * simplified by #5138).
  *
  * `.github/workflows/publish.yml` derives the `--tag` for `npm publish` from
  * the version with a shell `case`. `packages/sdk/src/connector-channel.ts`
@@ -20,33 +21,35 @@
  *
  *   | version                          | channel  |
  *   |----------------------------------|----------|
- *   | `0.1.34-alpha.0`                 | `alpha`  |
+ *   | `0.15.0-alpha.0`                 | `latest` |
  *   | `0.0.0-dev.202609021200.abc1234` | `dev`    |
- *   | `0.2.0`                          | `latest` |
+ *   | `0.16.0`                         | `latest` |
  *
- * Read as one sentence: a prerelease publishes under its own prerelease label,
- * a stable version publishes under `latest`. The `dev` snapshot channel of
- * #2421 needs no special case — `0.0.0-dev.<ts>.<sha>` already has `dev` as
- * its prerelease label, which is why that version shape was chosen.
+ * Read as one sentence: a dev-channel snapshot publishes under `dev`, and every
+ * production version — prerelease or stable — publishes under `latest`.
+ *
+ * #5138 removed the second production tag. Until then a prerelease published
+ * under its own label (`alpha`) and a second job moved `latest` onto it with a
+ * long-lived npm token, because OIDC authorises `npm publish` and nothing else.
+ * The two tags had pointed at the same version since #2536, so the second
+ * mutation bought nothing and cost a credential that npm revokes in January
+ * 2027. Publishing straight to `latest` needs no second mutation at all.
  */
 
 import { readFile } from 'node:fs/promises'
+import { looksLikeSnapshotVersion } from './release-snapshot-version.mjs'
 
 /**
  * The channel (npm dist-tag) `version` publishes under.
  *
  * Mirrors the shell in `publish.yml`:
- *   `tag="${version#*-}"; tag="${tag%%.*}"` for a prerelease, else `latest`.
+ *   `0.0.0-dev.*` → `dev`, everything else → `latest`.
  */
 export function channelForVersion(version) {
   if (typeof version !== 'string' || version === '') {
     throw new Error(`channelForVersion: expected a version string, got ${JSON.stringify(version)}`)
   }
-  const dash = version.indexOf('-')
-  if (dash === -1) return 'latest'
-  const afterDash = version.slice(dash + 1)
-  const dot = afterDash.indexOf('.')
-  return dot === -1 ? afterDash : afterDash.slice(0, dot)
+  return looksLikeSnapshotVersion(version) ? 'dev' : 'latest'
 }
 
 /** Where the build-time constant lives, and the literal that carries it. */

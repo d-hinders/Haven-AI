@@ -34,7 +34,7 @@ covers:
   - packages/sdk/src/x402.ts
   - packages/sdk/src/sweep.ts
   - packages/signer/src/core.ts
-last-verified: "2026-11-12"
+last-verified: "2026-12-15"
 ---
 
 # Haven — Identity & Key/Credential Custody

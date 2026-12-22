@@ -1,11 +1,12 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Plus } from 'lucide-react'
 import ConfirmDialog from '@/components/ConfirmDialog'
 import { Button } from '@/components/ui/Button'
 import { DetailList, type DetailListItem } from '@/components/ui/DetailList'
 import { InlineAlert } from '@/components/ui/InlineAlert'
+import { ListDisclosureRow } from '@/components/ui/ListDisclosureRow'
 import { Skeleton } from '@/components/ui/Skeleton'
 import { StatusBadge } from '@/components/ui/StatusBadge'
 import { useToast } from '@/components/ui/Toast'
@@ -30,9 +31,20 @@ const shortDate = (iso: string) =>
  * - **List**: a `DetailList` (trailing actions) — prefix, who created it and
  *   when, last used, a `Revoked` badge once revoked. The secret is never here:
  *   the API returns the prefix only.
+ * - **Active first, revoked folded away (#5191)**: the backend lists newest
+ *   first with revoked keys in place, so on an account with a few rotations the
+ *   revoked ones take half the list. The list is a **stable partition** of that
+ *   order — `filter` keeps the backend's order inside each group, so nothing is
+ *   re-sorted — with the active keys rendered and the revoked ones behind a
+ *   `ListDisclosureRow` ("Show 3 revoked" / "Hide 3 revoked", closed by
+ *   default; owner decision 2026-12-10, answer A). With no revoked keys the row
+ *   renders nothing; with only revoked keys the section says there is no active
+ *   key above the row.
  * - **Create**: `CreateSalesKeyDialog`, mounted only while open so closing
  *   drops the secret with it.
- * - **Revoke**: `ConfirmDialog`, then a toast and a re-read.
+ * - **Revoke**: `ConfirmDialog`, then a toast and a re-read. The revoked key
+ *   moves behind the disclosure, so focus follows it there once the re-read
+ *   shows it revoked.
  */
 export function SalesKeysSection() {
   const { keys, loading, failed, create, revoke } = useMerchantKeys()
@@ -43,6 +55,26 @@ export function SalesKeysSection() {
   const [revoking, setRevoking] = useState<SalesKey | null>(null)
   const [revokeBusy, setRevokeBusy] = useState(false)
   const [revokeError, setRevokeError] = useState<string | null>(null)
+  // #5191: the id of the key just revoked, while the re-read that moves it
+  // behind the disclosure is still in flight.
+  const [focusAfterRevoke, setFocusAfterRevoke] = useState<string | null>(null)
+  const disclosureRef = useRef<HTMLButtonElement>(null)
+
+  // A stable partition of the backend's order: `filter` preserves it inside
+  // each group, so each group stays newest first and nothing is re-sorted.
+  const activeKeys = keys.filter((key) => key.revoked_at === null)
+  const revokedKeys = keys.filter((key) => key.revoked_at !== null)
+
+  // #5191: focus moves to the disclosure once the re-read shows the revoked
+  // key there — the row does not exist before that, and focusing a row that is
+  // about to change its count would be a lie about where the key went.
+  useEffect(() => {
+    if (focusAfterRevoke === null) return
+    const landed = keys.some((key) => key.id === focusAfterRevoke && key.revoked_at !== null)
+    if (!landed) return
+    setFocusAfterRevoke(null)
+    disclosureRef.current?.focus()
+  }, [focusAfterRevoke, keys])
 
   // The list is the caller's own keys (the route lists by the session's user), so an
   // unknown user id (auth not read yet) reads as "you", never "someone else".
@@ -55,6 +87,7 @@ export function SalesKeysSection() {
     try {
       await revoke(revoking.id)
       toast.success('Key revoked.')
+      setFocusAfterRevoke(revoking.id)
       setRevoking(null)
     } catch (caught) {
       // The revoke may have committed before the answer was lost (#5038): that
@@ -68,9 +101,10 @@ export function SalesKeysSection() {
     }
   }
 
-  const items: DetailListItem[] = keys.map((key) => {
+  const rowFor = (key: SalesKey): DetailListItem => {
     const revoked = key.revoked_at !== null
     return {
+      id: key.id,
       label: salesKeyLabel(key.key_prefix),
       value: (
         <span className="flex flex-wrap items-center gap-2">
@@ -94,7 +128,7 @@ export function SalesKeysSection() {
         </Button>
       ),
     }
-  })
+  }
 
   return (
     <div id="sales-keys" data-testid="sales-keys-section">
@@ -128,7 +162,22 @@ export function SalesKeysSection() {
             No Sales keys yet. Your seller needs one to report what each payment was for.
           </p>
         ) : (
-          <DetailList items={items} />
+          <>
+            {activeKeys.length === 0 ? (
+              <p className="text-sm text-[var(--v2-ink-2)]">No active Sales key. Create one for your seller.</p>
+            ) : (
+              <DetailList items={activeKeys.map(rowFor)} />
+            )}
+            <ListDisclosureRow
+              ref={disclosureRef}
+              count={revokedKeys.length}
+              label="revoked"
+              divided={activeKeys.length > 0}
+              className={activeKeys.length === 0 ? 'mt-2' : ''}
+            >
+              <DetailList className="pt-3" items={revokedKeys.map(rowFor)} />
+            </ListDisclosureRow>
+          </>
         )}
       </div>
 

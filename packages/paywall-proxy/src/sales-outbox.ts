@@ -8,7 +8,7 @@
  * attempt, so a proxy that stops mid-delivery — between resends, or inside one —
  * loses nothing: the file is the durable record a restart replays. The record is
  * removed by key when Haven accepts it or refuses it for good (a 4xx other than
- * 429 and 425); a record whose first delivery round ended without an answer
+ * 401, 403 and 429); a record whose first delivery round ended without an answer
  * stays and waits for a replay.
  *
  * A record in its first delivery round is **held**: the reporter is delivering
@@ -17,7 +17,7 @@
  *
  * The file is rewritten whole (temp file, then rename) on every change, so a
  * crash leaves either the old file or the new one, never a half-written line. A
- * replay takes a snapshot of the records waiting, attempts each one, and then
+ * replay takes a snapshot of the records due, attempts each one, and then
  * removes only the snapshot's entries by id: a sale that settles while a replay
  * is running is appended and survives the merge. A crash mid-replay leaves every
  * entry in the file, so the next replay sends it again — Haven's ingest is
@@ -25,8 +25,21 @@
  *
  * The bound is 10,000 records (§12). When it is full the proxy keeps what it has
  * and logs `sales_outbox_full` for each record it cannot add; the merchant clears
- * the cause (§12). A record is replayed at most `SALES_OUTBOX_MAX_ATTEMPTS`
- * times, one minute apart, and then logged as `sales_outbox_gave_up` and dropped.
+ * the cause (§12).
+ *
+ * **The 24-hour window (#5128).** A record Haven does not accept or refuse for
+ * good — a 5xx, a timeout, a network failure, 425, 429, or a 401 or 403 from
+ * Haven's auth door — is replayed at growing intervals, capped at one hour, and
+ * dropped only after an attempt made by the running process finds it over 24
+ * hours old (`sales_outbox_gave_up`). With the deployment's 60 s base the waits
+ * are 1, 2, 4, 8, 16, 32, 60, 60 … minutes, so one record gets 29 replays in its
+ * 24 hours — under the 40-replay ceiling. A record loaded from the file at
+ * startup is due at once, whatever its age and `attempts`, so a proxy that was
+ * stopped for longer than 24 hours still sends what it had queued (#5032).
+ *
+ * A 401, 403 or 429 ends the pass: every remaining record would get the same
+ * answer, so they are not attempted and are not charged an attempt. A tick while
+ * a pass is running starts no second pass.
  *
  * No entry, log line or error from here carries the merchant key: the key is the
  * reporter's, and this module never sees it.
@@ -43,11 +56,23 @@ export const SALES_OUTBOX_MAX_RECORDS = 10_000
 export const SALES_OUTBOX_REPLAY_INTERVAL_MS = 60_000
 
 /**
- * How many times the outbox replays one record before it gives up on it. The
- * README states this number; the core reporter's own three resends happen before
- * a record ever reaches the outbox.
+ * §5 (#5128): an undelivered record is kept until it is 24 hours old, and
+ * dropped only after an attempt made by the running process finds it older.
  */
-export const SALES_OUTBOX_MAX_ATTEMPTS = 5
+export const SALES_OUTBOX_MAX_AGE_MS = 24 * 60 * 60 * 1000
+
+/** §5 (#5128): the wait between two replays of one record grows to this cap. */
+export const SALES_OUTBOX_MAX_REPLAY_WAIT_MS = 60 * 60 * 1000
+
+/**
+ * §5 (#5128): the statuses that keep a record. Haven's auth door answers 401
+ * (the key is missing, wrong or revoked, or the account is no longer a merchant
+ * account) and 403 (Sales is turned off for the account); the route answers 429
+ * (the 120-a-minute limit). None of them is a judgement on the record, so the
+ * record waits under the same 24-hour rule as a 5xx. Every other refusal
+ * removes it.
+ */
+export const SALES_OUTBOX_KEPT_STATUSES: ReadonlySet<number> = new Set([401, 403, 429])
 
 /** One record waiting in the outbox, as stored. */
 export interface SalesOutboxEntry {
@@ -56,9 +81,14 @@ export interface SalesOutboxEntry {
   /** The consumed-payment store's key for the payment, so an accepted replay can mark it reported. */
   key: string
   record: SaleRecord
-  /** Replays already made. */
+  /** Replays already made by the outbox; the first round's attempts are not counted. */
   attempts: number
   queued_at: string
+  /**
+   * When the next replay is due (#5128). Absent on a file written before the
+   * 24-hour window, and optional on read: a loaded entry is due at once anyway.
+   */
+  next_due_at?: string
   /** The last answer's status, or `null` when the last attempt got none. */
   last_status: number | null
   last_code: string | null
@@ -74,7 +104,6 @@ export interface SalesOutboxDeps {
   log: LogFn
   now?: () => Date
   maxRecords?: number
-  maxAttempts?: number
   replayIntervalMs?: number
 }
 
@@ -86,8 +115,8 @@ export interface SalesOutbox {
   queue(key: string, record: SaleRecord): Promise<void>
   /**
    * The first delivery round ended without an answer (a 5xx, a timeout, a
-   * network failure, 425, or 429): the record now waits for a replay. Never
-   * throws.
+   * network failure, 425, or a 401, 403 or 429): the record now waits for a
+   * replay. Never throws.
    */
   release(key: string, outcome: SaleReportOutcome): Promise<void>
   /**
@@ -95,7 +124,7 @@ export interface SalesOutbox {
    * restart sends it again. Never throws.
    */
   remove(key: string, reason: 'accepted' | 'refused'): Promise<void>
-  /** One pass over the records waiting for a replay. Never throws. */
+  /** One pass over the records due for a replay. Never throws. */
   replay(): Promise<void>
   /**
    * How many records are waiting for a replay. A record in its first delivery
@@ -151,23 +180,60 @@ function loadEntries(path: string, log: LogFn): SalesOutboxEntry[] {
   return entries
 }
 
+/**
+ * The wait after the `attempts`-th replay: the base interval doubled for each
+ * earlier replay, capped at one hour. With the deployment's 60 s base the waits
+ * are 1, 2, 4, 8, 16, 32, 60, 60 … minutes, so one record gets 29 replays in its
+ * 24 hours — under the 40-replay ceiling.
+ */
+function replayWaitMs(baseMs: number, attempts: number): number {
+  const exponent = Math.min(Math.max(attempts - 1, 0), 30)
+  return Math.min(baseMs * 2 ** exponent, SALES_OUTBOX_MAX_REPLAY_WAIT_MS)
+}
+
 export function openSalesOutbox(deps: SalesOutboxDeps): SalesOutbox {
   const { path, send, log } = deps
   const now = deps.now ?? (() => new Date())
   const maxRecords = deps.maxRecords ?? SALES_OUTBOX_MAX_RECORDS
-  const maxAttempts = deps.maxAttempts ?? SALES_OUTBOX_MAX_ATTEMPTS
   const replayIntervalMs = deps.replayIntervalMs ?? SALES_OUTBOX_REPLAY_INTERVAL_MS
 
   const entries = loadEntries(path, log)
+  // #5128: an entry without a usable `queued_at` is treated as queued when it
+  // was loaded — neither dropped at once nor kept for ever. The correction is
+  // in memory only: opening the outbox never writes the file, so `check` reads
+  // it without changing it.
+  const loadedAt = now().toISOString()
+  for (const entry of entries) {
+    if (Number.isNaN(Date.parse(entry.queued_at))) entry.queued_at = loadedAt
+  }
   if (entries.length > 0) log('sales_outbox_loaded', { depth: entries.length })
 
   // Keys whose first delivery round is running: a replay skips them. In memory
   // only, so a restart holds nothing and replays everything the file holds.
   const held = new Set<string>()
 
+  // #5128: entries this process has attempted. A loaded entry is due until it
+  // has been attempted once, whatever its `attempts` and `next_due_at`; after
+  // that the wait is the one its `attempts` gives, so the ramp does not restart.
+  const attemptedThisRun = new Set<string>()
+
   /** The records a replay may attempt: everything not in its first delivery round. */
   function waiting(): SalesOutboxEntry[] {
     return entries.filter((entry) => !held.has(entry.key))
+  }
+
+  function isDue(entry: SalesOutboxEntry, at: Date): boolean {
+    if (!attemptedThisRun.has(entry.id)) return true
+    if (entry.next_due_at === undefined) return true
+    const due = Date.parse(entry.next_due_at)
+    if (Number.isNaN(due)) return true
+    return at.getTime() >= due
+  }
+
+  /** The records a replay may attempt now: waiting, and due. */
+  function dueEntries(): SalesOutboxEntry[] {
+    const at = now()
+    return entries.filter((entry) => !held.has(entry.key) && isDue(entry, at))
   }
 
   // Every change to `entries` and the file runs one at a time, in call order.
@@ -189,6 +255,9 @@ export function openSalesOutbox(deps: SalesOutboxDeps): SalesOutbox {
   }
 
   let timer: ReturnType<typeof setInterval> | undefined
+  // #5128: a pass over many due records can outlast the 60 s tick during an
+  // outage, so a tick while a pass is running starts no second pass.
+  let passInFlight = false
 
   const outbox: SalesOutbox = {
     async queue(key, record) {
@@ -286,12 +355,20 @@ export function openSalesOutbox(deps: SalesOutboxDeps): SalesOutbox {
     },
 
     async replay() {
+      if (passInFlight) return
+      passInFlight = true
       try {
-        const snapshot = await serial(() => waiting())
+        const snapshot = await serial(() => dueEntries())
         if (snapshot.length === 0) return
-        const survivors: SalesOutboxEntry[] = []
-        for (const entry of snapshot) {
+        // What this pass keeps, by id; anything it removes is left out.
+        const kept = new Map<string, SalesOutboxEntry>()
+        const removed = new Set<string>()
+        let attempted = 0
+        for (let index = 0; index < snapshot.length; index += 1) {
+          const entry = snapshot[index]!
           const outcome = await send(entry.record, entry.key)
+          attemptedThisRun.add(entry.id)
+          attempted += 1
           if (outcome.outcome === 'accepted') {
             log('sales_outbox_accepted', {
               tx_hash: entry.record.tx_hash,
@@ -299,9 +376,10 @@ export function openSalesOutbox(deps: SalesOutboxDeps): SalesOutbox {
               status: outcome.status,
               attempts: entry.attempts + 1,
             })
+            removed.add(entry.id)
             continue
           }
-          if (outcome.outcome === 'refused' && outcome.status !== 429) {
+          if (outcome.outcome === 'refused' && !SALES_OUTBOX_KEPT_STATUSES.has(outcome.status)) {
             log('sales_outbox_refused', {
               tx_hash: entry.record.tx_hash,
               merchant_reference: entry.record.merchant_reference,
@@ -309,10 +387,16 @@ export function openSalesOutbox(deps: SalesOutboxDeps): SalesOutbox {
               code: outcome.code,
               attempts: entry.attempts + 1,
             })
+            removed.add(entry.id)
             continue
           }
+          // Kept: a 5xx, a timeout, a network failure or 425 (`gave_up`), or a
+          // 401, 403 or 429. The record is dropped only once an attempt made by
+          // this process finds it over 24 hours old.
           const attempts = entry.attempts + 1
-          if (attempts >= maxAttempts) {
+          const at = now()
+          const ageMs = at.getTime() - Date.parse(entry.queued_at)
+          if (ageMs > SALES_OUTBOX_MAX_AGE_MS) {
             log('sales_outbox_gave_up', {
               tx_hash: entry.record.tx_hash,
               merchant_reference: entry.record.merchant_reference,
@@ -320,30 +404,57 @@ export function openSalesOutbox(deps: SalesOutboxDeps): SalesOutbox {
               code: outcome.code ?? null,
               attempts,
             })
-            continue
+            removed.add(entry.id)
+          } else {
+            kept.set(entry.id, {
+              ...entry,
+              attempts,
+              next_due_at: new Date(at.getTime() + replayWaitMs(replayIntervalMs, attempts)).toISOString(),
+              last_status: outcome.status ?? null,
+              last_code: outcome.code ?? null,
+            })
+            if (outcome.outcome === 'refused') {
+              log('sales_outbox_kept', {
+                tx_hash: entry.record.tx_hash,
+                merchant_reference: entry.record.merchant_reference,
+                status: outcome.status,
+                code: outcome.code,
+                attempts,
+              })
+            }
           }
-          survivors.push({
-            ...entry,
-            attempts,
-            last_status: outcome.status ?? null,
-            last_code: outcome.code ?? null,
-          })
+          if (outcome.outcome === 'refused') {
+            // #5128: a 401, 403 or 429 ends the pass — every remaining record
+            // would get the same answer, so they are not attempted and are not
+            // charged an attempt.
+            for (let rest = index + 1; rest < snapshot.length; rest += 1) {
+              kept.set(snapshot[rest]!.id, snapshot[rest]!)
+            }
+            break
+          }
         }
         await serial(() => {
           // Remove exactly what this pass attempted; keep anything added while it ran.
-          const attempted = new Set(snapshot.map((entry) => entry.id))
-          const added = entries.filter((entry) => !attempted.has(entry.id))
+          const attemptedIds = new Set(snapshot.map((entry) => entry.id))
+          const added = entries.filter((entry) => !attemptedIds.has(entry.id))
+          const survivors: SalesOutboxEntry[] = []
+          for (const entry of snapshot) {
+            if (removed.has(entry.id)) continue
+            survivors.push(kept.get(entry.id) ?? entry)
+          }
           entries.length = 0
           entries.push(...survivors, ...added)
           persist()
           log('sales_outbox_replayed', {
-            attempted: snapshot.length,
+            attempted,
             kept: survivors.length,
             depth: waiting().length,
           })
         })
       } catch (err) {
         log('sales_outbox_replay_failed', { error: err instanceof Error ? err.name : 'UnknownError' })
+      } finally {
+        passInFlight = false
       }
     },
 

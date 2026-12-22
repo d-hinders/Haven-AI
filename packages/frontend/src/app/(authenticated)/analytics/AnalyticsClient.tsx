@@ -580,7 +580,7 @@ export default function AnalyticsClient() {
             {activeView === 'spending' ? (
               <FacetMenu facet={agentFacet} value={agentId !== null ? [agentId] : []} onChange={changeAgent} />
             ) : (
-              <Button variant="ghost" size="sm" href="/sales">
+              <Button variant="ghost" size="sm" href="/sales?tab=products">
                 View in Sales
               </Button>
             )}

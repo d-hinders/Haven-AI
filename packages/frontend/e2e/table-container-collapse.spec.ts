@@ -17,11 +17,12 @@
  *    (The sticky-`thead` leg is not carried over: no `Table` consumer pins its
  *    head any more.)
  *
- *    The `md` stage's Sales consumer (#4960) is read too: By payer's "Last
- *    paid" column reveals at a 718px container, and while it is collapsed the
- *    same time rides under the payer's name (`tableHideFromClass`), so no
- *    width shows it twice or not at all. The visual gate captures 1280 and
- *    390 only, where the table is either wide or replaced by the row list.
+ *    The `md` stage's Sales consumer (#4960) is read too, on the Sales Payers
+ *    tab (`/sales?tab=payers`, #5137): By payer's "Last paid" column reveals
+ *    at a 718px container, and while it is collapsed the same time rides
+ *    under the payer's name (`tableHideFromClass`), so no width shows it
+ *    twice or not at all. The visual gate captures 1280 and 390 only, where
+ *    the table is either wide or replaced by the row list.
  *
  * 2. `/transactions` ledger rows survive a starved container. A ledger row
  *    lays out on the VIEWPORT breakpoint (`sm:` two-column grid), so a narrow
@@ -234,14 +235,14 @@ async function setByPayerContainerWidth(page: Page, px: number) {
   await page.waitForTimeout(250)
 }
 
-test('/sales By payer: Last paid follows the md CONTAINER stage, and rides under the name while collapsed', async ({ page }) => {
+test('/sales?tab=payers By payer: Last paid follows the md CONTAINER stage, and rides under the name while collapsed', async ({ page }) => {
   test.slow()
   await mockHavenApi(page)
   await seedAuthenticatedSession(page)
   await page.clock.setFixedTime(SALES_FROZEN_NOW)
   await serveSales(page, 'overview')
   await page.setViewportSize({ width: 1600, height: 900 })
-  await page.goto('/sales')
+  await page.goto('/sales?tab=payers')
   await expect(page.getByTestId('sales-by-payer')).toBeVisible({ timeout: 60_000 })
 
   // 718px: the `md` stage — the column shows, in header and body, and the

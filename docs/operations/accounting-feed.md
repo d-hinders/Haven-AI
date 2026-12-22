@@ -40,7 +40,7 @@ covers:
   - packages/frontend/src/components/accounting/ConnectionRow.tsx
   - packages/frontend/src/components/accounting/ConnectionSettings.tsx
   - packages/frontend/src/components/accounting/BackfillDialog.tsx
-last-verified: "2026-11-17"
+last-verified: "2026-11-30"
 ---
 
 # Accounting feed — operations runbook

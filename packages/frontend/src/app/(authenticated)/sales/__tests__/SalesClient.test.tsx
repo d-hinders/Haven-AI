@@ -1,7 +1,7 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 /**
  * The Sales page (#4900, epic #4885).
@@ -9,7 +9,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
  * The reads are mocked at `api.get` and everything above it is real — the
  * hooks, the paging, the formatters, the ledger row — so one fixture can prove
  * the claim the issue makes: the tiles, the breakdowns and the rows describe
- * the SAME period and agree with each other. The shell's merchant-services
+ * the SAME period and agree with each other. Since #5137 the breakdowns live
+ * on their own tabs (what sold in the one Products table since #5188, By payer
+ * on Payers), so a test
+ * that compares them with the Overview opens each tab in turn (`openTab`) on
+ * the same fixture. The shell's merchant-services
  * setting is the one context the page may read; it is mocked as the shell
  * would hand it over.
  */
@@ -57,6 +61,7 @@ vi.mock('@/components/ReceiveDialog', () => ({
 }))
 
 import SalesClient from '../SalesClient'
+import { BY_PAYER_DESCRIPTION } from '@/components/sales/SalesPayersTab'
 import { LocaleProvider } from '@/context/LocaleContext'
 import { ToastProvider } from '@/components/ui/Toast'
 import { previousSalesRange, productFacetValue, salesDayRange, SALES_PAGE_SIZE } from '@/lib/sales'
@@ -182,9 +187,23 @@ const NO_KIT = {
   products: [],
 }
 
+/** A catalogue with one listed product (chat), for the Products table beside a real list. */
+const KIT = {
+  ...NO_KIT,
+  deployment_url: 'https://inference.example.com',
+  last_read_status: 'ok',
+  last_read_at: '2026-11-17T12:00:00.000Z',
+  document_network: 'eip155:8453',
+  products: [
+    { product_id: 'chat', name: 'Chat completion', description: null, route: 'POST /v1/chat', model: null, price_atomic: '18000', network: 'eip155:8453', output_token_cap: null, offered: true, removed_at: null },
+  ],
+}
+
 interface Scenario {
   catalogue?: unknown
   everPaid?: boolean
+  /** #5187: the whole-history probe itself fails, or never answers. */
+  ever?: 'fails' | 'pending'
   summary?: unknown
   previous?: unknown
   pages?: Array<{ payments: unknown[]; next_cursor: string | null; total?: number }>
@@ -205,7 +224,7 @@ const FILTER_KEYS = ['kind', 'product_id', 'payer', 'q']
 const isFiltered = (url: URL) => FILTER_KEYS.some((k) => url.searchParams.has(k))
 
 /** Serve the reads: the whole-history probe, the two summaries and the pages. */
-function serve({ everPaid = true, summary = SUMMARY, previous = PREVIOUS_SUMMARY, pages, catalogue = NO_KIT, filtered }: Scenario = {}) {
+function serve({ everPaid = true, ever, summary = SUMMARY, previous = PREVIOUS_SUMMARY, pages, catalogue = NO_KIT, filtered }: Scenario = {}) {
   const today = salesDayRange({ preset: '30d' })
   const prior = previousSalesRange(today)
   const queue = pages ?? [{ payments: PAYMENTS, next_cursor: null }]
@@ -225,6 +244,8 @@ function serve({ everPaid = true, summary = SUMMARY, previous = PREVIOUS_SUMMARY
     }
     if (url.pathname === '/merchant-sales/payments') {
       if (!url.searchParams.has('from')) {
+        if (ever === 'fails') throw new Error('probe failed')
+        if (ever === 'pending') return new Promise(() => {})
         return { payments: everPaid ? [PAYMENTS[0]] : [], next_cursor: null, total: everPaid ? 1 : 0 }
       }
       if (filtered && isFiltered(url)) {
@@ -259,7 +280,50 @@ async function renderPage() {
   await screen.findByTestId('sales-page')
 }
 
+/**
+ * Opens another tab of the same page on the same fixture: the tab is the URL's
+ * `?tab=`, every other parameter (period, filters) is kept as a tab switch
+ * keeps it, and the page mounts afresh as a reload would.
+ */
+async function openTab(tab: 'overview' | 'products' | 'payers' | 'setup') {
+  cleanup()
+  const url = new URL(window.location.href)
+  if (tab === 'overview') url.searchParams.delete('tab')
+  else url.searchParams.set('tab', tab)
+  window.history.replaceState(null, '', `${url.pathname}${url.search}`)
+  await renderPage()
+}
+
+/**
+ * The file's one "now" (#5222). The fixtures above are fixed calendar days
+ * (16 and 17 November 2026) and the page reads its period from the clock: the
+ * default is the last 30 UTC days, and the by-day chart draws only the days of
+ * that range. Read from the real clock, 16 November left the window on
+ * 2026-12-16 (one test red) and 17 November on 2026-12-17 (five red): red on a
+ * date, not on a change. NOW is noon UTC on the day after the last fixture
+ * day, so both fixture days are inside the window.
+ */
+const NOW = new Date('2026-11-18T12:00:00.000Z')
+
+/** Only `Date` is faked: real timers keep `waitFor` and `userEvent` as they were. */
+function pinClock() {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(NOW)
+}
+
+/**
+ * For a test that advances timers: every timer faked, starting at the same
+ * NOW. The Date-only pin is removed first, because `vi.useFakeTimers` does
+ * nothing while fake timers are already installed, and the test would then
+ * advance timers that were never faked.
+ */
+function fakeEveryTimer() {
+  vi.useRealTimers()
+  vi.useFakeTimers({ shouldAdvanceTime: true, now: NOW })
+}
+
 beforeEach(() => {
+  pinClock()
   mockGet.mockReset()
   mockDelete.mockReset()
   mockReplace.mockReset()
@@ -267,6 +331,12 @@ beforeEach(() => {
   mockCurrency.mockReturnValue('USD')
   mockMerchantServices.mockReset().mockReturnValue(setting('ready', true))
   window.history.replaceState(null, '', '/sales')
+})
+
+// A test that installs its own fake timers ends with `vi.useRealTimers()`;
+// this covers the rest, so the shared setup's `afterEach` reads a real clock.
+afterEach(() => {
+  vi.useRealTimers()
 })
 
 describe('the gate', () => {
@@ -364,6 +434,10 @@ describe('the Overview, from one fixture', () => {
 
   it('shows tiles that agree with the breakdowns and the list', async () => {
     serve()
+    // #5187: the list states its Revenue only under a filter (unfiltered, the
+    // Revenue tile already says it), so this pin reads it with one facet on.
+    // `serve` answers a filtered read with the same fixture.
+    window.history.replaceState(null, '', '/sales?recorded=sale')
     await renderPage()
     const tiles = await screen.findByTestId('sales-tiles')
     expect(within(tiles).getByTestId('stat-tile-revenue').textContent).toContain('$2.14')
@@ -375,26 +449,48 @@ describe('the Overview, from one fixture', () => {
     expect(within(tiles).getByTestId('stat-tile-average-sale').textContent).toContain('per payment')
     expect(within(tiles).getByTestId('stat-tile-without-a-product').textContent).toContain('1')
 
-    // By product: the lines add up to the Revenue tile ($0.84 + $0.30 + $1.00).
-    const byProduct = screen.getByTestId('sales-by-product')
+    // The list: its summary line is the SAME count and revenue as the tiles
+    // (3 sales + 1 no product + 1 own move listed; revenue never includes the move).
+    const summaryLine = await screen.findByTestId('sales-payments-summary')
+    expect((await screen.findByTestId('list-toolbar-count')).textContent).toContain('5 of 5 payments')
+    expect(summaryLine.textContent).toContain('Revenue $2.14')
+    expect(screen.getAllByTestId('sales-ledger')[0].textContent).toContain('Chat completion')
+
+    // What sold, in the Products table (#5188): the lines add up to the Revenue tile ($0.84 + $0.30 + $1.00).
+    await openTab('products')
+    const byProduct = await screen.findByTestId('sales-products-table')
     for (const text of ['Chat completion', 'Embeddings', 'No product', '$0.84', '$0.30', '$1.00']) {
       expect(within(byProduct).getAllByText(text).length).toBeGreaterThan(0)
     }
     // The No product line counts payments, not sales.
     expect(byProduct.textContent).toContain('1 payment')
     expect(byProduct.textContent).not.toMatch(/No product[^$]*1 sale/)
-    // By payer: the lines add up to it too ($1.14 + $0.70 + $0.30).
-    const byPayer = screen.getByTestId('sales-by-payer')
+    // By payer, on the Payers tab (#5137): the lines add up to it too ($1.14 + $0.70 + $0.30).
+    await openTab('payers')
+    const byPayer = await screen.findByTestId('sales-by-payer')
     for (const text of ['$1.14', '$0.70', '$0.30']) {
       expect(within(byPayer).getAllByText(text).length).toBeGreaterThan(0)
     }
+  })
 
-    // The list: its summary line is the SAME count and revenue as the tiles
-    // (3 sales + 1 no product + 1 own move listed; revenue never includes the move).
-    const summaryLine = await screen.findByTestId('sales-payments-summary')
-    expect((await screen.findByTestId('list-toolbar-count')).textContent).toContain('5 payments')
-    expect(summaryLine.textContent).toContain('Revenue $2.14')
-    expect(screen.getAllByTestId('sales-ledger')[0].textContent).toContain('Chat completion')
+  it('shows the tiles, By day and the payments list, and neither breakdown (#5137)', async () => {
+    serve()
+    await renderPage()
+    const overview = await screen.findByTestId('sales-overview')
+    await screen.findAllByTestId('sales-ledger')
+    expect(within(overview).getByTestId('sales-tiles')).toBeTruthy()
+    expect(within(overview).getByTestId('sales-by-day')).toBeTruthy()
+    expect(within(overview).getByTestId('sales-payments')).toBeTruthy()
+    // Neither breakdown is on the Overview: the Products table and the Payers card belong to their tabs.
+    expect(screen.queryByTestId('sales-products-tab')).toBeNull()
+    expect(screen.queryByTestId('sales-products-table')).toBeNull()
+    expect(screen.queryByTestId('sales-by-payer')).toBeNull()
+    expect(screen.queryByText('By product')).toBeNull()
+    expect(screen.queryByText('By payer')).toBeNull()
+    // The list follows the chart directly.
+    const chart = screen.getByTestId('sales-by-day')
+    const list = screen.getByTestId('sales-payments')
+    expect(chart.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
   it('compares revenue with the period before, in the tile', async () => {
@@ -441,10 +537,11 @@ describe('the Overview, from one fixture', () => {
     for (const label of ['Product', 'Payer', 'Recorded']) {
       expect(within(facets).getByRole('button', { name: new RegExp(label) })).toBeTruthy()
     }
-    const byPayer = screen.getByTestId('sales-by-payer')
+    expect(screen.queryByText('Price')).toBeNull()
+    await openTab('payers')
+    const byPayer = await screen.findByTestId('sales-by-payer')
     expect(within(byPayer).getAllByText('Last paid').length).toBeGreaterThan(0)
     expect(within(byPayer).getAllByTestId('breakdown-last-paid-cell')).toHaveLength(SUMMARY.by_payer.length)
-    expect(screen.queryByText('Price')).toBeNull()
   })
 
   it('shows the tiles, the other lines and the footer link to Transactions', async () => {
@@ -457,12 +554,15 @@ describe('the Overview, from one fixture', () => {
       },
     })
     await renderPage()
-    const byProduct = await screen.findByTestId('sales-by-product')
+    await screen.findByTestId('sales-tiles')
+    expect((await screen.findByRole('link', { name: 'Transactions' })).getAttribute('href')).toBe('/transactions')
+    await openTab('products')
+    const byProduct = await screen.findByTestId('sales-products-table')
     expect(within(byProduct).getAllByText('Other').length).toBeGreaterThan(0)
-    const byPayer = screen.getByTestId('sales-by-payer')
+    await openTab('payers')
+    const byPayer = await screen.findByTestId('sales-by-payer')
     expect(within(byPayer).getAllByText('Other payers').length).toBeGreaterThan(0)
     expect(within(byPayer).getAllByText('Several payers').length).toBeGreaterThan(0)
-    expect(screen.getByRole('link', { name: 'Transactions' }).getAttribute('href')).toBe('/transactions')
   })
 })
 
@@ -476,17 +576,16 @@ describe('the display currency (#4963)', () => {
       // A different rate on the payments page: the rows must still use the summary's.
       pages: [{ payments: PAYMENTS, next_cursor: null, usdc_rates: PAGE_RATES } as never],
     })
+    // #5187: the list states its Revenue only under a filter (unfiltered, the
+    // Revenue tile already says it), so this pin reads it with one facet on.
+    // `serve` answers a filtered read with the same fixture.
+    window.history.replaceState(null, '', '/sales?recorded=sale')
     await renderPage()
     const tiles = await screen.findByTestId('sales-tiles')
     const fmt = (v: number) => new Intl.NumberFormat('sv-SE', { style: 'currency', currency: 'SEK' }).format(v)
     expect(within(tiles).getByTestId('stat-tile-revenue').textContent).toContain(`≈${fmt(21.4)}`)
     expect(within(tiles).getByTestId('stat-tile-average-sale').textContent).toContain(`≈${fmt(5.35)}`)
     expect(within(tiles).getByTestId('stat-tile-revenue').textContent).not.toContain('USDC')
-
-    const byProduct = screen.getByTestId('sales-by-product')
-    expect(byProduct.textContent).toContain(fmt(8.4))
-    expect(byProduct.textContent).not.toContain('≈')
-    expect(screen.getByTestId('sales-by-payer').textContent).not.toContain('≈')
 
     // Rows: 0.42 USDC * 10 (the summary's rate), not * 99 (the page's).
     const ledger = screen.getAllByTestId('sales-ledger')[0]
@@ -497,6 +596,16 @@ describe('the display currency (#4963)', () => {
     expect(screen.getByTestId('sales-payments-summary').textContent).toContain(`Revenue ≈${fmt(21.4)}`)
     // The delta chip uses the figure's decimal comma, not "+100.0%".
     expect(within(tiles).getByTestId('stat-tile-revenue').textContent).toContain('+100,0')
+
+    // The breakdowns on their own tabs (#5137) read the same rate, unmarked.
+    await openTab('products')
+    const byProduct = await screen.findByTestId('sales-products-table')
+    expect(byProduct.textContent).toContain(fmt(8.4))
+    expect(byProduct.textContent).not.toContain('≈')
+    await openTab('payers')
+    const byPayer = await screen.findByTestId('sales-by-payer')
+    expect(byPayer.textContent).toContain(fmt(11.4))
+    expect(byPayer.textContent).not.toContain('≈')
   })
 
   it('strikes the chart axis in SEK at the summary rate, matching its values (#4963 review)', async () => {
@@ -544,8 +653,11 @@ describe('the display currency (#4963)', () => {
     serve({ summary: withRates({ usd: 0.9998, eur: 0.92, sek: null }) })
     await renderPage()
     const tiles = await screen.findByTestId('sales-tiles')
-    expect(within(tiles).getByTestId('stat-tile-revenue').textContent).toContain('2.14 USDC')
+    // #5105: in USDC mode the unit sits in the tile's unit slot, its own element.
+    expect(within(tiles).getByTestId('stat-tile-revenue').textContent).toMatch(/2\.14\s*USDC/)
     expect(within(tiles).getByTestId('stat-tile-revenue').textContent).not.toContain('≈')
+    // The unit is the tile's unit span, not part of the value text.
+    expect(within(within(tiles).getByTestId('stat-tile-revenue')).getByText('USDC', { selector: 'span' })).toBeTruthy()
   })
 
   it('reads in USDC when the whole rate read failed (null) or the field is missing (older backend)', async () => {
@@ -554,7 +666,8 @@ describe('the display currency (#4963)', () => {
       serve({ summary })
       const view = render(<SalesClient />)
       const tiles = await screen.findByTestId('sales-tiles')
-      expect(within(tiles).getByTestId('stat-tile-revenue').textContent).toContain('2.14 USDC')
+      // #5105: in USDC mode the unit sits in the tile's unit slot, its own element.
+      expect(within(tiles).getByTestId('stat-tile-revenue').textContent).toMatch(/2\.14\s*USDC/)
       view.unmount()
     }
   })
@@ -564,24 +677,296 @@ describe('payers', () => {
   it('names contacts and own agents, and reads every other payer as Wallet with a short address', async () => {
     serve()
     await renderPage()
+    const ledger = await screen.findAllByTestId('sales-ledger')
+    expect(ledger[0].textContent).toContain('Lumen Research')
+    expect(ledger[0].textContent).toContain('Wallet · 0x8f3a…21c0')
+    expect(ledger[0].textContent).toContain('Wallet · 0x5c1d…a7f2')
+    await openTab('payers')
     const byPayer = await screen.findByTestId('sales-by-payer')
     expect(within(byPayer).getAllByText('Lumen Research').length).toBeGreaterThan(0)
     // Both wallets (one of them another Haven user's agent) read identically.
     expect(within(byPayer).getAllByText('Wallet')).toHaveLength(4) // 2 payers x (table + phone list)
     expect(within(byPayer).getAllByText('0x8f3a…21c0').length).toBeGreaterThan(0)
     expect(within(byPayer).getAllByText('0x5c1d…a7f2').length).toBeGreaterThan(0)
-    const ledger = await screen.findAllByTestId('sales-ledger')
-    expect(ledger[0].textContent).toContain('Lumen Research')
-    expect(ledger[0].textContent).toContain('Wallet · 0x8f3a…21c0')
-    expect(ledger[0].textContent).toContain('Wallet · 0x5c1d…a7f2')
+  })
+
+  it('says, in one sentence, that one buyer can appear as more than one wallet (#5088), without naming Haven', async () => {
+    serve()
+    await openTab('payers')
+    const byPayer = await screen.findByTestId('sales-by-payer')
+    const sentence = 'A payer is the address the money came from, so one buyer can appear as more than one wallet.'
+    expect(BY_PAYER_DESCRIPTION).toBe(
+      `Who paid. ${sentence} Only your contacts and your own agents and accounts are named.`,
+    )
+    expect(byPayer.textContent).toContain(sentence)
+  })
+
+  it('the Revenue tile and the Payments summary show a sum’s sub-cent part (#5088): 0.0135 is $0.0135', async () => {
+    serve({
+      summary: {
+        ...SUMMARY,
+        revenue_raw: '13500',
+        revenue_in_account_raw: '3500',
+        received_in_stripe: { count: 1, amount_raw: '10000' },
+      },
+    })
+    // #5187: the list states its Revenue only under a filter (unfiltered, the
+    // Revenue tile already says it), so this pin reads it with one facet on.
+    // `serve` answers a filtered read with the same fixture.
+    window.history.replaceState(null, '', '/sales?recorded=sale')
+    await renderPage()
+    const tiles = await screen.findByTestId('sales-tiles')
+    expect(within(tiles).getByText('$0.0135')).toBeTruthy()
+    expect(within(tiles).getByText('$0.0035 in Haven · $0.01 in Stripe')).toBeTruthy()
+    const summaryLine = await screen.findByTestId('sales-payments-summary')
+    expect(summaryLine.textContent).toBe('Revenue $0.0135 ($0.0035 in Haven · $0.01 in Stripe)')
+  })
+
+  it("shows a payer row's sub-cent part (#5088): 0.011 is $0.0110, 0.0025 stays $0.0025", async () => {
+    serve({
+      summary: {
+        ...SUMMARY,
+        by_payer: [
+          { payer: { address: '0x02cA3aD5D6DCd8A83261db0052Cd1BBCF6b371FD', kind: 'wallet', name: null }, payments: 2, amount_raw: '11000', last_paid_at: '2026-11-17T10:00:00.000Z' },
+          { payer: { address: '0x98ffBf30459a98FD80fAce18f519967769641F76', kind: 'wallet', name: null }, payments: 1, amount_raw: '2500', last_paid_at: '2026-11-17T09:00:00.000Z' },
+        ],
+      },
+    })
+    await openTab('payers')
+    const byPayer = await screen.findByTestId('sales-by-payer')
+    expect(within(byPayer).getAllByText('$0.0110').length).toBeGreaterThan(0)
+    expect(within(byPayer).getAllByText('$0.0025').length).toBeGreaterThan(0)
+  })
+
+  it('every other revenue sum shows its sub-cent part too (#5088): product, Other, no product, Other payers, Several payers, the chart', async () => {
+    serve({
+      summary: {
+        ...SUMMARY,
+        revenue_raw: '13500',
+        revenue_in_account_raw: '13500',
+        by_product: [{ product_id: 'chat', label: 'Chat completion', sales: 2, amount_raw: '6100' }],
+        by_product_other: { products: 2, sales: 2, amount_raw: '7200' },
+        without_product: { count: 1, amount_raw: '16500' },
+        by_payer_other: { payers: 2, payments: 2, amount_raw: '6300' },
+        unattributed: { payments: 1, amount_raw: '7400' },
+      },
+    })
+    await renderPage()
+    const chart = (await screen.findAllByRole('img', { name: /Revenue over 30 days/ }))[0]
+    expect(chart.getAttribute('aria-label')).toContain('$0.0135 from')
+    await openTab('products')
+    const byProduct = await screen.findByTestId('sales-products-table')
+    for (const figure of ['$0.0061', '$0.0072', '$0.0165']) expect(byProduct.textContent).toContain(figure)
+    await openTab('payers')
+    const byPayer = await screen.findByTestId('sales-by-payer')
+    for (const figure of ['$0.0063', '$0.0074']) expect(byPayer.textContent).toContain(figure)
   })
 
   it('never says a payer uses Haven', async () => {
     serve()
     await renderPage()
-    await screen.findByTestId('sales-by-payer')
     await screen.findAllByTestId('sales-ledger')
     expect(screen.getByTestId('sales-page').textContent).not.toMatch(/haven (agent|user)|uses haven|haven wallet/i)
+    await openTab('payers')
+    await screen.findByTestId('sales-by-payer')
+    expect(screen.getByTestId('sales-page').textContent).not.toMatch(/haven (agent|user)|uses haven|haven wallet/i)
+  })
+})
+
+describe('the Payers tab (#5137)', () => {
+  const QUIET = { ...SUMMARY, sales: 0, without_product: zero, own_moves: zero, revenue_raw: '0', by_product: [], by_payer: [], by_day: [] }
+
+  it('shows a skeleton under the card header while the period loads', async () => {
+    serve()
+    const answer = mockGet.getMockImplementation()!
+    let release: () => void = () => {}
+    mockGet.mockImplementation(async (path: string) => {
+      if (path.startsWith('/merchant-sales/summary')) await new Promise<void>((resolve) => (release = resolve))
+      return answer(path)
+    })
+    await openTab('payers')
+    expect(await screen.findByRole('status', { name: 'Loading payers' })).toBeTruthy()
+    expect(screen.queryByTestId('sales-by-payer')).toBeNull()
+    await act(async () => release())
+    expect(await screen.findByTestId('sales-by-payer')).toBeTruthy()
+    expect(screen.queryByRole('status', { name: 'Loading payers' })).toBeNull()
+  })
+
+  it('says the payers could not load, with a retry that reads again', async () => {
+    serve()
+    const answer = mockGet.getMockImplementation()!
+    let down = true
+    mockGet.mockImplementation(async (path: string) => {
+      if (down && path.startsWith('/merchant-sales/summary')) throw new Error('down')
+      return answer(path)
+    })
+    await openTab('payers')
+    const error = await screen.findByTestId('sales-payers-error')
+    expect(error.textContent).toContain('Payers could not load')
+    expect(error.textContent).toContain('Your payments are unchanged.')
+    expect(screen.queryByTestId('sales-by-payer')).toBeNull()
+    down = false
+    await userEvent.click(within(error).getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByTestId('sales-by-payer')).toBeTruthy()
+  })
+
+  it('says a quiet period has no payers, never an empty table', async () => {
+    serve({ summary: QUIET })
+    await openTab('payers')
+    const empty = await screen.findByTestId('sales-payers-empty-period')
+    expect(empty.textContent).toContain('No payers in this period')
+    expect(screen.queryByTestId('sales-by-payer')).toBeNull()
+    expect(screen.queryByRole('table')).toBeNull()
+    // A quiet period is not a first run: the period control is there to reach further back.
+    expect(screen.getByRole('button', { name: /Period/ })).toBeTruthy()
+    expect(screen.queryByTestId('sales-payers-first-run')).toBeNull()
+  })
+
+  it('in first run, points to Setup and reads no summary, never an empty table', async () => {
+    serve({ everPaid: false })
+    await openTab('payers')
+    const firstRun = await screen.findByTestId('sales-payers-first-run')
+    expect(firstRun.textContent).toContain('No payers yet')
+    expect(screen.queryByRole('table')).toBeNull()
+    expect(screen.queryByTestId('sales-by-payer')).toBeNull()
+    expect(callsTo('/merchant-sales/summary')).toHaveLength(0)
+    await userEvent.click(within(firstRun).getByRole('button', { name: 'Go to Setup' }))
+    expect(mockReplace).toHaveBeenCalledWith('/sales?tab=setup', { scroll: false })
+  })
+
+  it('leaves the Products tab as it was in first run: its product list, no Revenue column and no live read', async () => {
+    // The summary deliberately carries product lines: the revenue is held back
+    // by first run itself, not by an empty answer.
+    fakeEveryTimer()
+    try {
+      serve({ everPaid: false, catalogue: KIT })
+      await openTab('products')
+      expect(screen.queryByRole('status', { name: 'Loading sales by product' })).toBeNull()
+      // The list is there, positively: its table, without a Revenue column.
+      const table = await screen.findByTestId('sales-products-table')
+      expect(within(table).getByRole('columnheader', { name: 'Product' })).toBeTruthy()
+      expect(within(table).queryByRole('columnheader', { name: 'Revenue' })).toBeNull()
+      await act(async () => {})
+      expect(screen.queryByRole('status', { name: 'Loading sales by product' })).toBeNull()
+      expect(screen.queryByText('No sales yet')).toBeNull()
+      // The summary was read once (the list's Sales cells), and no sold figure reaches the table.
+      const before = callsTo('/merchant-sales/summary').length
+      expect(before).toBe(1)
+      expect(screen.getByTestId('sales-products-tab').textContent).not.toContain('$0.84')
+      // And no live re-read of the summary for an account with no sales.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_500)
+      })
+      expect(callsTo('/merchant-sales/summary').length).toBe(before)
+      expect(within(screen.getByTestId('sales-products-table')).queryByRole('columnheader', { name: 'Revenue' })).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('shows no sold rows in first run when the list is absent: its empty state, no table', async () => {
+    fakeEveryTimer()
+    try {
+      serve({ everPaid: false })
+      await openTab('products')
+      expect(await screen.findByTestId('sales-products-none')).toBeTruthy()
+      await act(async () => {})
+      expect(screen.queryByTestId('sales-products-table')).toBeNull()
+      expect(screen.queryByTestId('sales-products-sold-only')).toBeNull()
+      expect(screen.queryByText('No sales yet')).toBeNull()
+      const before = callsTo('/merchant-sales/summary').length
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_500)
+      })
+      expect(callsTo('/merchant-sales/summary').length).toBe(before)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('still shows revenue on Products, live, when the ever-paid read fails (#5187)', async () => {
+    // A failed probe is not first run: the account may well have been paid, so
+    // the tab keeps its revenue figures and its live read.
+    fakeEveryTimer()
+    try {
+      serve({ ever: 'fails' })
+      await openTab('products')
+      const tab = await screen.findByTestId('sales-products-tab')
+      // Chat completion's revenue for the period, from the summary, under a Revenue column.
+      expect(await screen.findByRole('columnheader', { name: 'Revenue' })).toBeTruthy()
+      await waitFor(() => expect(tab.textContent).toContain('$0.84'))
+      const before = callsTo('/merchant-sales/summary').length
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_500)
+      })
+      expect(callsTo('/merchant-sales/summary').length).toBeGreaterThan(before)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('holds the Products revenue back while the ever-paid read is loading: a loading card, no live read (#5187, #5188)', async () => {
+    // #5188: until the page knows whether the account was ever paid, the card
+    // is its loading state, so nothing is drawn in list order and then ranked.
+    fakeEveryTimer()
+    try {
+      serve({ ever: 'pending' })
+      await openTab('products')
+      expect(await screen.findByRole('status', { name: 'Loading products' })).toBeTruthy()
+      await act(async () => {})
+      expect(screen.queryByRole('status', { name: 'Loading sales by product' })).toBeNull()
+      // The summary DID answer (it carries $0.84): it is held back, not missing.
+      expect(callsTo('/merchant-sales/summary').length).toBe(1)
+      const before = callsTo('/merchant-sales/summary').length
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_500)
+      })
+      expect(callsTo('/merchant-sales/summary').length).toBe(before)
+      expect(screen.queryByTestId('sales-products-table')).toBeNull()
+      expect(screen.queryByTestId('sales-products-none')).toBeNull()
+      expect(screen.getByTestId('sales-products-tab').textContent).not.toContain('$0.84')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('draws no product row, in any order, beside a real list while the ever-paid read is loading (#5188)', async () => {
+    fakeEveryTimer()
+    try {
+      serve({ ever: 'pending', catalogue: KIT })
+      await openTab('products')
+      expect(await screen.findByRole('status', { name: 'Loading products' })).toBeTruthy()
+      await act(async () => {})
+      // The list has answered, and still no row is drawn: a direct open never
+      // shows the list in its own order before the ranked table.
+      expect(callsTo('/merchant-catalogue').length).toBeGreaterThan(0)
+      expect(screen.queryByTestId('sales-products-table')).toBeNull()
+      expect(screen.queryAllByTestId(/^sales-products-row-/)).toHaveLength(0)
+      expect(screen.queryByText('Chat completion')).toBeNull()
+      expect(callsTo('/merchant-sales/summary').length).toBe(1)
+      expect(screen.getByTestId('sales-products-tab').textContent).not.toContain('$0.84')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('follows a new payment without a reload: the read is live, as the Overview one is (#5012)', async () => {
+    fakeEveryTimer()
+    try {
+      for (const [tab, card] of [['payers', 'sales-by-payer'], ['products', 'sales-products-table']] as const) {
+        serve()
+        await openTab(tab)
+        await screen.findByTestId(card)
+        const before = callsTo('/merchant-sales/summary').length
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(10_500)
+        })
+        expect(callsTo('/merchant-sales/summary').length, tab).toBeGreaterThan(before)
+        mockGet.mockClear()
+      }
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 
@@ -704,6 +1089,62 @@ describe('the tabs and the period', () => {
     expect(screen.getByRole('tab', { name: 'Overview' }).getAttribute('aria-selected')).toBe('true')
     expect(screen.getByRole('tab', { name: 'Products' })).toBeTruthy()
     expect(screen.getByRole('tab', { name: 'Setup' })).toBeTruthy()
+    // #5137: four tabs, Payers between Products and Setup.
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Overview', 'Products', 'Payers', 'Setup'])
+    await userEvent.click(screen.getByRole('tab', { name: 'Payers' }))
+    expect(mockReplace).toHaveBeenCalledWith('/sales?tab=payers', { scroll: false })
+  })
+
+  it('opens on Payers when the URL names it, as a reload does, with the By payer card (#5137)', async () => {
+    window.history.replaceState(null, '', '/sales?tab=payers')
+    serve()
+    await renderPage()
+    expect(screen.getByRole('tab', { name: 'Payers' }).getAttribute('aria-selected')).toBe('true')
+    const tab = await screen.findByTestId('sales-payers-tab')
+    expect(await within(tab).findByTestId('sales-by-payer')).toBeTruthy()
+    expect(screen.queryByTestId('sales-tiles')).toBeNull()
+    expect(screen.queryByTestId('sales-products-tab')).toBeNull()
+    expect(screen.queryByTestId('sales-products-table')).toBeNull()
+  })
+
+  it('keeps the three earlier tab addresses: overview is the bare address, products and setup as before', async () => {
+    serve()
+    await renderPage()
+    await userEvent.click(screen.getByRole('tab', { name: /^Products/ }))
+    expect(mockReplace).toHaveBeenLastCalledWith('/sales?tab=products', { scroll: false })
+    await userEvent.click(screen.getByRole('tab', { name: /^Setup/ }))
+    expect(mockReplace).toHaveBeenLastCalledWith('/sales?tab=setup', { scroll: false })
+    await openTab('setup')
+    await userEvent.click(screen.getByRole('tab', { name: 'Overview' }))
+    expect(mockReplace).toHaveBeenLastCalledWith('/sales', { scroll: false })
+  })
+
+  it.each(['overview', 'products', 'payers'] as const)('shows the period control on %s (#5137)', async (tab) => {
+    serve()
+    await openTab(tab)
+    expect(await screen.findByRole('button', { name: /Period/ })).toBeTruthy()
+    await act(async () => {})
+  })
+
+  it.each(['overview', 'products', 'payers', 'setup'] as const)('shows no period control on %s during first run (#5137)', async (tab) => {
+    serve({ everPaid: false })
+    await openTab(tab)
+    await waitFor(() => expect(callsTo('limit=1').length).toBeGreaterThan(0))
+    await waitFor(() => expect(screen.queryByRole('button', { name: /Period/ })).toBeNull())
+    await act(async () => {})
+  })
+
+  it('reads the period the URL names on Products and on Payers too (#5137)', async () => {
+    const seven = salesDayRange({ preset: '7d' })
+    for (const tab of ['products', 'payers'] as const) {
+      window.history.replaceState(null, '', `/sales?tab=${tab}&period=7d`)
+      mockGet.mockClear()
+      serve()
+      cleanup()
+      await renderPage()
+      await waitFor(() => expect(callsTo('/summary').some((p) => p.includes(`from=${seven.from}&to=${seven.to}`)), tab).toBe(true))
+      await act(async () => {})
+    }
   })
 
   it('counts the products on the tab and flags Products and Setup when the kit could not be read', async () => {
@@ -800,13 +1241,14 @@ describe('sales received in Stripe (#4954, #4981)', () => {
     expect(revenue.textContent).not.toContain('in Stripe')
   })
 
-  it('includes the Stripe sales in By product and By payer, so each adds up to Revenue', async () => {
+  it('includes the Stripe sales in the Products table and By payer, so each adds up to Revenue', async () => {
     stripeServe()
-    await renderPage()
-    const byProduct = await screen.findByTestId('sales-by-product')
+    await openTab('products')
+    const byProduct = await screen.findByTestId('sales-products-table')
     expect(byProduct.textContent).toContain('Joke')
     expect(byProduct.textContent).toContain('$0.03')
-    const byPayer = screen.getByTestId('sales-by-payer')
+    await openTab('payers')
+    const byPayer = await screen.findByTestId('sales-by-payer')
     // The wallet's $0.70 plus the two $0.03 Stripe payments' $0.03.
     expect(byPayer.textContent).toContain('$0.73')
   })
@@ -834,12 +1276,36 @@ describe('sales received in Stripe (#4954, #4981)', () => {
     expect(within(table).queryByRole('columnheader', { name: 'In Haven' })).toBeNull()
   })
 
+  it('states Revenue above the payments list only under a filter or a search (#5187)', async () => {
+    // Unfiltered, the line would repeat the Revenue tile word for word.
+    stripeServe()
+    await renderPage()
+    await waitFor(() => expect(screen.getByTestId('list-toolbar-count').textContent).toContain('7 payments'))
+    expect(within(await screen.findByTestId('stat-tile-revenue')).getByText('$2.17')).toBeTruthy()
+    expect(screen.queryByTestId('sales-payments-summary')).toBeNull()
+    // The sentence about Stripe-held sales under the list does not depend on it.
+    expect(screen.getByTestId('sales-payments').textContent).toContain('not in Transactions')
+
+    for (const query of ['recorded=sale', 'q=chat']) {
+      cleanup()
+      window.history.replaceState(null, '', `/sales?${query}`)
+      stripeServe()
+      await renderPage()
+      const line = await screen.findByTestId('sales-payments-summary')
+      expect(line.textContent, query).toContain('Revenue $2.17 ($2.14 in Haven · $0.03 in Stripe)')
+    }
+  })
+
   it('counts both kinds in the list line, with the split beside the total', async () => {
     stripeServe()
+    // #5187: the list states its Revenue only under a filter (unfiltered, the
+    // Revenue tile already says it), so this pin reads it with one facet on.
+    // `serve` answers a filtered read with the same fixture.
+    window.history.replaceState(null, '', '/sales?recorded=sale')
     await renderPage()
     const line = await screen.findByTestId('sales-payments-summary')
     // 5 account payments + 2 Stripe sales.
-    expect((await screen.findByTestId('list-toolbar-count')).textContent).toContain('7 payments')
+    expect((await screen.findByTestId('list-toolbar-count')).textContent).toContain('7 of 7 payments')
     expect(line.textContent).toContain('Revenue $2.17 ($2.14 in Haven · $0.03 in Stripe)')
     expect(screen.getByTestId('sales-payments').textContent).toContain('not in Transactions')
   })
@@ -847,6 +1313,10 @@ describe('sales received in Stripe (#4954, #4981)', () => {
   it('splits in SEK at the summary rate, with "≈" on the total and its parts', async () => {
     mockCurrency.mockReturnValue('SEK')
     stripeServe({ ...STRIPE_SUMMARY, usdc_rates: SUMMARY_RATES })
+    // #5187: the list states its Revenue only under a filter (unfiltered, the
+    // Revenue tile already says it), so this pin reads it with one facet on.
+    // `serve` answers a filtered read with the same fixture.
+    window.history.replaceState(null, '', '/sales?recorded=sale')
     await renderPage()
     const fmt = (v: number) => new Intl.NumberFormat('sv-SE', { style: 'currency', currency: 'SEK' }).format(v)
     const revenue = await screen.findByTestId('stat-tile-revenue')
@@ -962,7 +1432,7 @@ describe('filters and search (#4960)', () => {
   }
   const params = (path: string) => new URL(path, 'http://x').searchParams
 
-  it('sends ONE filter set to every read, and the tiles, chart, breakdowns and list all describe it', async () => {
+  it('sends ONE filter set to every read, and the tiles, chart and list all describe it', async () => {
     // Two Recorded values: every facet is multi-select, and both reach the reads.
     window.history.replaceState(null, '', '/sales?product=chat&recorded=sale,no_product')
     serve({ filtered: { summary: CHAT_SUMMARY, payments: CHAT_PAYMENTS } })
@@ -989,15 +1459,46 @@ describe('filters and search (#4960)', () => {
     // The figures are the filtered summary's, and they agree with the rows.
     const tiles = screen.getByTestId('sales-tiles')
     expect(tiles.textContent).toContain('$0.84')
-    expect(screen.getByTestId('sales-by-product').textContent).toContain('$0.84')
-    expect(screen.getByTestId('sales-by-product').textContent).not.toContain('Embeddings')
-    expect(screen.getByTestId('sales-by-payer').textContent).toContain('$0.84')
-    expect(screen.getByTestId('sales-by-payer').textContent).not.toContain('Wallet')
+    // #4963 review: the chart's label is the filtered revenue too.
+    expect(screen.getAllByRole('img', { name: /Revenue over 30 days/ })[0].getAttribute('aria-label')).toContain('$0.84 from 2 payments')
     const rowsTotal = CHAT_PAYMENTS.reduce((n, p) => n + Number(p.amount_raw), 0)
     expect(rowsTotal).toBe(Number(CHAT_SUMMARY.revenue_raw))
     expect(screen.getByTestId('sales-payments-summary').textContent).toContain('Revenue $0.84')
     // "{shown} of {total}": the filtered list's total of the period's unfiltered one.
     await waitFor(() => expect(screen.getByTestId('list-toolbar-count').textContent).toContain('2 of 5 payments'))
+  })
+
+  it('The Products table and By payer ignore the filters: on their tabs they show the whole period (#5137)', async () => {
+    // The Overview list's filters stay in the URL across a tab switch.
+    const filteredQuery = 'product=chat&recorded=sale,no_product&q=lumen'
+    for (const [tab, card] of [['products', 'sales-products-table'], ['payers', 'sales-by-payer']] as const) {
+      window.history.replaceState(null, '', `/sales?tab=${tab}&${filteredQuery}`)
+      mockGet.mockClear()
+      serve({ filtered: { summary: CHAT_SUMMARY, payments: CHAT_PAYMENTS } })
+      cleanup()
+      await renderPage()
+      const breakdown = await screen.findByTestId(card)
+      // No read on the tab carries a filter, so the filtered fixture is never served.
+      const summaryReads = callsTo('/merchant-sales/summary')
+      expect(summaryReads.length, tab).toBeGreaterThan(0)
+      for (const path of summaryReads) expect([...params(path).keys()].sort(), path).toEqual(['from', 'to'])
+      for (const path of mockGet.mock.calls.map((c) => String(c[0]))) {
+        for (const key of FILTER_KEYS) expect(params(path).has(key), path).toBe(false)
+      }
+      // The whole period's lines, not the chat-only ones.
+      if (tab === 'products') {
+        expect(breakdown.textContent).toContain('Embeddings')
+        expect(breakdown.textContent).toContain('$0.30')
+        expect(breakdown.textContent).toContain('No product')
+      } else {
+        expect(within(breakdown).getAllByText('Wallet').length).toBeGreaterThan(0)
+        expect(breakdown.textContent).toContain('$1.14')
+        expect(breakdown.textContent).toContain('$0.70')
+      }
+      // The filters are still in the URL: nothing on these tabs rewrote it.
+      expect(window.location.search).toBe(`?tab=${tab}&${filteredQuery}`)
+      expect(mockReplace).not.toHaveBeenCalled()
+    }
   })
 
   it('lists every product and payer of the period in the facets, and does not shrink them to the value chosen', async () => {
@@ -1079,7 +1580,7 @@ describe('filters and search (#4960)', () => {
           ],
         },
       })
-      await renderPage()
+      await openTab('payers')
       const byPayer = await screen.findByTestId('sales-by-payer')
       expect(within(byPayer).getAllByTestId('breakdown-last-paid-cell').map((c) => c.textContent)).toEqual([
         'Today, 14:17',

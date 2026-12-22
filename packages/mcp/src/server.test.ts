@@ -237,6 +237,14 @@ describe('local MCP instructions', () => {
     expect(instructions).toContain('haven_discover_tools')
     expect(instructions).toContain('haven_pay_mcp_tool')
     expect(instructions).toContain('haven_pay_x402')
+    // #5256: a plain-HTTP catalogue entry is quoted, then paid from the quote,
+    // and an example body is replaced before the quote.
+    const flat = String(instructions).replace(/\s+/g, ' ')
+    expect(flat).toContain(
+      'For a plain-HTTP catalogue entry call haven_quote_x402, read the price, then haven_pay_x402_quote with the quote unchanged.',
+    )
+    expect(flat).toContain('Values named in example_arguments are the merchant\'s example: keep the fields and put in what the user asked for BEFORE you quote')
+    expect(flat).toContain('haven_pay_x402 pays any other x402 paywall in one call.')
     // #2101: the instructions must NOT tell a model to branch on
     // `pending_approval`. No live rail mints it (410 on the legacy rail per
     // #1986; 403/502 at prepare on the delegation rail; `approval_requests`

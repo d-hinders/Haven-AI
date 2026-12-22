@@ -115,6 +115,7 @@ export function AnimatedHeroFrame() {
       key: 'refusal',
       icon: 'refused',
       title: 'Atlas',
+      // amount-format: marketing hero animation copy over fixed demo figures, not account data
       detail: `Refused: over budget · ${(HERO_BUDGET_CAP - 201.5 - HERO_PAYMENT).toFixed(2)} left, nothing paid`,
       badge: null,
       amount: '40.00 USDC',
@@ -132,6 +133,7 @@ export function AnimatedHeroFrame() {
       // taking the Pending pill with it; the Fortnox badge lands at :111.
       badge: badged ? 'fortnox' : settled ? null : 'pending',
       badgeEntering: badged,
+      // amount-format: marketing hero animation copy over fixed demo figures, not account data
       amount: `−${HERO_PAYMENT.toFixed(2)} USDC`,
       when: 'just now',
       entering: !settled,
@@ -161,6 +163,7 @@ export function AnimatedHeroFrame() {
   const state: HeroFrameState | undefined = !looping
     ? undefined
     : {
+        // amount-format: marketing hero animation copy over fixed demo figures, not account data
         atlasUsed: settled ? tween.toFixed(2) : '201.50',
         atlasPercent: settled ? String(Math.round((tween / HERO_BUDGET_CAP) * 100)) : '81',
         atlasBarPercent: settled ? ((201.5 + HERO_PAYMENT) / HERO_BUDGET_CAP) * 100 : 81,

@@ -2200,7 +2200,8 @@ describe('haven_discover_tools (#349)', () => {
       suggested_tool: 'haven_pay_mcp_tool',
       tool_arguments: { prompt: 'hello' },
     })
-    expect(data[1]).toMatchObject({ id: 'cat-http', suggested_tool: 'haven_pay_x402' })
+    // #5256: a plain-HTTP row is quoted before it is paid.
+    expect(data[1]).toMatchObject({ id: 'cat-http', suggested_tool: 'haven_quote_x402' })
     // #3100 (epic #3105, decision 4): the hint carries arguments the suggested
     // tool accepts VERBATIM, spelled in that tool's vocabulary — and the
     // parity check below is the property, not the two literals.
@@ -2224,7 +2225,9 @@ describe('haven_discover_tools (#349)', () => {
     // #1328: the 'mpp' rail's suggested_tool fallback no longer names a
     // deleted tool — it now matches the plain-HTTP x402 case (unreachable in
     // practice today; the only-ever 'mpp' catalog row is delisted).
-    expect(data[3]).toMatchObject({ id: 'cat-mpp', suggested_tool: 'haven_pay_x402', status: 'degraded' })
+    expect(data[3]).toMatchObject({ id: 'cat-mpp', suggested_tool: 'haven_quote_x402', status: 'degraded' })
+    // #5256: no row here carries an example body, so none is marked.
+    for (const entry of data) expect(entry).not.toHaveProperty('example_arguments')
 
     // read-only: exactly one request, a GET to /catalog, nothing else
     expect(fetchMock).toHaveBeenCalledTimes(1)
@@ -2281,11 +2284,17 @@ describe('haven_discover_tools (#349)', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
-  it('lets the agent pay a discovered entry in the same session (discover -> pay)', async () => {
+  it('lets the agent pay a discovered entry in the same session (discover -> quote -> pay), and only the pay step moves money (#5256)', async () => {
+    const row = {
+      ...catalogEntries[1],
+      // The SDK reads the call fields only when the backend sends this key.
+      tool_arguments_schema: null,
+      http_method: 'POST', body_type: 'json', body_example: { q: 'acme' },
+    }
     const fetchMock = vi.spyOn(globalThis, 'fetch')
       // 1. discovery
-      .mockResolvedValueOnce(jsonResponse({ entries: [catalogEntries[1]] }))
-      // 2. merchant 402 probe from haven_pay_x402
+      .mockResolvedValueOnce(jsonResponse({ entries: [row] }))
+      // 2. merchant 402 probe from haven_quote_x402
       .mockResolvedValueOnce(new Response(JSON.stringify(x402PaymentRequired), {
         status: 402,
         headers: { 'Content-Type': 'application/json' },
@@ -2340,12 +2349,83 @@ describe('haven_discover_tools (#349)', () => {
     const h = handlers()
     const discovery = await h.haven_discover_tools({})
     expect(discovery.success).toBe(true)
-    const entry = (discovery as { data: Array<{ resource_url: string; suggested_tool: string }> }).data[0]
-    expect(entry.suggested_tool).toBe('haven_pay_x402')
+    const entry = (discovery as {
+      data: Array<{ suggested_tool: string; suggested_arguments: Record<string, unknown>; example_arguments?: string[] }>
+    }).data[0]
+    expect(entry.suggested_tool).toBe('haven_quote_x402')
+    expect(entry.example_arguments).toEqual(['body'])
 
-    const payment = await h.haven_pay_x402({ url: entry.resource_url, method: 'GET' })
+    // What the marker asks for: the example's field, the user's value, before the quote.
+    const quote = await h.haven_quote_x402({ ...entry.suggested_arguments, body: '{"q":"haven"}' })
+    expect(quote.success).toBe(true)
+    // One catalogue read, then one unpaid merchant request.
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    const merchantCalls = () => fetchMock.mock.calls
+      .filter(([input]) => String(input).startsWith('https://api.merchant.example/'))
+      .map(([input, init]) => new Request(input as string, init))
+    expect(merchantCalls()).toHaveLength(1)
+    expect(merchantCalls()[0]!.headers.get('payment-signature')).toBeNull()
+
+    const payment = await h.haven_pay_x402_quote({ quote: (quote as { data: unknown }).data })
     expect(payment.success).toBe(true)
-    expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(5)
+    const sent = merchantCalls()
+    expect(sent).toHaveLength(2)
+    expect(sent[1]!.headers.get('payment-signature')).toBeTruthy()
+    for (const request of sent) {
+      expect(request.method).toBe('POST')
+      expect(request.headers.get('content-type')).toBe('application/json')
+      expect(await request.text()).toBe('{"q":"haven"}')
+    }
+  })
+})
+
+describe('haven_discover_tools: a plain-HTTP row carries its call into haven_quote_x402 (#5249, #5256)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  const row = {
+    name: 'Company lookup', description: 'One lookup', category: 'api', rail: 'x402', protocol: 'http',
+    // The SDK reads the call fields only when the backend sends this key (it always does, null here).
+    tool_name: null, tool_arguments: null, tool_arguments_schema: null,
+    price_display: null, price_atomic: null, asset: null, network: 'eip155:84532',
+    status: 'active', verified_at: '2026-12-22T10:00:00.000Z',
+    source: 'ingestion', domain_verified: true, verified_payable: true,
+  }
+
+  function localHandlers() {
+    return createToolHandlers(new HavenClient({ apiKey: 'sk_agent_test', delegateKey, baseUrl }))
+  }
+
+  it('a POST row suggests the method, the JSON body and its Content-Type; a GET row neither body nor header', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      jsonResponse({
+        entries: [
+          { ...row, id: 'kit_post', resource_url: 'https://kit.test/v1/enrich', http_method: 'POST', body_type: 'json', body_example: { q: 'acme' } },
+          { ...row, id: 'kit_get', resource_url: 'https://kit.test/v1/lookup', http_method: 'GET', body_type: null, body_example: null },
+          { ...row, id: 'kit_empty', resource_url: 'https://kit.test/v1/run', http_method: 'POST', body_type: 'json', body_example: {}, status: 'degraded' },
+        ],
+      }),
+    )
+    const result = await localHandlers().haven_discover_tools({})
+    const data = (result as { data: Array<{ suggested_tool: string; suggested_arguments: unknown; example_arguments?: string[] }> }).data
+    expect(data.map((e) => e.suggested_tool)).toEqual(['haven_quote_x402', 'haven_quote_x402', 'haven_quote_x402'])
+    expect(data[0].suggested_arguments).toEqual({
+      url: 'https://kit.test/v1/enrich',
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{"q":"acme"}',
+    })
+    expect(data[1].suggested_arguments).toEqual({ url: 'https://kit.test/v1/lookup', method: 'GET' })
+    // #5256: the example is marked beside the arguments; a row without one carries no marker.
+    expect(data[0].example_arguments).toEqual(['body'])
+    expect(data[1]).not.toHaveProperty('example_arguments')
+    // An empty example is still the merchant's, on a degraded row too.
+    expect(data[2].suggested_arguments).toMatchObject({ body: '{}' })
+    expect(data[2].example_arguments).toEqual(['body'])
+    for (const entry of data) {
+      expect(z.object(toolSchemas.haven_quote_x402).strict().safeParse(entry.suggested_arguments).success).toBe(true)
+    }
   })
 })
 

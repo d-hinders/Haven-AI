@@ -6,6 +6,10 @@
  * default that is safe on Base Sepolia — `RPC_URL`, `ENDPOINT_NAME`,
  * `ENDPOINT_DESCRIPTION` and `SALES_OUTBOX` (#5006) — and the rest stay
  * required. The error names the variables and never a secret's value.
+ *
+ * #5160: `PREVIEW=on` is the one exception. Preview takes no payment, so it
+ * needs no Coinbase key and refuses one; it is local only, so a non-loopback
+ * `PUBLIC_BASE_URL` refuses startup. Unset, every rule above is unchanged.
  */
 import { dirname, join } from 'node:path'
 import { isAddress, getAddress, type Address } from 'viem'
@@ -13,6 +17,57 @@ import { VAT_RULES, type VatRule } from '@haven_ai/merchant-payments'
 import { chainForNetwork, type ProxyChain } from './chains.js'
 import type { ReceiptSettings } from './receipt.js'
 import { SALES_KEY_PREFIX, type SalesSettings, type SalesStatus } from './sales.js'
+
+/** One upstream's settings: the unprefixed `UPSTREAM_*` set, or one `UPSTREAM_<NAME>_*` set (#5126). */
+export interface UpstreamConfig {
+  baseUrl: URL
+  apiKey: string
+  authHeader: string
+  /** Empty string: the key is sent bare, with no scheme. */
+  authScheme: string
+  /**
+   * #5060: `key` sends the API key in `authHeader`; `none` sends no upstream
+   * auth header at all, for an upstream that needs no key.
+   */
+  auth: 'key' | 'none'
+  /**
+   * #5108: the cheap authenticated `GET` path `check` calls to prove the
+   * upstream key, joined onto `baseUrl` the way a paid call's path is
+   * (`upstreamUrl`). Absent: `check` prints `skipped` and never reaches the
+   * upstream.
+   */
+  checkPath?: string
+}
+
+/** The name of the upstream the unprefixed `UPSTREAM_*` settings define. */
+export const DEFAULT_UPSTREAM = 'default'
+
+/**
+ * #5160: whether a `Host` header or a URL's hostname names the reader's own
+ * machine. Preview mode answers only these, because a Haven agent pays only a
+ * public `https` URL and, on the kit's EIP-3009 path, funds its delegate
+ * address before it presents a payment — a preview it could reach would cost it
+ * a funding leg on every attempt.
+ *
+ * Accepts a `Host` header (`localhost:8080`, `127.0.0.1:8080`, `[::1]:8080`) and
+ * a URL hostname (`localhost`, `127.0.0.1`, `[::1]`). `localhost` and any
+ * `*.localhost` name, `::1`, and the whole `127.0.0.0/8` block are loopback.
+ */
+export function isLoopbackHost(host: string): boolean {
+  let name = host.trim().toLowerCase()
+  if (name.startsWith('[')) {
+    const end = name.indexOf(']')
+    if (end === -1) return false
+    name = name.slice(1, end)
+  } else if (name !== '::1') {
+    const colon = name.indexOf(':')
+    if (colon !== -1) name = name.slice(0, colon)
+  }
+  if (name === 'localhost' || name.endsWith('.localhost')) return true
+  if (name === '::1') return true
+  const v4 = /^127\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(name)
+  return v4 !== null && v4.slice(1).every((part) => Number(part) <= 255)
+}
 
 export class ConfigError extends Error {
   constructor(readonly problems: readonly string[]) {
@@ -40,18 +95,18 @@ export interface ProxyConfig {
   /** A public image URL, for a directory listing (§4). */
   iconUrl?: string
   productsFile: string
-  upstream: {
-    baseUrl: URL
-    apiKey: string
-    authHeader: string
-    /** Empty string: the key is sent bare, with no scheme. */
-    authScheme: string
-    /**
-     * #5060: `key` sends `UPSTREAM_API_KEY` in `authHeader`; `none` sends no
-     * upstream auth header at all, for an upstream that needs no key.
-     */
-    auth: 'key' | 'none'
-  }
+  /**
+   * §3, §12: every configured upstream, by name. `default` is the unprefixed
+   * `UPSTREAM_*` settings; the others come from `UPSTREAMS` (#5126). A product
+   * is forwarded to the one it names, found with `upstreamFor`.
+   */
+  upstreams: Readonly<Record<string, UpstreamConfig>>
+  /**
+   * The `default` upstream, kept so a deployment that names no upstream reads
+   * as it always did. It throws when `default` is not configured (only
+   * possible with `UPSTREAMS` set); nothing on the forward path reads it.
+   */
+  readonly upstream: UpstreamConfig
   /** The path prefix the products' routes are matched under ('' or '/x', no trailing slash). */
   basePath: string
   /** Absolute public origin used in the challenge's resource URL; absent: derived from the request's Host. */
@@ -62,6 +117,24 @@ export interface ProxyConfig {
    * peer address, which behind a reverse proxy is the reverse proxy's own.
    */
   clientIpHeader?: string
+  /**
+   * #5160: preview mode. On, the proxy serves `/healthz`, the discovery
+   * document and the 402 challenge for every product with no Coinbase settings,
+   * and refuses every payment before any verify or settle call. Off by default,
+   * local only, and refused together with Coinbase keys so it cannot be on by
+   * accident. It is not a way to run without a facilitator: it takes no payment
+   * at all.
+   */
+  preview: boolean
+  /**
+   * #5161: accept x402 version 1 clients beside version 2. Off by default; off,
+   * the proxy answers exactly as it did before the setting existed. On, the
+   * JSON body of a 402 carries the version 1 challenge (the `PAYMENT-REQUIRED`
+   * header keeps the version 2 challenge unchanged), a version 1 payment is
+   * checked and settled like a version 2 one, and its answer also carries
+   * `X-PAYMENT-RESPONSE` (`x402-v1.ts`).
+   */
+  x402V1: boolean
   cdp: { apiKeyId: string; apiKeySecret: string }
   /** §12: the chain reads that resolve a lost settle answer and a used authorization. */
   rpcUrl: string
@@ -140,13 +213,154 @@ export const DEFAULT_SALES_OUTBOX_NAME = 'sales-outbox.jsonl'
 
 type Env = Readonly<Record<string, string | undefined>>
 
-/** Variables whose values must never be echoed, in an error or anywhere else. */
+/**
+ * Variables whose values must never be echoed, in an error or anywhere else.
+ * Each named upstream's `UPSTREAM_<NAME>_API_KEY` is one too (#5126);
+ * `secretValues` is what redaction actually reads.
+ */
 export const SECRET_VARIABLES = ['UPSTREAM_API_KEY', 'CDP_API_KEY_SECRET', 'HAVEN_MERCHANT_KEY'] as const
 
-export function secretValues(config: Pick<ProxyConfig, 'upstream' | 'cdp'> & { sales?: SalesSettings }): string[] {
-  return [config.upstream.apiKey, config.cdp.apiKeySecret, config.sales?.merchantKey ?? ''].filter(
+export function secretValues(config: Pick<ProxyConfig, 'upstreams' | 'cdp'> & { sales?: SalesSettings }): string[] {
+  // The default upstream's key, the Coinbase secret and the Sales key come first, as they
+  // always have; then every named upstream's key, as secret as the default's (#5126).
+  const { default: defaultUpstream, ...named } = config.upstreams
+  const namedKeys = Object.values(named).map((upstream) => upstream.apiKey)
+  return [defaultUpstream?.apiKey ?? '', config.cdp.apiKeySecret, config.sales?.merchantKey ?? '', ...namedKeys].filter(
     (value) => value.length >= 8,
   )
+}
+
+/** The upstream a product is forwarded to: the one it names, `default` when it names none. Never anything from a request. */
+export function upstreamFor(config: Pick<ProxyConfig, 'upstreams'>, product: { upstream?: string }): UpstreamConfig {
+  const name = product.upstream ?? DEFAULT_UPSTREAM
+  const upstream = Object.hasOwn(config.upstreams, name) ? config.upstreams[name] : undefined
+  // Fail closed: a product never falls back to another upstream's key.
+  if (upstream === undefined) throw new Error(`upstream "${name}" is not configured`)
+  return upstream
+}
+
+/** The settings an upstream reads, after its prefix (`UPSTREAM_` for `default`, `UPSTREAM_<NAME>_` for a named one). */
+const UPSTREAM_SETTINGS = ['BASE_URL', 'API_KEY', 'AUTH_HEADER', 'AUTH_SCHEME', 'AUTH', 'CHECK_PATH'] as const
+
+const UPSTREAM_NAME = /^[a-z][a-z0-9_]*$/
+
+/**
+ * One upstream's settings from `<prefix>BASE_URL`, `API_KEY`, `AUTH_HEADER`,
+ * `AUTH_SCHEME`, `AUTH` and `CHECK_PATH`. The `default` upstream and every named
+ * one go through this one function, so a rule changes in one place (#5126).
+ * Problems come back in two groups because the default's two groups sit apart
+ * in `loadConfig`'s historic order: `early` is the auth rule and the key,
+ * `late` is everything after the base URL is read.
+ */
+function parseUpstream(
+  env: Env,
+  prefix: string,
+): { upstream: UpstreamConfig; early: string[]; late: string[] } {
+  const early: string[] = []
+  const late: string[] = []
+  const text = (name: string): string | undefined => {
+    const value = env[name]?.trim()
+    return value ? value : undefined
+  }
+  const required = (name: string, into: string[]): string => {
+    const value = text(name)
+    if (value === undefined) into.push(`${name} is required`)
+    return value ?? ''
+  }
+  // #5060: an upstream with no key is an explicit opt-out, not an optional key.
+  // `<prefix>AUTH` accepts only `none`; unset keeps today's rule, so a
+  // forgotten key still refuses startup instead of becoming an upstream 401
+  // after the buyer has paid.
+  const authRaw = text(`${prefix}AUTH`)
+  const auth: 'key' | 'none' = authRaw === 'none' ? 'none' : 'key'
+  if (authRaw !== undefined && authRaw !== 'none') {
+    early.push(`${prefix}AUTH must be "none" when set; unset sends ${prefix}API_KEY`)
+  }
+  const apiKey = auth === 'none' ? '' : required(`${prefix}API_KEY`, early)
+
+  let baseUrl = new URL('http://invalid.invalid')
+  const baseUrlRaw = required(`${prefix}BASE_URL`, late)
+  if (baseUrlRaw) {
+    try {
+      baseUrl = new URL(baseUrlRaw)
+      if (baseUrl.protocol !== 'https:' && baseUrl.protocol !== 'http:') throw new Error('scheme')
+      if (baseUrl.username || baseUrl.password) {
+        late.push(`${prefix}BASE_URL must not carry credentials; use ${prefix}API_KEY`)
+      }
+    } catch {
+      late.push(`${prefix}BASE_URL must be an http(s) URL`)
+    }
+  }
+
+  const authHeader = text(`${prefix}AUTH_HEADER`) ?? 'Authorization'
+  // Unset: Bearer. Set but empty: the key is sent bare (an upstream that wants `x-api-key: <key>`).
+  const schemeRaw = env[`${prefix}AUTH_SCHEME`]
+  const authScheme = schemeRaw === undefined ? 'Bearer' : schemeRaw.trim()
+  if (auth === 'none') {
+    // #5060: with no upstream auth, the three key settings are refused rather
+    // than ignored, so a deployment cannot believe it sends a key it does not.
+    if (text(`${prefix}API_KEY`) !== undefined) {
+      late.push(`${prefix}API_KEY must not be set with ${prefix}AUTH=none`)
+    }
+    if (text(`${prefix}AUTH_HEADER`) !== undefined) {
+      late.push(`${prefix}AUTH_HEADER must not be set with ${prefix}AUTH=none`)
+    }
+    if (schemeRaw !== undefined) {
+      late.push(`${prefix}AUTH_SCHEME must not be set with ${prefix}AUTH=none`)
+    }
+  } else {
+    if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(authHeader)) {
+      late.push(`${prefix}AUTH_HEADER must be a valid HTTP header name`)
+    }
+    if (/[\r\n]/.test(authScheme)) late.push(`${prefix}AUTH_SCHEME must be a single line`)
+    if (apiKey && /[\r\n]/.test(apiKey)) late.push(`${prefix}API_KEY must not contain a line break`)
+  }
+
+  // #5108: the path `check` calls to prove the upstream key. It is joined onto
+  // `<prefix>BASE_URL` the way a paid call's path is (`upstreamUrl`), so it is
+  // a path and not a URL: a leading slash, no query string, no fragment.
+  const checkPathRaw = text(`${prefix}CHECK_PATH`)
+  let checkPath: string | undefined
+  if (checkPathRaw !== undefined) {
+    if (!checkPathRaw.startsWith('/')) {
+      late.push(`${prefix}CHECK_PATH must start with "/" (it is joined onto ${prefix}BASE_URL)`)
+    } else if (/[\u0000-\u0020\u007f?#]/.test(checkPathRaw)) {
+      late.push(`${prefix}CHECK_PATH must be a path, with no spaces, query string or fragment`)
+    } else {
+      checkPath = checkPathRaw
+    }
+  }
+
+  return {
+    upstream: { baseUrl, apiKey, authHeader, authScheme, auth, ...(checkPath !== undefined ? { checkPath } : {}) },
+    early,
+    late,
+  }
+}
+
+/**
+ * `UPSTREAMS`: the named upstreams, in the order written (#5126). Names are
+ * lower-case identifiers, never `default`, never repeated; the problem names
+ * the variable.
+ */
+function parseUpstreamNames(raw: string | undefined, problems: string[]): string[] {
+  if (raw === undefined) return []
+  const names: string[] = []
+  for (const part of raw.split(',')) {
+    const name = part.trim()
+    if (name === '') {
+      problems.push('UPSTREAMS must not contain an empty name (check for a stray comma)')
+    } else if (name === DEFAULT_UPSTREAM) {
+      problems.push('UPSTREAMS must not name "default": the unprefixed UPSTREAM_* settings are the default upstream')
+    } else if (!UPSTREAM_NAME.test(name)) {
+      problems.push(`UPSTREAMS name "${name}" must be lower-case letters, digits and "_", starting with a letter`)
+    } else if (names.includes(name)) {
+      problems.push(`UPSTREAMS names "${name}" twice`)
+    } else {
+      names.push(name)
+    }
+  }
+  return names
 }
 
 export function loadConfig(env: Env): ProxyConfig {
@@ -171,6 +385,22 @@ export function loadConfig(env: Env): ProxyConfig {
   }
 
   const networkRaw = required('NETWORK')
+  // #5160: preview mode. One explicit setting, off by default. On, the proxy
+  // serves the discovery document and the 402 challenge with no Coinbase
+  // settings and refuses every payment; it is local only.
+  const previewRaw = text('PREVIEW')
+  let preview = false
+  if (previewRaw !== undefined) {
+    if (previewRaw === 'on') preview = true
+    else if (previewRaw !== 'off') problems.push('PREVIEW must be "on" or "off"')
+  }
+  // #5161: x402 version 1 beside version 2. One explicit setting, off by default.
+  const x402V1Raw = text('X402_V1')
+  let x402V1 = false
+  if (x402V1Raw !== undefined) {
+    if (x402V1Raw === 'on') x402V1 = true
+    else if (x402V1Raw !== 'off') problems.push('X402_V1 must be "on" or "off"')
+  }
   let chain: ProxyChain | undefined
   if (networkRaw) {
     chain = chainForNetwork(networkRaw)
@@ -231,18 +461,36 @@ export function loadConfig(env: Env): ProxyConfig {
 
   const productsFile = required('PRODUCTS_FILE')
   const paymentsDb = required('PAYMENTS_DB')
-  // #5060: an upstream with no key is an explicit opt-out, not an optional key.
-  // `UPSTREAM_AUTH` accepts only `none`; unset keeps today's rule, so a
-  // forgotten key still refuses startup instead of becoming an upstream 401
-  // after the buyer has paid.
-  const upstreamAuthRaw = text('UPSTREAM_AUTH')
-  const upstreamAuth: 'key' | 'none' = upstreamAuthRaw === 'none' ? 'none' : 'key'
-  if (upstreamAuthRaw !== undefined && upstreamAuthRaw !== 'none') {
-    problems.push('UPSTREAM_AUTH must be "none" when set; unset sends UPSTREAM_API_KEY')
+  // §3, §12: the `default` upstream is the unprefixed `UPSTREAM_*` settings.
+  // With `UPSTREAMS` unset it is always required, as it always was. With
+  // `UPSTREAMS` set it is optional: configured only when `UPSTREAM_BASE_URL`
+  // is set, and a product that names it must find it configured (#5126).
+  const upstreamNames = parseUpstreamNames(text('UPSTREAMS'), problems)
+  const defaultConfigured = text('UPSTREAMS') === undefined || text('UPSTREAM_BASE_URL') !== undefined
+  if (!defaultConfigured) {
+    // With UPSTREAMS set, a default setting without UPSTREAM_BASE_URL is a half-written
+    // default upstream: refuse it rather than ignore a key the merchant believes is in use.
+    for (const setting of UPSTREAM_SETTINGS) {
+      if (setting === 'BASE_URL') continue
+      const present = setting === 'AUTH_SCHEME' ? env.UPSTREAM_AUTH_SCHEME !== undefined : text(`UPSTREAM_${setting}`) !== undefined
+      if (present) problems.push(`UPSTREAM_${setting} is set without UPSTREAM_BASE_URL: set UPSTREAM_BASE_URL to configure the default upstream, or remove it`)
+    }
   }
-  const apiKey = upstreamAuth === 'none' ? '' : required('UPSTREAM_API_KEY')
-  const apiKeySecret = required('CDP_API_KEY_SECRET')
-  const apiKeyId = required('CDP_API_KEY_ID')
+  const defaultParsed = defaultConfigured ? parseUpstream(env, 'UPSTREAM_') : undefined
+  problems.push(...(defaultParsed?.early ?? []))
+  // #5160: preview takes no payment, so it needs no Coinbase key — and refuses
+  // one, so the mode cannot be on by accident next to a real key. Without
+  // PREVIEW, both settings are required exactly as before (#5060).
+  const apiKeySecret = preview ? '' : required('CDP_API_KEY_SECRET')
+  const apiKeyId = preview ? '' : required('CDP_API_KEY_ID')
+  if (preview) {
+    if (text('CDP_API_KEY_ID') !== undefined) {
+      problems.push('CDP_API_KEY_ID must not be set with PREVIEW=on: preview takes no payment, so it needs no Coinbase key')
+    }
+    if (text('CDP_API_KEY_SECRET') !== undefined) {
+      problems.push('CDP_API_KEY_SECRET must not be set with PREVIEW=on: preview takes no payment, so it needs no Coinbase key')
+    }
+  }
   // §12: `RPC_URL` is used only for the chain reads that resolve a lost settle
   // answer and a used authorization. On Base Sepolia the public node is a safe
   // default; on Base mainnet it stays required, because real money would rest
@@ -263,42 +511,9 @@ export function loadConfig(env: Env): ProxyConfig {
     problems.push('RPC_URL is required')
   }
 
-  let baseUrl = new URL('http://invalid.invalid')
-  const baseUrlRaw = required('UPSTREAM_BASE_URL')
-  if (baseUrlRaw) {
-    try {
-      baseUrl = new URL(baseUrlRaw)
-      if (baseUrl.protocol !== 'https:' && baseUrl.protocol !== 'http:') throw new Error('scheme')
-      if (baseUrl.username || baseUrl.password) {
-        problems.push('UPSTREAM_BASE_URL must not carry credentials; use UPSTREAM_API_KEY')
-      }
-    } catch {
-      problems.push('UPSTREAM_BASE_URL must be an http(s) URL')
-    }
-  }
-
-  const authHeader = text('UPSTREAM_AUTH_HEADER') ?? 'Authorization'
-  // Unset: Bearer. Set but empty: the key is sent bare (an upstream that wants `x-api-key: <key>`).
-  const authScheme = env.UPSTREAM_AUTH_SCHEME === undefined ? 'Bearer' : env.UPSTREAM_AUTH_SCHEME.trim()
-  if (upstreamAuth === 'none') {
-    // #5060: with no upstream auth, the three key settings are refused rather
-    // than ignored, so a deployment cannot believe it sends a key it does not.
-    if (text('UPSTREAM_API_KEY') !== undefined) {
-      problems.push('UPSTREAM_API_KEY must not be set with UPSTREAM_AUTH=none')
-    }
-    if (text('UPSTREAM_AUTH_HEADER') !== undefined) {
-      problems.push('UPSTREAM_AUTH_HEADER must not be set with UPSTREAM_AUTH=none')
-    }
-    if (env.UPSTREAM_AUTH_SCHEME !== undefined) {
-      problems.push('UPSTREAM_AUTH_SCHEME must not be set with UPSTREAM_AUTH=none')
-    }
-  } else {
-    if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(authHeader)) {
-      problems.push('UPSTREAM_AUTH_HEADER must be a valid HTTP header name')
-    }
-    if (/[\r\n]/.test(authScheme)) problems.push('UPSTREAM_AUTH_SCHEME must be a single line')
-    if (apiKey && /[\r\n]/.test(apiKey)) problems.push('UPSTREAM_API_KEY must not contain a line break')
-  }
+  problems.push(...(defaultParsed?.late ?? []))
+  const namedParsed = upstreamNames.map((name) => ({ name, ...parseUpstream(env, `UPSTREAM_${name.toUpperCase()}_`) }))
+  for (const parsed of namedParsed) problems.push(...parsed.early, ...parsed.late)
 
   const clientIpHeader = text('CLIENT_IP_HEADER')?.toLowerCase()
   if (clientIpHeader !== undefined && !/^[!#$%&'*+.^_`|~0-9a-z-]+$/.test(clientIpHeader)) {
@@ -318,6 +533,15 @@ export function loadConfig(env: Env): ProxyConfig {
       const url = new URL(publicRaw)
       if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new Error('scheme')
       publicBaseUrl = url.origin
+      // #5160: preview is local only. A public origin would let a Haven agent
+      // reach it, and on the kit's EIP-3009 path the agent funds its delegate
+      // address before it presents a payment, so every attempt would cost it a
+      // funding leg. The value is not printed: only what it must be.
+      if (preview && !isLoopbackHost(url.hostname)) {
+        problems.push(
+          'PUBLIC_BASE_URL must be a loopback origin with PREVIEW=on (localhost, 127.0.0.1 or [::1]): preview answers only on the reader\'s own machine',
+        )
+      }
     } catch {
       problems.push('PUBLIC_BASE_URL must be an http(s) URL')
     }
@@ -451,7 +675,12 @@ export function loadConfig(env: Env): ProxyConfig {
 
   if (problems.length > 0 || !chain) throw new ConfigError(problems)
 
-  return {
+  const upstreams: Record<string, UpstreamConfig> = {
+    ...(defaultParsed !== undefined ? { [DEFAULT_UPSTREAM]: defaultParsed.upstream } : {}),
+    ...Object.fromEntries(namedParsed.map((parsed) => [parsed.name, parsed.upstream])),
+  }
+
+  const config: Omit<ProxyConfig, 'upstream'> = {
     port,
     host: text('HOST') ?? '0.0.0.0',
     chain,
@@ -462,10 +691,12 @@ export function loadConfig(env: Env): ProxyConfig {
     ...(operatorContact !== undefined ? { operatorContact } : {}),
     ...(iconUrl !== undefined ? { iconUrl } : {}),
     productsFile,
-    upstream: { baseUrl, apiKey, authHeader, authScheme, auth: upstreamAuth },
+    upstreams,
     basePath,
     ...(publicBaseUrl ? { publicBaseUrl } : {}),
     ...(clientIpHeader ? { clientIpHeader } : {}),
+    preview,
+    x402V1,
     cdp: { apiKeyId, apiKeySecret },
     rpcUrl,
     rpcUrlDefault,
@@ -478,4 +709,13 @@ export function loadConfig(env: Env): ProxyConfig {
     salesStatus,
     warnings,
   }
+  // A non-enumerable getter: a copy or a log of the config cannot carry, or
+  // trip over, an alias that may not exist (#5126).
+  Object.defineProperty(config, 'upstream', {
+    enumerable: false,
+    get(): UpstreamConfig {
+      return upstreamFor(config, {})
+    },
+  })
+  return config as ProxyConfig
 }

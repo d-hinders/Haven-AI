@@ -197,9 +197,9 @@ describe('the new home page (#3574)', () => {
     // trailing `…` for the flags left out (#3644).
     const command = terminal!.querySelector('[data-terminal-command]')?.textContent ?? ''
     expect(command).toBe(CONNECTOR_TERMINAL.command)
-    // The literal, whole (#4713, owner answer 3: keep `@alpha`): the line
+    // The literal, whole (#4713, owner answer 3: keep `@latest`): the line
     // above compares the fixture with itself.
-    expect(command).toBe('npx -y @haven_ai/connect@alpha …')
+    expect(command).toBe('npx -y @haven_ai/connect@latest …')
     // The first line points an agent at the runbook rather than inviting it
     // to run the command (#4713, owner answer 1(c)).
     const firstLine = terminal!.querySelector('pre > span')?.textContent ?? ''

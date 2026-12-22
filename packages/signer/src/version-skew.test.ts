@@ -226,8 +226,8 @@ describe('assertSupportedBindingVersion structured fields (#1309)', () => {
       error = err as HavenUnsupportedSignerVersionError
     }
     expect(error?.message).toContain('This signer is out of date')
-    expect(error?.message).toContain('npx -y @haven_ai/connect@alpha --doctor')
-    expect(error?.message).not.toContain('npx @haven_ai/connect@alpha`')
+    expect(error?.message).toContain('npx -y @haven_ai/connect@latest --doctor')
+    expect(error?.message).not.toContain('npx @haven_ai/connect@latest`')
   })
 
   it('does NOT tell the caller to update when the version is below the floor — updating cannot fix it', () => {
@@ -242,7 +242,7 @@ describe('assertSupportedBindingVersion structured fields (#1309)', () => {
     }
     expect(error?.fallback).toBeTruthy()
     expect(error?.fallback).not.toBe(SIGNER_UPDATE_FALLBACK)
-    expect(error?.fallback).not.toMatch(/@haven_ai\/connect@alpha/)
+    expect(error?.fallback).not.toMatch(/@haven_ai\/connect@latest/)
     expect(error?.supportedVersions).toEqual([2, 3])
     expect(error?.receivedVersion).toBe(1)
   })
@@ -382,7 +382,7 @@ describe('tool boundary surfaces the skew instead of a Zod string (#1143)', () =
     // #3103: the refusal names no tool and says why (update the signer).
     expect(result.next_tool).toBeUndefined()
     // #3412: names the upgrade command and its repair step, not "re-run the connector".
-    expect(result.next_tool_omitted_reason).toContain('npx -y @haven_ai/connect@alpha --doctor and the repair line it prints')
+    expect(result.next_tool_omitted_reason).toContain('npx -y @haven_ai/connect@latest --doctor and the repair line it prints')
     expect(result.next_tool_omitted_reason).not.toMatch(/re-running the connector/)
     expect(result.code).not.toBe('INVALID_INPUT')
     expect(result.code).not.toBe('SIGNING_ERROR')
@@ -420,8 +420,8 @@ describe('tool boundary surfaces the skew instead of a Zod string (#1143)', () =
       expect(result.fallback).toBeTruthy()
       expect(result.fallback).toContain('@haven_ai/signer')
       // #3412: the upgrade command, never the bare setup re-run.
-      expect(result.fallback).toContain('npx -y @haven_ai/connect@alpha --doctor')
-      expect(result.fallback).not.toContain('npx @haven_ai/connect@alpha`')
+      expect(result.fallback).toContain('npx -y @haven_ai/connect@latest --doctor')
+      expect(result.fallback).not.toContain('npx @haven_ai/connect@latest`')
       expect(result.fallback).toMatch(/unspent|unaffected/)
       // Existing taxonomy, not a new one: AgentPaymentNextAction.StopAndTellUser.
       expect(result.next_action).toBe('stop_and_tell_user')
@@ -598,8 +598,8 @@ describe('signer advertises its supported versions at handshake (#1155)', () => 
     const { instructions } = await handshake()
     expect(instructions).toContain('@haven_ai/signer')
     // #3412: the upgrade command, never the bare setup re-run.
-    expect(instructions).toContain('npx -y @haven_ai/connect@alpha --doctor')
-    expect(instructions).not.toContain('npx @haven_ai/connect@alpha`')
+    expect(instructions).toContain('npx -y @haven_ai/connect@latest --doctor')
+    expect(instructions).not.toContain('npx @haven_ai/connect@latest`')
     // Same standing instruction as the signing-time error: the version is inside
     // the Haven-signed message, so rewriting it is never the fix.
     expect(instructions).toMatch(/invalidates the signature/)

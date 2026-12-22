@@ -199,6 +199,14 @@ export const ROUTING_MATRIX = [
     why: 'The hosted tools/list snapshot (#4121). qa-agent\'s tools.test.ts holds the eval graders\' copy of the hosted tool names equal to this file, and only qa_agent_checks runs it. qa-agent does not depend on mcp-server, so the dependency table cannot carry it; without this arm a snapshot-only change never runs the test that exists to catch it. Any other packages/mcp-server/ file still routes mcp_server alone (the tools.ts row above).',
   },
   {
+    files: ['packages/paywall-proxy/src/__fixtures__/sell-check-refusals.json'],
+    // The arm names paywall_proxy, sdk, mcp and mcp_server; the rest is the
+    // SDK's own fan-out through the dependency table (the client.ts row).
+    expect: ['code', 'sdk', 'backend', 'connect', 'mcp', 'mcp_server', 'signer', 'qa_agent', 'demo_merchant', 'merchant_payments', 'paywall_proxy', 'packages'],
+    kind: CONTRACT,
+    why: 'The proxy\'s check-refusal bodies (#5198). The buyer-side tests in sdk, mcp and mcp-server read this file as their input, and the proxy\'s sell-check.test.ts holds it equal to what the proxy answers. None of the three depends on paywall-proxy, so the dependency table cannot carry it; without this arm a proxy change that renames the error and updates the file never runs the buyer-side tests that exist to catch it. Any other packages/paywall-proxy/ file still routes paywall_proxy alone.',
+  },
+  {
     files: ['packages/cli/src/index.ts'],
     expect: ['code', 'cli', 'packages'],
     kind: CONTRACT,
@@ -666,7 +674,7 @@ export const ROUTING_MATRIX = [
     expect: ['code', 'backend', 'frontend', 'ops'],
     kind: CONTRACT,
     why:
-      'The shared ratchet engine backs ELEVEN gates as of #4762 (ten as of #3924, ' +
+      'The shared ratchet engine backs TWELVE gates as of #5195 (eleven as of #4762, ten as of #3924, ' +
       'nine as of #3131, eight as of #3104, ' +
       'backend db-mock gate, the ' +
       'frontend wire-type gate (#1447), the retired-rail prose ratchet, the frontend copy ' +
@@ -677,8 +685,9 @@ export const ROUTING_MATRIX = [
       '(scripts/lint-next-steps.mjs, #3104) — which this row missed, leaving it stale a ' +
       'THIRD time until #3131 swept it — the MCP-CLI vocabulary guard ' +
       '(scripts/ci/vocabulary-divergence.mjs, #3131), the budget-liveness census ' +
-      '(scripts/lint-budget-liveness.mjs, #3924) and the route-line ceiling ' +
-      '(scripts/lint-route-line-ceiling.mjs, #4762). All eleven share one `updateRefusals`; the count is ' +
+      '(scripts/lint-budget-liveness.mjs, #3924), the route-line ceiling ' +
+      '(scripts/lint-route-line-ceiling.mjs, #4762) and the amount-format ratchet ' +
+      '(scripts/lint-amount-format.mjs, #5195). All twelve share one `updateRefusals`; the count is ' +
       'pinned by scripts/lib/ratchet.test.mjs rather than trusted, because this row has now ' +
       'been stale three times. Weakening the module must run every surface whose gates import it; ' +
       'routing it to one would leave the others unguarded. ops joined in #3515 (its ops_checks ' +
@@ -697,6 +706,18 @@ export const ROUTING_MATRIX = [
     expect: ['code', 'frontend', 'ops'],
     kind: CONTRACT,
     why: 'Its self-test. Widening the exemption regex without running the gate is the failure this prevents.',
+  },
+  {
+    files: ['scripts/lint-amount-format.mjs'],
+    expect: ['code', 'frontend'],
+    kind: CONTRACT,
+    why: 'The amount-format ratchet (#5195) polices packages/frontend/src only, so the frontend job must run it; packages/ops is out of its scope.',
+  },
+  {
+    files: ['scripts/lint-amount-format.test.mjs'],
+    expect: ['code', 'frontend'],
+    kind: CONTRACT,
+    why: 'Its self-test. Dropping a key or loosening the marker check without running the gate is the failure this prevents.',
   },
   {
     files: ['packages/ops/package.json'],

@@ -26,6 +26,7 @@ import { FilterPill } from '@/components/ui/FilterPill'
 import { LinkChip } from '@/components/ui/LinkChip'
 import { FacetMenu, type ListFacet } from '@/components/ui/FacetMenu'
 import { ListNoMatch, ListShowMore, ListToolbar } from '@/components/ui/ListToolbar'
+import { ListDisclosureRow } from '@/components/ui/ListDisclosureRow'
 import { ListExportAction, ListExportNotice } from '@/components/ui/ListExportAction'
 import { PeriodPicker } from '@/components/ui/PeriodPicker'
 import { clearedListState, type ListState, type PeriodValue } from '@/components/ui/list-url-codec'
@@ -85,7 +86,7 @@ import { AGENT_STATUS, SALES_STATUS, type AgentStatus } from '@/lib/payment-stat
 import { formatAnalyticsTick } from '@/lib/analytics-format'
 import { budgetCaption, type BudgetCaptionRow } from '@/lib/budget-caption'
 import type { DashboardBudgetRemaining, DashboardOverview } from '@/lib/dashboard-attention'
-import { formatClockTime, timeAgo, truncate } from '@/lib/format'
+import { fiatDecimals, formatClockTime, timeAgo, truncate } from '@/lib/format'
 import type { DashboardAgentPreview } from '@/types/dashboard'
 import { AgentCard, type AgentCardDashboard } from '@/components/agent-panel/AgentCard'
 import type { Agent } from '@/hooks/useAgents'
@@ -277,6 +278,7 @@ const NOOP = () => {}
  * the accessible name cannot drift from the pixels.
  */
 const dsMoney = (n: number) =>
+  // amount-format: the design-system page demo formatter for sample chart data, not account data
   n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
 /**
@@ -472,6 +474,12 @@ const DS_BALANCE_SUMMARY = `Balance over 7 days: started at ${dsMoney(DS_BALANCE
 /** The rising sample (#4480): the same shape, ending higher than it started,
  *  so the specimen shows the success-green "Net change" as well as the neutral
  *  one. The delta is +$180.00. */
+/** The Amount `decimals` sample (#5194): one value under half a cent, so the column prints four. */
+const DS_AMOUNT_COLUMN = [
+  { name: 'Research agent', value: 12.4983 },
+  { name: 'Data-feed agent', value: 0.0031 },
+]
+
 const DS_BALANCE_RISING_POINTS: AreaPoint[] = [
   { label: 'Mon 1', value: 1120 },
   { label: 'Tue 2', value: 1180 },
@@ -1265,6 +1273,48 @@ function PagedListExample() {
   )
 }
 
+/**
+ * The list disclosure row (#5203): a named group of a list's rows behind one
+ * button, closed by default, naming the group and its size in both states —
+ * "Show 2 revoked" / "Hide 2 revoked". Drawn closed and open over a
+ * `DetailList`: the group's rows are a SECOND `DetailList`, because a
+ * `DetailList` is a `<dl>` and the button cannot sit inside one. The open
+ * instance is `defaultOpen` — interactive, so the page still renders at rest
+ * for the pixel gate and the reader can close it.
+ */
+function ListDisclosureRowExample() {
+  const visible = [
+    { label: 'Agent name', value: 'Borealis' },
+    { label: 'Status', value: 'Active' },
+  ]
+  const revoked = [
+    { label: 'Agent name', value: 'Atlas' },
+    { label: 'Revoked', value: '2 Sept 2026' },
+  ]
+  return (
+    <div className="grid gap-5 lg:grid-cols-2" data-testid="ds-list-disclosure-row">
+      <div>
+        <p className="mb-2 text-xs text-[var(--v2-ink-3)]">Closed — the group is hidden</p>
+        <Card hover={false} className="p-5">
+          <DetailList items={visible} />
+          <ListDisclosureRow count={2} label="revoked" divided>
+            <DetailList className="pt-3" items={revoked} />
+          </ListDisclosureRow>
+        </Card>
+      </div>
+      <div>
+        <p className="mb-2 text-xs text-[var(--v2-ink-3)]">Open — the same row, its rows below it</p>
+        <Card hover={false} className="p-5">
+          <DetailList items={visible} />
+          <ListDisclosureRow count={2} label="revoked" divided defaultOpen>
+            <DetailList className="pt-3" items={revoked} />
+          </ListDisclosureRow>
+        </Card>
+      </div>
+    </div>
+  )
+}
+
 /** FacetMenu and PeriodPicker on their own: pills, and the Analytics period. */
 function FacetPrimitivesExample() {
   const [category, setCategory] = useState<string[]>([])
@@ -1979,7 +2029,9 @@ export default function DesignSystemPage() {
                       <td className="px-4 py-2.5 align-top font-mono text-xs text-[var(--v2-ink)]">
                         {fg} on {bg}
                       </td>
+                      {/* amount-format: a WCAG contrast ratio (light theme), not money */}
                       <td className="px-4 py-2.5 align-top v2-tabular text-xs text-[var(--v2-ink-2)]">{light.toFixed(2)}:1</td>
+                      {/* amount-format: a WCAG contrast ratio (dark theme), not money */}
                       <td className="px-4 py-2.5 align-top v2-tabular text-xs text-[var(--v2-ink-2)]">{dark.toFixed(2)}:1</td>
                       <td className="px-4 py-2.5 align-top v2-tabular text-xs text-[var(--v2-ink-3)]">≥ {min}:1</td>
                     </tr>
@@ -3215,12 +3267,12 @@ export default function DesignSystemPage() {
       >
         <div className="max-w-xl space-y-4">
           <CodeBlock filename="Terminal" onCopy={() => toast.success('Command copied')}>
-            npx @haven_ai/connect@alpha
+            npx @haven_ai/connect@latest
           </CodeBlock>
           {/* Card width on a phone: the tail wraps instead of scrolling out of view. */}
           <div className="max-w-[300px]">
             <CodeBlock filename="Update command" onCopy={() => toast.success('Command copied')} wrap>
-              npx -y @haven_ai/connect@alpha --doctor
+              npx -y @haven_ai/connect@latest --doctor
             </CodeBlock>
           </div>
         </div>
@@ -4326,7 +4378,7 @@ export default function DesignSystemPage() {
       <Section
         title="Sales patterns"
         testId="ds-sales-patterns"
-        description="The pieces the Sales mockup marked NEW, approved on #4894 (2026-11-16) and documented in design-system.md (#4908). Sale rows are product-first — the product is the title, the payer the subline — and a payment with no sale record titles “No product recorded” in ink-3 (mutedTitle); a sale row carries no badge, like a confirmed payment. The Sales StatusBadge family is Received (success, detail panel only), Not counted (neutral, a move from the owner's own agent or account) and No longer offered (neutral, a product the seller no longer lists). The Products card's header carries a routine freshness line in its actions slot — “Read from <host> · 4m ago” from timeAgo, then Read now — which is not BalanceFreshnessIndicator, the amber stale-read warning. Spending / Revenue on Analytics is Tabs as a page data-source switch, held in ?view= beside ?period=; Revenue hides the Agent facet. Revenue stacks products from --v2-series-* by index: five products, then one neutral “Other”, no refusal marker. The Sales By-day chart splits by where the money was received when a period has Stripe-held sales: “In Haven” (index 0) and “In Stripe” (index 1), a zero segment dropped. Off, the Settings Sales section says “Keys not accepted while off” on a `SettingsRow`, with the status row above it carrying the switch. The show-once credential block is the copy-a-string shape, extracted in #4905 as ShowOnceCredentialBlock and used by PaymentCredentialsModal, ReplaceSigningKeyModal and the Sales key dialog."
+        description="The pieces the Sales mockup marked NEW, approved on #4894 (2026-11-16) and documented in design-system.md (#4908). Sale rows are product-first — the product is the title, the payer the subline — and a payment with no sale record titles “No product recorded” in ink-3 (mutedTitle); a sale row carries no badge, like a confirmed payment. The Sales StatusBadge family is Received (success, detail panel only), Not counted (neutral, a move from the owner's own agent or account), No longer offered (neutral, a product the seller no longer lists) and Not in your list (neutral, a product that sold but the seller's list never held). The Products card's header carries a routine freshness line in its actions slot — “Read from <host> · 4m ago” from timeAgo, then Read now — which is not BalanceFreshnessIndicator, the amber stale-read warning. Spending / Revenue on Analytics is Tabs as a page data-source switch, held in ?view= beside ?period=; Revenue hides the Agent facet. Revenue stacks products from --v2-series-* by index: five products, then one neutral “Other”, no refusal marker. The Sales By-day chart splits by where the money was received when a period has Stripe-held sales: “In Haven” (index 0) and “In Stripe” (index 1), a zero segment dropped. Off, the Settings Sales section says “Keys not accepted while off” on a `SettingsRow`, with the status row above it carrying the switch. The show-once credential block is the copy-a-string shape, extracted in #4905 as ShowOnceCredentialBlock and used by PaymentCredentialsModal, ReplaceSigningKeyModal and the Sales key dialog. A payer row on the Payers tab and a product row in the Products table open the Overview filtered to them: the row's NAME is the link, never the row, carrying the page's period as the list codec writes it, and Analytics' By product card passes no href so it stays unlinked."
       >
         <div className="grid items-start gap-5 lg:grid-cols-2" data-testid="ds-sales-specimens">
           {/* #4981: first in the grid, so its clip test can isolate it (a multi-track
@@ -4525,6 +4577,9 @@ export default function DesignSystemPage() {
           </ListControlsState>
           <ListControlsState label="Paging — a paged list's card ends with its footer row while pages remain: a hairline, then a centred “Show N more” (N = what the next page adds, at most the page size) in ink-2, “Loading…” while it fetches. Once every page is loaded the footer is gone and the card ends with its last row.">
             <PagedListExample />
+          </ListControlsState>
+          <ListControlsState label="A list disclosure row (#5203) — a secondary, named group of a list's rows behind one button, closed by default, naming the group and its size in both states: “Show 2 revoked” collapsed, “Hide 2 revoked” open. It is a plain button reached by Tab, with the filter group row's chevron and focus ring, and it carries its own top hairline in a page list. The group's rows render below it, in a region the component owns — a second DetailList, because a DetailList is a dl and the button cannot sit inside one. The row stays mounted and does not move when it opens; only its text and chevron change. It is not paging (that is ListShowMore) and not the desktop menus' option-group row (a menuitem). The open instance here is interactive.">
+            <ListDisclosureRowExample />
           </ListControlsState>
           <ListControlsState label="FacetMenu and PeriodPicker on their own — a pill facet (toggle buttons, aria-pressed) for a short category list, a single-select menu whose page default is not All (untinted at its default; tinted once changed), and the Analytics period: presets only, no All time, untinted at its 30-day default. Menu rows draw RadioMark (menuitemradio) or CheckboxMark (menuitemcheckbox).">
             <FacetPrimitivesExample />
@@ -5379,6 +5434,21 @@ export default function DesignSystemPage() {
               <p><Amount amount={0.0049} currency="USD" direction="out" /> <span className="text-xs text-[var(--v2-ink-3)]">— under a cent: exactly 4 decimals in the currency&apos;s own format (2026-10-22, superseding #3897&apos;s &lt;$0.01)</span></p>
               <p><Amount amount={0.00003} currency="SEK" /> <span className="text-xs text-[var(--v2-ink-3)]">— under 0.00005: &quot;&lt;&quot; against the smallest figure the format can show</span></p>
             </div>
+            {/* #5194: a COLUMN of figures decides its decimals once. One
+                value under half a cent, so both rows print four. */}
+            <dl className="mt-4 max-w-xs space-y-1.5 border-t border-[var(--v2-border)] pt-4 text-sm">
+              {DS_AMOUNT_COLUMN.map((row) => (
+                <div key={row.name} className="flex items-baseline justify-between gap-4">
+                  <dt className="text-[var(--v2-ink-2)]">{row.name}</dt>
+                  <dd className="v2-tabular">
+                    <Amount amount={row.value} currency="USD" decimals={fiatDecimals(DS_AMOUNT_COLUMN.map((r) => r.value))} />
+                  </dd>
+                </div>
+              ))}
+            </dl>
+            <p className="mt-2 text-xs text-[var(--v2-ink-3)]">
+              — a column: pass decimals from fiatDecimals over every value, and one figure under half a cent gives every row four
+            </p>
           </Card>
         </div>
       </Section>

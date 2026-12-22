@@ -18,7 +18,7 @@ and managing the account from the shell with `@haven_ai/cli`.
 ## Install
 
 ```bash
-npm install @haven_ai/sdk@alpha
+npm install @haven_ai/sdk@latest
 ```
 
 The package has three entries. `@haven_ai/sdk` is the full client. `@haven_ai/sdk/edge`
@@ -465,7 +465,8 @@ Hosted MCP and signer tools also return stable `code` values on recoverable x402
 | `PRICE_EXCEEDS_MAX` | The merchant-authoritative x402 price is above the caller's spending cap. No funding transfer was created. | Tell the user the live price exceeded the cap and retry only after they confirm a higher one. Payloads carry `next_action: stop_and_tell_user` and `retry_with_new_quote: true` — the latter means any retry needs a fresh quote, not that one should be attempted unattended. |
 | `AMBIGUOUS_MAX_AMOUNT` | Both `max_amount` (atomic units) and `max_amount_human` (whole tokens) were sent for one purchase. Nothing was contacted and nothing was spent. | Re-send with exactly one — `max_amount_human` for a cap the user stated in tokens, `max_amount` for an exact atomic figure. |
 | `MAX_AMOUNT_UNCONVERTIBLE` | `max_amount_human` could not be converted against this quote's asset — its decimals are unknown to Haven, or the cap has more decimal places than the asset supports. Nothing was spent. | Round the cap to the asset's decimals, or re-send it as an exact atomic `max_amount`. |
-| `MERCHANT_NOT_READY` | The merchant answered the quote probe with its own `503 { error: 'merchant_not_ready', reason_code, retry_after_s }` instead of a 402 — it cannot settle right now (e.g. its settlement wallet is out of gas). No payment was created. | Tell the user and retry later (`retry_after_s` in the message when given); do not treat it as a wrong endpoint. An out-of-gas refusal (`reason_code: settlement_wallet_out_of_gas`) needs the merchant's operator to top up its settlement wallet first; retrying before then is refused again. Payloads carry `next_action: stop_and_tell_user` and `retry_with_new_quote: true`. |
+| `MERCHANT_NOT_READY` | The merchant answered the quote probe — the MCP `tools/call` probe or the plain-HTTP quote (`haven_quote_x402`) — with its own `503 { error: 'merchant_not_ready', reason_code, retry_after_s }` instead of a 402: it cannot settle right now (e.g. its settlement wallet is out of gas, or its upstream refuses its key). No payment was created. | Tell the user and retry later (`retry_after_s` in the message when given); do not treat it as a wrong endpoint. An out-of-gas refusal (`reason_code: settlement_wallet_out_of_gas`) needs the merchant's operator to top up its settlement wallet first; retrying before then is refused again. Payloads carry `next_action: stop_and_tell_user` and `retry_with_new_quote: true`. |
+| `MERCHANT_CHECK_REFUSED` | A merchant kit proxy refused the unpaid request because the product's own pre-payment check did not say sell: `400 { error: 'sell_check_refused', code }` instead of a 402 (#5198). That call created no payment and funded nothing. | Tell the user which code the merchant gave. `not_found` (the target does not exist) and `not_allowed` (the target may not buy this product) are final for this target; `unavailable` means the merchant's check did not answer, so try again later (`retry_with_new_quote: true`). |
 | `PAYMENT_WINDOW_EXPIRED` | The funding/quote window closed before `haven_x402_sign_header`, `haven_submit`, or `haven_complete_mcp_tool` could finish. | Re-run `haven_pay_mcp_tool` with the same `idempotency_key`, then sign and complete the fresh quote. Payloads include `retry_with_new_quote: true`. |
 | `MERCHANT_REJECTED_AFTER_FUNDING` | The merchant rejected the paid retry. On eip3009 Haven's funding leg had succeeded; on erc7710 there is no funding leg (#2983). | eip3009: stop retrying the merchant and call `haven_sweep_delegate` so the user can recover stranded delegate USDC. erc7710: nothing to sweep — follow the message (re-quote later if the merchant declined to settle; otherwise check `haven_get_payment_status` after the payment window before re-quoting). |
 | `MERCHANT_UNRESPONSIVE_AFTER_FUNDING` | The merchant did not answer the paid retry before the timeout — NOT proof of rejection, the merchant may still settle late. On eip3009 Haven's funding leg had succeeded; on erc7710 there is no funding leg (#3000). | eip3009: check `haven_get_payment_status`, retry `haven_complete_mcp_tool` once, and only then call `haven_sweep_delegate` if no settlement appears. erc7710: nothing to sweep and `haven_complete_mcp_tool` has no erc7710 branch — do not retry it; check `haven_get_payment_status` after the payment window and re-quote only if it shows no settlement. |
@@ -598,6 +599,104 @@ await haven.reportX402MerchantOutcome({
   ...(response.ok ? {} : { merchantBody }),
 })
 ```
+
+There is a third outcome, `call_failed`, for one answer the status alone cannot
+decide: a `200` whose body says the payment settled and the call it paid for
+was not delivered (a merchant kit proxy's `upstream_failed_after_settlement`
+and its siblings). Classify the answer FIRST, before the `accepted` report in
+the snippet above: once a merchant response is recorded for a payment, Haven
+refuses `call_failed` for it. Then report the settlement hash, and then the
+outcome with the merchant's body:
+
+```ts
+import { merchantCallFailedAfterSettlementFor } from '@haven_ai/sdk'
+
+const failed = merchantCallFailedAfterSettlementFor(response.status, merchantBody)
+if (failed) {
+  // Haven verifies the settlement on-chain; the header is its proof. Never
+  // report the payment's OWN transaction this way: that post records a
+  // merchant response, and Haven then refuses `call_failed` for good.
+  // A payment with no transaction yet (a pending erc7710 payment) is not
+  // reported either: the post would confirm it and record a response.
+  if (status.txHash && failed.settlementTxHash !== status.txHash.toLowerCase()) {
+    await haven.reportSettlementEvidence(status.paymentId, failed.settlementTxHash, {
+      paymentHeader: receipt.paymentHeader!,
+    })
+  }
+  await haven.reportX402MerchantOutcome({
+    paymentId: status.paymentId,
+    outcome: 'call_failed',
+    merchantStatus: response.status,
+    merchantBody,
+  })
+}
+```
+
+Haven records it only for a payment whose settlement it has verified, and
+answers 409 `merchant_settlement_not_verified` otherwise. The payment then
+shows as needing attention, the money being with the merchant, and
+`getPaymentStatus()` answers `nextAction: stop_and_tell_user`: there is nothing
+to sweep, and paying again would pay twice. `HavenClient.fetch()` and
+`payX402Quote()` do this themselves for a request they pay, and it can add up
+to about 7 seconds to such a request while Haven is asked again for a
+settlement it cannot see yet. When Haven still does not record the event they
+write nothing in its place. The payment then reads as confirmed, with no
+`delivered`. Haven's backend has a settlement check on a two-minute tick that
+records such a settlement, and once it has, the payment stays that way. If no
+settlement is recorded after fifteen minutes the status reads
+`funded_but_unsettled` with `retry_original_x402_request`. A resume then cannot
+pay twice. With the delegate's funds gone the SDK refuses before contacting the
+merchant (`X402AlreadySettledError`). Otherwise it re-signs the same nonce,
+which a merchant kit proxy refuses with 402 `payment_mismatch`, and the SDK
+records that as a rejected retry.
+
+**What `accepted` may not carry (#5241).** `reportX402MerchantOutcome` refuses
+outcome `accepted` when `merchantBody` or `merchantResponse` (each read by
+itself) is a merchant kit answer about a settled payment that is not a
+delivery: one of the eight failed-call answers with a well-formed
+`payment.tx_hash`, `payment_in_flight`, `payment_used_for_other_product`, or a
+settled wrapper in the kit's shape under an `error` this SDK does not know (a
+non-empty `error` and a well-formed `payment.tx_hash`). It throws
+`HavenApiError` 400, before any request, with body
+`{ error_code: 'merchant_answer_not_a_delivery', merchant_answer, call_failed }`;
+when `call_failed` is `true`, report the same answer as outcome `call_failed`
+as above. The classification needs no settlement hash, so a hash that differs
+from the answer's does not let it through. `payment_already_delivered`, a
+known code with no well-formed `payment.tx_hash`, any other status and any
+other body are reported as before. The predicate is exported as
+`merchantAnswerNotADeliveryFor(status, body)`, and Haven's evidence route
+refuses such a `merchantResponse` too (400, same `error_code`).
+
+**The SDK retries such a call itself (#5199).** When `HavenClient.fetch()` or
+`payX402Quote()` gets that answer and it carries a `sign_in_with_x` challenge,
+the SDK presents the same payment again, in the same call: the same request,
+the same payment header, plus a `SIGN-IN-WITH-X` proof it signs with the
+delegate key. A merchant kit proxy then serves the call once more without a
+second charge. The limits are the SDK's own: at most two retries, whatever the
+answer says; a proof only for the https URL it just paid; only for the payment
+that answer names; and only once Haven has recorded the failed call, which it
+does only for a payment whose settlement it has verified. It never creates a
+second payment. You get the delivered answer when a retry delivers. Otherwise
+you get the FIRST answer, the `200` that said the call failed, which
+`merchantCallFailedAfterSettlementFor` classifies: the answer of a retry that
+did not deliver is never returned, so a non-2xx can never come back from a
+request that was paid. `retrySettledCall` is exported for a caller that sends
+its own paid request and holds the key.
+
+The sign-in it signs has the shape a merchant kit proxy's challenge has, and
+nothing more. The challenge may carry six fields (`domain`, `uri`, `version`,
+`nonce`, `issuedAt`, `expirationTime`) and its chain; anything more is
+refused. The `domain` must be exactly the host of the URL just paid and the
+`uri` exactly its origin and path. The nonce must be 16 to 64 lower-case hex
+digits, and the two times plain UTC timestamps. So what the merchant still
+chooses in the signed message is the nonce's hex digits and the digits of the
+two timestamps: no letters beyond a to f, and no words.
+
+It does not retry a payment whose settle outcome was unknown (a `503`). It
+does not go looking for failed calls later. A second call with the same
+idempotency key presents the cached payment again, and is treated like the
+first: up to two more retries. The signature is a sign-in message and moves no
+money.
 
 A `rejected` report writes the same open `merchant_retry_rejected_after_payment`
 reconciliation event the built-in retry writes, so the next

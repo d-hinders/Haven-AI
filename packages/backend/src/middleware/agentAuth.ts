@@ -138,7 +138,7 @@ function isSweepRecoveryRequest(request: FastifyRequest): boolean {
  * drift apart into four subtly different sentences that put that distinction
  * back.
  */
-const AGENT_KEY_DOCS = 'Present it as `Authorization: Bearer sk_agent_…` or `X-API-Key`. Run `npx @haven_ai/connect@alpha` to provision one; see /openapi.json.'
+const AGENT_KEY_DOCS = 'Present it as `Authorization: Bearer sk_agent_…` or `X-API-Key`. Run `npx @haven_ai/connect@latest` to provision one; see /openapi.json.'
 
 export const AGENT_MISSING_KEY_BODY = {
   error: 'Missing or invalid API key',

@@ -39,13 +39,13 @@ afterEach(() => {
 describe('hosted connector channel', () => {
   it('falls back to the SDK build channel when the variable is unset', async () => {
     const { channel, server } = await loadWithChannel(undefined)
-    expect(channel.HOSTED_CONNECTOR_CHANNEL).toBe('alpha')
-    expect(channel.hostedConnectorRerunCommand()).toBe('npx @haven_ai/connect@alpha')
-    expect(channel.hostedConnectorUpgradeCommand()).toBe('npx -y @haven_ai/connect@alpha --doctor')
+    expect(channel.HOSTED_CONNECTOR_CHANNEL).toBe('latest')
+    expect(channel.hostedConnectorRerunCommand()).toBe('npx @haven_ai/connect@latest')
+    expect(channel.hostedConnectorUpgradeCommand()).toBe('npx -y @haven_ai/connect@latest --doctor')
     // #3412: the instructions name the upgrade command, not the bare setup
     // re-run that stops at "Missing --setup" on an existing install.
     expect(server.HOSTED_INSTRUCTIONS).toContain(
-      'npx -y @haven_ai/connect@alpha --doctor and the repair line it prints; nothing has been spent at that point.',
+      'npx -y @haven_ai/connect@latest --doctor and the repair line it prints; nothing has been spent at that point.',
     )
   }, RELOAD_TIMEOUT_MS)
 
@@ -57,7 +57,7 @@ describe('hosted connector channel', () => {
     )
     // The literal that used to be hard-coded must be GONE, not merely joined by
     // a second one: a hint naming both channels is worse than either.
-    expect(server.HOSTED_INSTRUCTIONS).not.toContain('connect@alpha')
+    expect(server.HOSTED_INSTRUCTIONS).not.toContain('connect@latest')
   }, RELOAD_TIMEOUT_MS)
 
   it('carries the environment channel into the signer-compatibility advisory', async () => {
@@ -70,9 +70,9 @@ describe('hosted connector channel', () => {
     const { signerCompatibilityNotice } = await import('./tools.js')
     const compat = signerCompatibilityNotice(2)
     expect(compat.check).toContain('npx -y @haven_ai/connect@dev --doctor')
-    expect(compat.check).not.toContain('connect@alpha')
+    expect(compat.check).not.toContain('connect@latest')
     expect(compat.fallback).toContain('npx -y @haven_ai/connect@dev --doctor')
-    expect(compat.fallback).not.toContain('connect@alpha')
+    expect(compat.fallback).not.toContain('connect@latest')
   }, RELOAD_TIMEOUT_MS)
 
   it('the direct-payment notice names the upgrade command, never the bare setup re-run (#3412)', async () => {
@@ -89,7 +89,7 @@ describe('hosted connector channel', () => {
   it('treats an empty or whitespace value as unset', async () => {
     for (const blank of ['', '   ']) {
       const { channel } = await loadWithChannel(blank)
-      expect(channel.HOSTED_CONNECTOR_CHANNEL).toBe('alpha')
+      expect(channel.HOSTED_CONNECTOR_CHANNEL).toBe('latest')
     }
   }, RELOAD_TIMEOUT_MS)
 

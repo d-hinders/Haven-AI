@@ -38,6 +38,7 @@ vi.mock('../../accounting/index.js', async (importOriginal) => ({
 import db from '../../../db.js'
 import { describeDb, initDbHarness, resetDb } from '../../../infra/__tests__/helpers/db-harness.js'
 import { attachEvidenceHandler, attachMachinePaymentEvidence, listReceipts } from '../evidence.js'
+import { handleReconciliationEvent } from '../reconciliation.js'
 import {
   RECORD_EIP3009_MERCHANT_SETTLEMENT_SQL,
   findSiblingX402DelegationPaymentIds,
@@ -323,6 +324,42 @@ describeDb('eip3009 merchant settlement report → evidence (#3475)', () => {
       const page = await listReceipts(agentId, 10)
       expect(page?.receipts).toHaveLength(1)
       expect(page?.receipts[0]).toMatchObject({ funding_tx_hash: funding, settlement_tx_hash: SETTLE_A })
+    })
+
+    it('#5199: the whole life of a failed call: settlement verified, event recorded, a second settlement report leaves it open, the delivery closes it', async () => {
+      getTransactionReceipt.mockResolvedValue(goodReceipt())
+      const { agentId, userId } = await seedAgent()
+      const { id, funding } = await seedFunded({ agentId, userId })
+      const openFailedCall = async (): Promise<number> =>
+        (
+          await db.query(
+            `SELECT 1 FROM machine_payment_reconciliation_events
+              WHERE payment_intent_id = $1 AND event_type = 'merchant_call_failed_after_settlement' AND status = 'open'`,
+            [id],
+          )
+        ).rows.length
+      const proofStatus = async (): Promise<string | undefined> => (await readEvidence(id))[0]?.proof_status
+
+      // Before Haven knows of the settlement, the event is refused.
+      expect((await handleReconciliationEvent(agentId, id, 'x402', 'merchant_call_failed_after_settlement', funding, 'early', undefined)).statusCode).toBe(409)
+
+      // 1. The buyer reports the merchant's settlement hash. It is verified and recorded, and it is not a merchant response.
+      await report(agentId, id, SETTLE_A)
+      expect((await readIntent(id)).machine_metadata.merchant_settlement_tx_hash).toBe(SETTLE_A)
+      expect(await proofStatus()).toBe('payment_confirmed')
+
+      // 2. Now the event is recorded.
+      expect((await handleReconciliationEvent(agentId, id, 'x402', 'merchant_call_failed_after_settlement', funding, 'failed', undefined)).statusCode).toBeLessThan(300)
+      expect(await openFailedCall()).toBe(1)
+
+      // A settlement report again (idempotent) says nothing about delivery: the event stays open.
+      await report(agentId, id, SETTLE_A)
+      expect(await openFailedCall()).toBe(1)
+
+      // 3. The retry delivered: the merchant's answer is recorded, and that closes the event.
+      await reportOutcome(agentId, id, funding)
+      expect(await proofStatus()).toBe('merchant_response_observed')
+      expect(await openFailedCall()).toBe(0)
     })
 
     it('fires the accounting feed exactly once, AFTER the settlement hash is written (B1: no pre-settlement race)', async () => {

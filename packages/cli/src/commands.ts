@@ -23,7 +23,7 @@ import { checkTextForSecrets, MAX_FEEDBACK_TEXT_LENGTH } from './secret-check.js
 export const DEFAULT_API = 'https://havenbackend-production-8a00.up.railway.app'
 // Self-reported CLI version. Owned by scripts/release-bump.mjs, which rewrites
 // the string literal below on every release — keep it a bare quoted literal.
-export const CLI_VERSION = '0.15.0-alpha.0'
+export const CLI_VERSION = '0.16.0-alpha.0'
 
 /** #3303: the `X-Haven-Client` value every Haven API request from this CLI carries. */
 export const CLI_CLIENT_IDENTITY = `@haven_ai/cli/${CLI_VERSION}`
@@ -965,7 +965,7 @@ async function cmdBudgetGrant(args: ParsedArgs, d: ResolvedDeps): Promise<number
       [
         `Budget of ${args.flags.amount} ${token.symbol} per ${args.flags.period} minutes built for agent ${id}.`,
         args.flags.recipient ? `Recipient pin: ${args.flags.recipient}` : null,
-        'Open this link and approve — the budget goes live the moment you do:',
+        "Open this link in the user's own default browser and approve — the budget goes live the moment you do:",
         built.signing_url,
         `Delegation: ${built.delegation_hash} (version ${built.version})`,
         status === 'active' ? 'Approved and active.' : 'Waiting for your approval. Run the same command with --wait to poll until it is active.',
@@ -1047,7 +1047,7 @@ async function cmdBudgetRevoke(args: ParsedArgs, d: ResolvedDeps): Promise<numbe
     emit(d, args.flags.json, { agent_id: id, delegation_hash: hash, status, ...prepared }, () =>
       [
         'Revocation prepared — one approval, sponsored (no gas).',
-        'Open this link and approve to stop this budget:',
+        "Open this link in the user's own default browser and approve to stop this budget:",
         revokeUrl,
         `Delegation: ${hash}`,
         status === 'revoked' ? 'Revoked.' : 'The budget keeps working until you approve. Run the same command with --wait to poll until it is revoked.',
@@ -1467,7 +1467,7 @@ async function cmdAgentsConnect(args: ParsedArgs, d: ResolvedDeps): Promise<numb
         '',
         setup.connector_command,
         '',
-        `Then approve the budget: ${setup.approval_url}`,
+        `Then open this link in the user's own default browser and approve the budget: ${setup.approval_url}`,
         `Setup ${setup.setup_id} expires ${setup.expires_at}.`,
       ].join('\n'),
     )

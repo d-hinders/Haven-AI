@@ -128,7 +128,7 @@ The mechanics are identical. The difference is what you should look at.
 Re-key spans two places, because the new key is generated on the agent's machine and
 never leaves it. Haven only ever receives an address.
 
-> **Which `npx` package.** `@alpha` below is the production channel. If the setup
+> **Which `npx` package.** `@latest` below is the production channel. If the setup
 > command your dashboard handed you named a different `@haven_ai/connect@…` package
 > (a non-production deployment — the backend's setup response calls it
 > `connector_package`; see
@@ -141,7 +141,7 @@ never leaves it. Haven only ever receives an address.
 **1. On the machine that runs the agent**
 
 ```
-npx @haven_ai/connect@alpha --rekey
+npx @haven_ai/connect@latest --rekey
 ```
 
 Add `--name <slug>` if you wired the agent under a name. It prints a new **public
@@ -174,7 +174,7 @@ key, once**. Copy it.
 **3. Back on the machine**
 
 ```
-npx -y @haven_ai/connect@alpha --rekey-finish --api-key <the key> --runtime <your runtime>
+npx -y @haven_ai/connect@latest --rekey-finish --api-key <the key> --runtime <your runtime>
 ```
 
 Add the same `--name <slug>` if you used one, or run the line step 1 printed. This writes both new credentials in
@@ -204,7 +204,7 @@ The check that works compares what the API key authenticates as against what the
 signing key actually is:
 
 ```
-npx -y @haven_ai/connect@alpha --doctor --runtime <your runtime>
+npx -y @haven_ai/connect@latest --doctor --runtime <your runtime>
 ```
 
 Its `identity_match` check fails loudly when the two disagree — the state where an

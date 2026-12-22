@@ -1,4 +1,12 @@
-import { timeAgo, truncate, currencyLocale } from '@/lib/format'
+import {
+  timeAgo,
+  truncate,
+  currencyLocale,
+  fiatDecimals,
+  formatFiatDisplay,
+  isSubCent,
+  type FiatDecimals,
+} from '@/lib/format'
 // #3844: the instant voice is the budget caption helper's (#3806) — the same
 // three-distance phrasing a budget meter's "refills …" line uses, so a period
 // end can no longer be rendered in a private date dialect.
@@ -47,29 +55,57 @@ export function analyticsCurrencyLocale(currency: AnalyticsCurrency): string {
  * from the locale rather than from a hand-rolled string; the value itself
  * stays exactly what the endpoint sent.
  */
-export function formatAnalyticsAmount(amount: string, currency: AnalyticsCurrency): string {
-  return new Intl.NumberFormat(analyticsCurrencyLocale(currency), {
-    style: 'currency',
-    currency,
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(Number.parseFloat(amount))
+export function formatAnalyticsAmount(
+  amount: string,
+  currency: AnalyticsCurrency,
+  columnDecimals?: FiatDecimals,
+): string {
+  // #5194: the shared formatter, so a spend under half a cent reads `$0.0031`
+  // and not `$0.00`. `columnDecimals` is a table column's answer from
+  // `analyticsColumnDecimals`; a standalone figure passes none.
+  return formatFiatDisplay(Number.parseFloat(amount), currency, columnDecimals)
 }
 
-/** Same figure, compacted for narrow columns (`$1.2K`); thresholds are Intl's. */
+/**
+ * The two-or-four answer for a COLUMN of booked amounts (#5194): four when
+ * any row is under half a cent, else two. Decided once over the array a table
+ * receives, so it changes only when the period or a filter changes the rows.
+ */
+export function analyticsColumnDecimals(amounts: readonly string[]): FiatDecimals {
+  return fiatDecimals(amounts.map((amount) => Number.parseFloat(amount)))
+}
+
+/**
+ * Same figure, compacted for narrow columns (`$1.23K`); thresholds are Intl's.
+ * Compact notation has no four-decimal form, so a figure under half a cent
+ * reads as the full form does (`$0.0031`, `<$0.0001`), never `$0.00` (#5194).
+ */
 export function formatAnalyticsAmountCompact(amount: string, currency: AnalyticsCurrency): string {
+  const value = Number.parseFloat(amount)
+  if (isSubCent(value)) return formatFiatDisplay(value, currency)
   return new Intl.NumberFormat(analyticsCurrencyLocale(currency), {
     style: 'currency',
     currency,
     notation: 'compact',
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
-  }).format(Number.parseFloat(amount))
+  }).format(value)
 }
 
-/** A percentage of an integer count ("72%") — used by the share column. */
+/**
+ * A share in [0, 1] as a whole percent ("72%") — the Agents table's "N% of
+ * spend" caption and its phone disclosure line.
+ *
+ * A share that is not zero never reads "0%", and a share that is not the whole
+ * never reads "100%" (#5233): a rounded 0 reads "<1%" and a rounded 100 reads
+ * ">99%". The same floor the amount rule has, where a non-zero figure never
+ * reads as zero.
+ */
 export function formatSharePercent(share: number): string {
-  return `${Math.round(share * 100)}%`
+  const rounded = Math.round(share * 100)
+  if (share > 0 && rounded === 0) return '<1%'
+  if (share < 1 && rounded === 100) return '>99%'
+  return `${rounded}%`
 }
 
 /**
@@ -197,12 +233,9 @@ export function formatAnalyticsDay(dayIso: string): string {
  * into numbers anywhere else.
  */
 export function formatAnalyticsValue(value: number, currency: AnalyticsCurrency): string {
-  return new Intl.NumberFormat(analyticsCurrencyLocale(currency), {
-    style: 'currency',
-    currency,
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(value)
+  // #5194: per value, through the shared formatter. A chart's tooltip, data
+  // table and spoken summary are per value by the rule.
+  return formatFiatDisplay(value, currency)
 }
 
 /**

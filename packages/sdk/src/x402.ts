@@ -820,6 +820,16 @@ export interface X402SchemeSelection {
  *
  * Returns `null` when neither scheme has a payable entry — the caller decides
  * whether that is an error or a reason to look elsewhere.
+ *
+ * **The rule is applied among the entries it is handed, and it takes no
+ * chain (#5205).** Both selectors below it are positional, and a payable
+ * entry is one on either Base network, so a 402 that offers Base and Base
+ * Sepolia has its FIRST payable entry selected whichever chain the agent is
+ * on. A caller that knows the agent's chain narrows `accepts` to it first
+ * (`narrowX402PaymentRequiredToChain` / `x402QuoteForChain` in
+ * `x402-chain.ts`), so the preference is decided among the options on the
+ * agent's chain — another chain's erc7710 entry is never preferred over a
+ * standard entry the agent can actually pay.
  */
 export function selectX402SettlementScheme(
   accepts: X402PaymentOption[],

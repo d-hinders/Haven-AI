@@ -19,7 +19,10 @@
  *     SSRF-hardened quote probe (`source: 'ingestion'`,
  *     `domain_verified`/`verified_payable` both true — exactly the badge
  *     claim the epic allows: "this merchant controls the domain and we
- *     watched this endpoint answer a real x402 quote");
+ *     watched this endpoint answer a real x402 quote"). Since #5249 such an
+ *     entry is an MCP endpoint (`protocol: 'mcp'`) or a plain-HTTP x402 one
+ *     (`protocol: 'http'`, with its call shape and its network, and scoped to
+ *     that network's readers);
  *   - rows the Bazaar discovery cron wrote into `merchant_catalog`
  *     (`source: 'bazaar'`, #4245): the seller chose the name and description,
  *     and no operator reviewed them. Same refresh probe and badge rule as an
@@ -37,9 +40,9 @@ import type { CatalogRow } from '../modules/catalog/index.js'
 import {
   getCatalogSubmission,
   listVerifiedCatalogSubmissions,
-  type VerifiedCatalogListingRow,
+  submissionInChainScope,
 } from '../infra/repositories/catalog-submissions.js'
-import { marketplaceChainIds } from '../modules/catalog/index.js'
+import { ingestionChainScope, marketplaceChainIds, merchantOf, serializeIngestion } from '../modules/catalog/index.js'
 import { CATALOG_ROW_WITH_MERCHANT_SELECT, type CatalogRowWithMerchant } from '../infra/repositories/merchants.js'
 import { escapeLikeContains } from '../infra/sql-like.js'
 
@@ -100,18 +103,6 @@ const PUBLIC_CATALOG_FIELDS = [
   'merchant',
 ] as const
 
-/** The `merchant` object of a catalog entry, or null when the row carries none. */
-export function merchantOf(row: CatalogRowWithMerchant) {
-  if (!row.merchant_id || !row.merchant_slug || !row.merchant_name) return null
-  return {
-    id: row.merchant_id,
-    slug: row.merchant_slug,
-    name: row.merchant_name,
-    listing_status: row.merchant_listing_status ?? 'live',
-    is_test_merchant: row.merchant_is_test_merchant ?? false,
-  }
-}
-
 /** The host of a merchant endpoint, or null if it will not parse. */
 export function endpointHost(resourceUrl: string | null | undefined): string | null {
   if (!resourceUrl) return null
@@ -132,6 +123,8 @@ export function toPublicListing(entry: Record<string, unknown>): Record<string, 
 }
 
 export { PUBLIC_CATALOG_FIELDS, CATALOG_ROW_WITH_MERCHANT_SELECT }
+// The ingestion row's wire shape and chain scope live in the module (#5249).
+export { ingestionChainScope, merchantOf, serializeIngestion }
 export type { CatalogRowWithMerchant }
 
 /**
@@ -236,43 +229,6 @@ export function serialize(row: CatalogRow & CatalogRowWithMerchant) {
 }
 
 /**
- * A self-submitted, ownership-proven, probe-verified entry as a catalog row.
- * Pointer-shaped by design: the probe stores no prices (epic #1717), so every
- * price field is null and the badge IS the payload.
- */
-export function serializeIngestion(row: VerifiedCatalogListingRow) {
-  return {
-    id: row.id,
-    name: row.name ?? 'Payable service',
-    description: row.description ?? '',
-    category: 'api',
-    resource_url: row.resource_url,
-    rail: 'x402' as const,
-    protocol: 'mcp' as const,
-    tool_name: row.entrypoint,
-    tool_arguments: null,
-    // #3769: the ingestion probe stores no call semantics — a self-submitted
-    // row is a bare resource URL until an operator curates a schema/method
-    // onto it.
-    tool_arguments_schema: null,
-    http_method: null,
-    body_type: null,
-    body_example: null,
-    price_display: null,
-    price_atomic: null,
-    asset: null,
-    network: null,
-    asset_transfer_methods: null,
-    status: 'active' as const,
-    verified_at: row.last_verified_at,
-    source: 'ingestion' as const,
-    domain_verified: true,
-    verified_payable: true,
-    merchant: merchantOf(row),
-  }
-}
-
-/**
  * One entry's provenance tag for the merged listing's ORDER BY. A Bazaar row
  * sorts after a self-submitted one: both are third-party listings, but only
  * the self-submitted one proved it controls its domain (#4245).
@@ -343,8 +299,9 @@ export default async function catalogRoutes(app: FastifyInstance): Promise<void>
         // A dashboard user or a credential-less reader sees the chains the
         // marketplace lists (`HAVEN_MARKETPLACE_CHAIN_IDS`, else the deploy
         // list, else every chain) — prod lists 8453 and hides testnets
-        // outright (epic #3077 decision 4). Operator half only: ingestion
-        // rows carry `network: null` and are never chain-filtered.
+        // outright (epic #3077 decision 4). An MCP ingestion row carries
+        // `network: null` and is never chain-filtered; a plain-HTTP one is
+        // (#5249, below).
         const listed = marketplaceChainIds()
         if (listed !== null) {
           values.push(listed.map((id) => `eip155:${id}`))
@@ -364,13 +321,15 @@ export default async function catalogRoutes(app: FastifyInstance): Promise<void>
 
       // Ingestion half (#1715, epic #1717): verified_payable self-submitted
       // entries, same read-only contract, for BOTH clients. Agents get them
-      // too — an x402 endpoint is self-describing about scheme/chain at pay
-      // time, so the directory entry is discoverable on any chain and the
-      // payment step negotiates. The agent chain filter applies only to the
-      // operator-curated half (which carries an explicit `network`); category,
-      // rail and search filters apply to both halves.
+      // too — an MCP x402 endpoint is self-describing about scheme/chain at
+      // pay time, so the directory entry is discoverable on any chain and the
+      // payment step negotiates. A plain-HTTP entry (#5249) names ONE network,
+      // the one its merchant is paid on, so it follows the operator half's
+      // rule: an agent sees it on its own chain only, any other reader on the
+      // chains the marketplace lists. Category, rail and search filters apply
+      // to both halves.
       {
-        const ingestion = (await listVerifiedCatalogSubmissions())
+        const ingestion = (await listVerifiedCatalogSubmissions(ingestionChainScope(request)))
           .filter((row) => {
             if (normalizedCategory && normalizedCategory.toLowerCase() !== 'api') return false
             if (rail !== undefined && rail !== 'x402') return false
@@ -429,8 +388,15 @@ export default async function catalogRoutes(app: FastifyInstance): Promise<void>
       return serialize(row)
     }
     const submission = await getCatalogSubmission(request.params.id)
-    if (submission && submission.status === 'verified_payable' && !request.agent) {
-      return serializeIngestion(submission)
+    if (submission && submission.status === 'verified_payable') {
+      // An MCP ingestion row is served by id to non-agent readers only, as
+      // before. A plain-HTTP one (#5249) follows the listing's chain scope:
+      // an agent on its network gets it, and nobody outside the scope does.
+      const visible =
+        submission.protocol === 'http'
+          ? submissionInChainScope(submission, ingestionChainScope(request))
+          : !request.agent
+      if (visible) return serializeIngestion(submission)
     }
     return reply.code(404).send({ error: 'Catalog entry not found' })
   })

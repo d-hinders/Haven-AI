@@ -28,7 +28,7 @@ covers:
   - packages/backend/src/infra/repositories/analytics.ts
   - packages/backend/src/modules/mpp/budget-precheck.ts
   - packages/backend/src/routes/machine-payments.ts
-last-verified: "2026-11-18"
+last-verified: "2026-11-26"
 ---
 
 # Analytics
@@ -100,7 +100,23 @@ money went; it renders at zero too, because "$0.00 / No transfers between your
 accounts" is a fact about the period and a tile that came and went would move
 the grid under the reader. A period whose only money moved between the owner's
 accounts is not empty: it renders the tiles, with Revenue at zero and the Not
-counted tile carrying the figure.
+counted tile carrying the figure. Every figure here follows the one decimals
+rule (epic #5192, #5193): two decimals by default, four when the amount needs
+them — the Revenue tile, the Not counted tile, the chart's spoken total and the
+By product rows, whose Revenue column is decided once for the whole column so
+the decimal points line up. The average sale is the one exception: two decimals
+unless it is under a cent. The full rule, converted currencies included, is in
+[`design-system.md`](design-system.md). The spending view follows the same rule
+in its booked form (#5194): its figures have no exact token amount behind them,
+so a figure shows four decimals only when it is under half a cent (`$0.0031`,
+`<$0.0001` below the floor) and two otherwise. The Spent column of the agents
+table and of the merchants table decides once for the whole column, so one row
+under half a cent puts four decimals in every cell, each its booked figure
+(`$12.4983`); the tiles, the comparison caption, the phone cards, the chart's
+tooltip, data table and spoken summary, and the Balance over time chart decide
+per value. In USDC mode the Revenue tile carries "USDC" in its
+unit slot and, from 1,000 USDC, the compact value size, so a five-digit total
+stays on one line (#5105).
 
 **Revenue over time** is the shared `StackedBarChart`, one slot per calendar day
 of the period, stacked by product: the five products with the most revenue take
@@ -109,13 +125,42 @@ ink, and payments with no sale record take the second neutral ink — so the sta
 adds up to the Revenue tile instead of quietly leaving a class of money out. The
 chart passes `hideRefusals`: a refused payment is not a sale, and a Refusals
 column would read "Refusals 0" on every day. **By product** is the shared
-breakdown card the Sales page uses, fed by the same summary, so the two pages
-cannot disagree about what a product line says.
+breakdown card; the Sales page's Products table builds its Revenue and Sales
+cells from the same `productLines` and the same summary (#5188), so the two
+pages cannot disagree about what a product line says. The card can carry
+a per-line action — the Sales Payers tab's *Add to contacts* is its only
+consumer — and this side passes none, so the Analytics card renders no action
+column (#5190). It can also carry a per-line link (#5189), and this side passes
+none of those either: a row here is a figure, not a way into another page.
+
+**A row on Sales opens its payments** (#5189). On the Sales page's Payers tab
+and in its Products table the row's NAME is a link — the row itself is not, so
+a row action is never nested inside one — and it opens the Overview filtered to
+that one facet, keeping the page's period: a payer row goes to
+`/sales?payer=<address, lowercased>` (the value the Overview's Payer facet
+writes), a product row to `/sales?product=<productFacetValue(product_id)>`, and
+"No product" to `/sales?recorded=no_product`, which selects exactly the
+payments the summary counts as `without_product` (both read `kind =
+'no_product'` from the same relation). The URL is built by one helper in
+`lib/sales.ts` with `URLSearchParams`, the way this page's
+`merchantsLinkTarget` builds its Transactions link: no `tab` (the Overview is
+the default and is written without one), the period as the codec writes it (a
+rolling preset stays a preset, the default 30 days is omitted, a custom range
+carries `from` and `to`), and no search or other facet. "Other payers",
+"Several payers", "Other" and a row with no sales in the period carry no link:
+none of them has a filter value.
+
+**A payer's total can be larger after the click.** The Payer filter also
+matches a payment made by several payers at once in which that payer had a
+part, while the By payer row leaves those under "Several payers". The Overview
+then shows more than the row did. That is what the filter means, and it is
+stated here rather than changed.
 
 The revenue side hides the Agent facet: the Sales reads are the merchant
 account's, not an agent's, so an agent filter there would name a control that
 changes nothing. A **View in Sales** link takes its place, opening the Sales
-page where every sale, its payer and its product live.
+page's Products tab (`/sales?tab=products`), where one table carries each
+product's revenue beside its price, network and status; every sale is on that page's Overview tab and its payers on Payers.
 
 The revenue side's states are its own: one skeleton in the settled layout's
 shape while the read is in flight, the page's one error state with one retry if
@@ -204,7 +249,9 @@ budget can still be spent and the Agents-near-their-budget tile counts it)
 (#3540). Its columns (#4333): the agent's Monogram and name (a revoked agent
 gets the shared "Revoked" badge, not a truncated row), **Spent** with "N% of
 spend" under it (the former Share column merged into the figure it was a share
-of), Payments, **Refused** as a link to that agent's refused attempts
+of; a share that is not zero never reads 0% and one that is not the whole never
+reads 100%, so the caption reads "<1% of spend" or ">99% of spend" there, and
+it stays on one line in every row, #5233), Payments, **Refused** as a link to that agent's refused attempts
 ("1 · 2 attempts" when the attempts differ, on one line, the same string the
 phone row prints — #4426), **Budget** through the shared caption helper's
 compact `style: 'row'` caption, the one the dashboard agent row uses, with no

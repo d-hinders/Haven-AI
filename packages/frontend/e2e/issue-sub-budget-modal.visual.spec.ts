@@ -177,7 +177,7 @@ test.describe('issue sub-budget modal visual regression (#3506)', () => {
 
       test('empty form', async ({ page }) => {
         const { dialog, panel } = await openModal(page)
-        await expect(dialog.getByTestId('sub-budget-ceiling')).toContainText('250 USDC per week')
+        await expect(dialog.getByTestId('sub-budget-ceiling')).toContainText('250.00 USDC per week')
         await capture(page, panel, `agents-issue-sub-budget-empty-${vp.name}.png`)
       })
 

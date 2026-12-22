@@ -1045,9 +1045,10 @@ price reservation. A degraded or tool-less MCP row keeps the manual fallback
 `haven_pay_mcp_tool`. A plain-HTTP row hands off to `haven_quote_x402` (#3423)
 with the same call the discovery hint above carries: `url`, `method` when the
 row declares one, and `headers` with `body` when it has an example body (#5252;
-it was the `url` alone, so a POST product was quoted with a GET). An unknown row names `haven_discover_tools`. When
-ready to buy, call `haven_prepare_catalog_purchase` with a cap;
-that paid preflight obtains a fresh live quote and checks the cap independently.
+it was the `url` alone, so a POST product was quoted with a GET). An unknown row
+names `haven_discover_tools`. When ready to buy, call
+`haven_prepare_catalog_purchase` with a cap; that paid preflight obtains a
+fresh live quote and checks the cap independently.
 When the user stated no cap, the documented convention
 ([#1548](https://github.com/d-hinders/Haven-AI/issues/1548)) is quote first and
 cap at the live quoted amount — never invented headroom; a price rise between

@@ -725,7 +725,7 @@ route, or refused when it is not a product route.
 | `pay_to` | Yes | The receiving address. One setting of the deployment; every product is paid to it. |
 | `settlement.scheme` | Yes | `exact`. The kit does not offer `upto` or `batch-settlement`. |
 | `settlement.facilitator` | Yes | `coinbase-cdp`, the only value for the pilot: the #4890 core is Coinbase's client. |
-| `settlement.methods` | Yes | `["eip3009"]`. The kit advertises EIP-3009 only; ERC-7710 is later work (#4887). |
+| `settlement.methods` | Yes | `["eip3009"]`. The kit advertises EIP-3009 only; ERC-7710 is later work (#5254). |
 | `terms` | Yes | The rules of the sale, stated by the kit and true for every product. See *The rules of the sale* below. |
 | `payment` | Yes | How to pay: the accepted headers, the x402 version and the specification. See *How to pay* below. |
 | `products[]` | Yes | The products-file objects, with one change: `route` carries the deployment's `BASE_PATH` in front of the path, so it is the absolute path a buyer calls (#5034). A path parameter is listed as the file writes it, `{name}`, and the buyer replaces it with a value (#5129). The other fields are as the products file spells them: `id`, `name`, `model`, `price`, `price_usdc`, `output_token_cap`, `description`, and the optional `input_example`, `input_schema`, `output_example` and `output_schema`. |
@@ -900,7 +900,7 @@ What those pages say decides where the directory fields go:
   setting `DIRECTORY_LISTING` is therefore `off` by default; with it `off` the
   challenge carries no `extensions.bazaar`. Haven's demo (#4892) leaves it off:
   the owner decision of 2026-11-17 on [#4884](https://github.com/d-hinders/Haven-AI/issues/4884) keeps the demo unlisted and parks
-  listing in #4887.
+  listing in #5254.
 - With `DIRECTORY_LISTING=on` the proxy builds the block from the products
   file, and this document mirrors the same metadata so every reader sees it:
 
@@ -922,7 +922,7 @@ The seller guide does not give the full JSON schema of `extensions.bazaar` or
 a required-or-optional table. Building the block, and checking it with
 Coinbase's validator (`POST https://api.cdp.coinbase.com/platform/v2/x402/validate`
 with `{"resource": ..., "method": ...}`, no API key; it checks reachability,
-the 402 answer and the block), belongs with listing in #4887. The pilot builds
+the 402 answer and the block), belongs with listing in #5254. The pilot builds
 `DIRECTORY_LISTING=off` only.
 
 One side effect to know when listing is turned on: Haven's SDK reads an
@@ -935,7 +935,7 @@ cost of one extra unpaid request against the per-IP limit. A product with an
 `invalid_request_body` instead (section 3), unless its schema admits it, and a
 product that pins a `model` answers it 400 `model_required`, because the `model`
 check runs first; when listing is built
-(#4887), that probe must still reach its 402, so this answer needs a decision
+(#5254), that probe must still reach its 402, so this answer needs a decision
 there.
 
 Conditions the deployment inherits, from the same pages:
@@ -1097,7 +1097,7 @@ The Haven account never appears in the transfer and must not appear in the
 record.
 
 For an **ERC-7710** payment (the demo merchant's behaviour today, the kit's
-after #4887; the kit itself advertises EIP-3009 only) the merchant redeems a
+after #5254; the kit itself advertises EIP-3009 only) the merchant redeems a
 chain of delegations and the USDC moves **from the buyer's Haven account**
 straight to the merchant. The merchant's own record and receipt name the
 agent's **delegate smart account** as `payer` — the settlement child's
@@ -1664,7 +1664,7 @@ The command reads the columns the table has (`PRAGMA table_info`), so a store
 made before `first_path` existed is listed with a null path and is not
 upgraded. It cannot record that a refund was made: the store has no such
 state, so a refunded payment stays listed. It names the payer only as the
-address that paid, and where a refund goes is not decided here (#4887).
+address that paid, and where a refund goes is not decided here (#5254).
 
 The text output escapes what it prints from the store (#5248): every character
 the kit refuses in a products file (`FORBIDDEN_TEXT` in `src/products.ts`) is
@@ -1912,7 +1912,7 @@ funds from a faucet.
   merchant's own test money, that it did not come from a Haven agent, and what
   that leaves unchecked: a public `https` address, an agent with an open budget,
   and the funding leg. To be looked at again before Base mainnet (the owner's
-  go-live step, #5061) or fees (#4887 item 9).
+  go-live step, #5061) or fees (#5254 item 9).
 
 ### The upstream key
 
@@ -3225,13 +3225,13 @@ outbox's 24 hours. The README's
 
 - The sales ingest route's path (`POST /merchant/sales`) is settled by #4897 (section 5); the merchant key's format is #4896's.
 - The licence and the distribution decision come after the pilot (owner decision on [#4884](https://github.com/d-hinders/Haven-AI/issues/4884)).
-- Listing a deployment in Coinbase's directory, and any other directory, is outside the kit epic (#4884) and parked in #4887; section 4 names the fields and keeps them off by default.
+- Listing a deployment in Coinbase's directory, and any other directory, is outside the kit epic (#4884) and parked in #5254; section 4 names the fields and keeps them off by default.
 - **Owner decision (2026-12-05, recorded on #5148):** per-IP limits cannot tell hosted Haven buyers apart, because they all reach a merchant from Haven's servers (section 7). The pilot accepts the shared throttle for now; the question is reopened only if a pilot shows Haven buyers being throttled. A request whose header matches a known key's digest is never answered 429 (section 7), so the exposure is unpaid and unverified requests. The evidence is read from the proxy's `unpaid_traffic` lines, `rate_limited.unpaid_per_address` (section 12, #5153): a run of those counts on a deployment Haven buyers use is what the shared throttle looks like.
 - **Owner decision (2026-12-20, #5199):** the first of the cases below, a call that fails after settlement, is now retried by Haven's SDK in the same paid request, at most twice, with the proof (section 8). The other cases are unchanged.
-- **Owner decision (2026-12-03):** a Haven buyer has paid for nothing, until a Haven-side retry path exists, whenever its payment needs any forward other than the reserving request's first, because that forward needs a `SIGN-IN-WITH-X` proof the SDK does not send yet (section 6). The cases: its call fails after settlement (section 8); its settle outcome is unknown, the proxy answers 503 `settlement_unknown`, and the settle lands later; the proxy restarts mid-settle, or the holder passes `RESERVATION_DEADLINE_MS`, and the settle had landed; the proxy crashes mid-forward; and Haven's own 300 s deadline passes first when every step runs to its limit (all section 6). **Decided 2026-12-03 (owner, recorded on #4884): the pilot accepts that.** The merchant refunds by hand from its log. A Haven-side retry (which would present the payment again with a `SIGN-IN-WITH-X` proof) is not built before the first live payment and is later work in #4887.
+- **Owner decision (2026-12-03):** a Haven buyer has paid for nothing, until a Haven-side retry path exists, whenever its payment needs any forward other than the reserving request's first, because that forward needs a `SIGN-IN-WITH-X` proof the SDK does not send yet (section 6). The cases: its call fails after settlement (section 8); its settle outcome is unknown, the proxy answers 503 `settlement_unknown`, and the settle lands later; the proxy restarts mid-settle, or the holder passes `RESERVATION_DEADLINE_MS`, and the settle had landed; the proxy crashes mid-forward; and Haven's own 300 s deadline passes first when every step runs to its limit (all section 6). **Decided 2026-12-03 (owner, recorded on #4884): the pilot accepts that.** The merchant refunds by hand from its log. A Haven-side retry (which would present the payment again with a `SIGN-IN-WITH-X` proof) is not built before the first live payment and is later work in #5254.
 - A periodic statement that sums a buyer's per-call receipts is later work (section 11).
 - ERC-7710 support, and advertising it when a facilitator supports it, is
-  #4887's. The kit advertises EIP-3009 only.
+  #5254's. The kit advertises EIP-3009 only.
 - Opper's terms for the demo are checked in #4892 before the demo is shown
   outside Haven.
 - The proxy's money-path classification is the owner's decision recorded on

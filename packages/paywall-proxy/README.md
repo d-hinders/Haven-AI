@@ -2610,8 +2610,9 @@ yourself, with no approval step. You need three things:
   a redirect or a 400 included, fails the check. Try it before you submit.
 
 1. **Submit your address, without a path.** Haven first asks this exact address
-   whether it is an MCP server, with one `POST`. Your proxy answers 404 at `/`; a
-   product path would count as one more unpaid call to that product.
+   whether it is an MCP server, with one `POST`. Your proxy answers 404 at `/`,
+   unless you sell a product there; the path of a `POST` product would count as
+   one more unpaid call to it.
 
    ```bash
    curl -s -X POST https://havenbackend-dev-8b95.up.railway.app/catalog/submit \
@@ -2639,8 +2640,8 @@ yourself, with no approval step. You need three things:
 
 To check your product, Haven asks the submitted address whether it is an MCP
 server, reads `https://<your host>/.well-known/x402`, and sends **one unpaid
-request** to the product, with your `input_example` as the body. It pays
-nothing. The request counts against your limit on unpaid calls, and a product
+request** to the product, with your `input_example` as the body for a `POST`.
+It pays nothing. The request counts against your limit on unpaid calls, and a product
 with a `sell_check` runs that check. Haven repeats this about once a
 day, and three failures in a row take the listing down. Each request has five
 seconds to answer, so on Railway keep Sleep off while you are listed: a cold start
@@ -3125,7 +3126,7 @@ of what you refunded, by `key` or by `tx_hash`.
 
 **The address that paid** is the payer the payment's authorization named. The
 command says nothing about where a refund should go; that is decided in the
-refund work of [#4887](https://github.com/d-hinders/Haven-AI/issues/4887).
+refund work of [#5254](https://github.com/d-hinders/Haven-AI/issues/5254).
 
 **The proxy must be stopped, or a copy read.** A running proxy holds the
 store's lock, which shuts readers out too. Run against it, the command exits 1
@@ -3278,7 +3279,7 @@ to the section that explains it.
   ([x402 version 1](#x402-version-1)).
 - **A Haven agent needs an open budget.** An agent whose budget is pinned to one
   recipient cannot pay an arbitrary merchant ([Who can pay](#who-can-pay)).
-  #4887 item 11 (ERC-7710 in the kit) is what lifts it.
+  #5254 item 11 (ERC-7710 in the kit) is what lifts it.
 - **A payment from your own agent or account is not a sale.** It is a move
   between your accounts, so it does not appear as revenue on the Sales page
   ([Who can pay](#who-can-pay)).
@@ -3345,7 +3346,7 @@ to the section that explains it.
   decided on 2026-12-21 and does not open mainnet: that is a separate go-live
   step by the owner (#5061).
 - **No Coinbase directory listing.** `DIRECTORY_LISTING=on` is refused at
-  startup ([All settings](#all-settings)). It is parked in #4887. Haven's own
+  startup ([All settings](#all-settings)). It is parked in #5254. Haven's own
   catalogue takes your proxy
   ([Get listed in Haven's catalogue](#get-listed-in-havens-catalogue)).
 - **A platform domain cannot be listed in Haven's catalogue.** The domain proof

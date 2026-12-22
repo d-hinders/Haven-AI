@@ -228,8 +228,9 @@ the budget in the Haven dashboard, or wait for the period reset.
    and \`next_arguments\` name the exact next call — act on those first; the
    prose in this section is fallback and debugging detail. If the catalog
    row is a plain-HTTP x402 paywall (no MCP tool metadata), the response
-   instead names \`mcp__haven__haven_quote_x402\` with the entry's resource
-   URL as \`url\`. If an MCP row is degraded or has no tool name, the response
+   instead names \`mcp__haven__haven_quote_x402\` with the call the
+   row declares (\`url\`, and \`method\`, \`headers\` and \`body\` when it has
+   them). If an MCP row is degraded or has no tool name, the response
    instead names \`mcp__haven__haven_pay_mcp_tool\` (merchant URL, tool name,
    arguments) as the manual fallback.
 

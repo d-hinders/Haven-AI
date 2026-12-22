@@ -27,16 +27,18 @@
  * `serializeMcpTransport` — are imported from that shared ownership, never
  * copied here.
  *
- * Two helpers it calls are NOT shared, and stay in support anyway:
- * `quoteMcpToolCall` and `getUsableCatalogMcpEntry` have this capability as
- * their only consumer, which by the epic's own rule would make them ours. The
+ * Three helpers it calls are NOT shared, and stay in support anyway:
+ * `quoteMcpToolCall`, `getUsableCatalogMcpEntry` and `plainHttpCatalogCall`
+ * have this capability as their only consumer, which by the epic's own rule would make them ours. The
  * argument for leaving them is recorded per-export in
  * `tools/support/shared-helper-ownership.test.ts`, not hand-waved here — in
  * short, `quoteMcpToolCall` is the wrapper around the #1271/#1301 bounded
  * same-origin discovery perimeter and moving it forks a pattern
  * `packages/mcp` also implements, and `getUsableCatalogMcpEntry`'s refusal
  * shape is pinned by #2811's resume tests, which could not import it from
- * here without breaking the dependency rule above.
+ * here without breaking the dependency rule above. `plainHttpCatalogCall`
+ * (#5252) sits beside that refusal, which builds its handoff with it and may
+ * not import from here.
  */
 import {
   AgentPaymentNextAction,
@@ -60,7 +62,7 @@ import {
   readMaxAmountCap,
   requireSettleableSelection,
 } from './support/cap-price.js'
-import { getUsableCatalogMcpEntry } from './support/catalog-entry.js'
+import { getUsableCatalogMcpEntry, plainHttpCatalogCall } from './support/catalog-entry.js'
 import { refuseUnshareableCheckoutDetails } from './support/checkout-details.js'
 import { resolveCatalogCallArguments } from './support/catalog-arguments.js'
 import { DELEGATION_EXPIRED_OMITTED_REASON, HostedToolError, runTool } from './support/errors.js'
@@ -124,22 +126,7 @@ function discoveryHintFor(entry: {
   bodyExample?: Record<string, unknown> | null
 }): DiscoveryHint {
   if (entry.protocol !== 'mcp') {
-    // #3769: a GET-only hint for a POST-declared resource described a call
-    // the merchant cannot answer usefully (Anchor's token price answers a
-    // GET 402 but its paid call is a POST with a {symbol} body). The hint
-    // carries the declared shape; a row that declares none stays GET-only.
-    const args: { url: string; method?: string; headers?: Record<string, string>; body?: string } = {
-      url: entry.resourceUrl,
-    }
-    if (entry.httpMethod) args.method = entry.httpMethod
-    if (entry.bodyExample) {
-      // #5249: the body travels with its Content-Type. No tool infers one: a
-      // merchant kit refuses a product with an `input_schema` without it, and
-      // any other API would receive the paid call as plain text.
-      args.headers = { 'Content-Type': 'application/json' }
-      args.body = JSON.stringify(entry.bodyExample)
-    }
-    return { suggested_tool: 'haven_quote_x402', suggested_arguments: args }
+    return { suggested_tool: 'haven_quote_x402', suggested_arguments: plainHttpCatalogCall(entry) }
   }
   if (entry.status === 'degraded') {
     return {

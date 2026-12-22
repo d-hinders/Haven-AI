@@ -199,7 +199,8 @@ describe('generic skill content', () => {
       HAVEN_SKILL_MD.indexOf('**Signing:**'),
     )
     expect(step4).toMatch(/plain-HTTP x402 paywall[\s\S]*?haven_quote_x402/)
-    expect(step4).toContain('as `url`')
+    // #5252: the handoff carries the row's whole declared call, not the URL alone.
+    expect(step4).toMatch(/with the call the\s+row declares \(`url`, and `method`, `headers` and `body` when it has\s+them\)/)
     expect(step4).toMatch(/degraded or has no tool name[\s\S]*?haven_pay_mcp_tool/)
   })
 

@@ -564,6 +564,67 @@ describe('haven_quote_catalog_purchase', () => {
     expect(recordedCalls()).toHaveLength(1)
   })
 
+  // #5252: the refusal carries the row's whole declared call, on both tools
+  // that refuse it, and it is the SAME call discovery suggests for the row.
+  it.each([
+    [
+      'a method and an example body',
+      { http_method: 'POST', body_type: 'json', body_example: { symbol: 'BTC' } },
+      {
+        url: 'https://merchant.test/paid',
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{"symbol":"BTC"}',
+      },
+    ],
+    [
+      'a method without a body',
+      { http_method: 'GET', body_type: null, body_example: null },
+      { url: 'https://merchant.test/paid', method: 'GET' },
+    ],
+    ['neither', { http_method: null, body_type: null, body_example: null }, { url: 'https://merchant.test/paid' }],
+  ])('hands off the same call discovery suggests, for a row with %s (#5252)', async (_shape, declared, call) => {
+    const row = {
+      ...catalogEntry,
+      id: 'cat_http',
+      protocol: 'http',
+      tool_name: null,
+      // The SDK reads the declared call only when this key is on the wire (#3769).
+      tool_arguments_schema: null,
+      resource_url: 'https://merchant.test/paid',
+      ...declared,
+    }
+    stubFetch({
+      'GET /catalog': { status: 200, body: { entries: [row] } },
+      'GET /catalog/cat_http': { status: 200, body: row },
+    })
+
+    const [hint] = ok<Array<{ suggested_tool?: string; suggested_arguments?: Record<string, unknown> }>>(
+      await handlers().haven_discover_tools({}),
+    ).data
+    const refusals = [
+      await handlers().haven_quote_catalog_purchase({ catalog_id: 'cat_http' }),
+      await handlers().haven_prepare_catalog_purchase({ catalog_id: 'cat_http', max_amount: '2000000' }),
+    ]
+
+    for (const payload of refusals) {
+      expect(payload.success).toBe(false)
+      if (payload.success) throw new Error('expected failure')
+      expect(payload.code).toBe('CATALOG_ENTRY_UNUSABLE')
+      expect(payload.next_action).toBe('retry_with_explicit_context')
+      expect(payload.next_tool_name).toBe('haven_quote_x402')
+      expect(payload.next_arguments).toEqual(call)
+      expect(payload.next_arguments).toEqual(hint.suggested_arguments)
+      // The next tool accepts the handoff verbatim.
+      expect(() => parseStrict('haven_quote_x402', payload.next_arguments)).not.toThrow()
+      expect(payload.message).toContain(
+        'Call haven_quote_x402 with next_arguments as given; they carry the call this row declares.',
+      )
+    }
+    // Three catalog reads and nothing else: no merchant was contacted.
+    expect(recordedCalls()).toHaveLength(3)
+  })
+
   // #3423 review round 1 (F4-1): a row that is BOTH a plain-HTTP paywall AND
   // marked degraded must still hand off to haven_quote_x402 — the protocol
   // check has to run FIRST, before the degraded/tool-name check that answers

@@ -25,6 +25,7 @@ required") is refused — reword to "no update needed", or quote it in a code sp
 
 ### Changed
 
+- **The skill's catalogue step says the hand-off carries the whole call (#5252).** When `haven_quote_catalog_purchase` or `haven_prepare_catalog_purchase` refuses a plain-HTTP row and names `haven_quote_x402`, the text now says the response carries the call the row declares. It is a text change in `skill-content.ts`; the arguments come from the hosted MCP server. No update needed.
 - **The agent runbook sends every passkey step to the user's default browser (#5109).** § The sequence now says never to do a passkey step in your own or an embedded browser: open the link in the user's default browser (`open "<url>"` on macOS, `xdg-open "<url>"` on Linux, `start "" "<url>"` on Windows, quoted because the signup link carries `&`) when you have a shell on their machine, otherwise send them the link. It names the passkey steps — account creation, login, budget approval, later budget changes, key rotation — rather than every human step, because funding is not one. § If you cannot open a browser is now scoped to an agent with no browser at all. The haven-pay skill carries the same rule in one sentence. Wording only; no update needed.
 
 ### Fixed

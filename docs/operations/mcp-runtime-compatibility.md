@@ -92,6 +92,23 @@ covers:
 last-verified: "2026-12-21"
 ---
 
+> **Contract change (#5252, 2026-12-22): the catalogue refusal for a
+> plain-HTTP row hands off the whole declared call.**
+> `packages/mcp-server/src/tools/**` is on this contract's cover list.
+> `haven_quote_catalog_purchase` and `haven_prepare_catalog_purchase` still
+> refuse such a row with `CATALOG_ENTRY_UNUSABLE` and `next_tool`
+> `haven_quote_x402`; `next_arguments` was `{ url }` and is now the call the
+> discovery hint gives for the row: `url`, `method` when the row declares one,
+> and `headers` with `body` when it has an example body. A row that declares
+> neither still gets `{ url }`. `next-arguments-corpus.json` gains one row for
+> the new fixture site; its fields are ones `haven_quote_x402` already
+> accepts. `tools-list.snapshot.json`, the strict-input list, the
+> expected-context version and the consent hash are unchanged. The bundled
+> skill's catalogue step says the same, and reaches installed clients with the
+> next release; the older text ("the entry's resource URL as `url`") tells the
+> agent to act on `next_arguments` first, so it is incomplete, not harmful.
+> `last-verified` is not re-stamped: this block is the scope.
+
 > **Contract change (#5241, 2026-12-21): an `accepted` outcome whose answer
 > is not a delivery is refused.** `packages/sdk/src/merchant-completion.ts`
 > and `packages/mcp-server/src/tools/**` are on this contract's cover list.

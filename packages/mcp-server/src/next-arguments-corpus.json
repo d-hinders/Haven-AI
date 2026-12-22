@@ -9,6 +9,18 @@
       }
     },
     {
+      "site": "catalog-entry.ts http row with a declared call",
+      "tool": "haven_quote_x402",
+      "arguments": {
+        "url": "https://merchant.example/paid",
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"symbol\":\"BTC\"}"
+      }
+    },
+    {
       "site": "errors.ts normalizeError: payment already submitted (typed 409, #4826)",
       "tool": "haven_get_payment_status",
       "arguments": {

@@ -14,6 +14,41 @@ import { AgentPaymentNextAction, HavenApiError, HavenClient, type HavenCatalogEn
 import { HostedToolError } from './errors.js'
 import { refusalNextStep } from './guidance.js'
 
+/** The call a plain-HTTP catalog row declares, in `haven_quote_x402`'s own argument names. */
+export interface PlainHttpCatalogCall {
+  url: string
+  method?: string
+  headers?: Record<string, string>
+  body?: string
+}
+
+/**
+ * #5252: the ONE builder of that call. The discovery hint
+ * (`discoveryHintFor`, `catalog-purchase.ts`) and the refusal below both use
+ * it, so a row is never described with two different calls: the refusal used
+ * to carry the URL alone, and a POST product was then quoted with a GET.
+ */
+export function plainHttpCatalogCall(entry: {
+  resourceUrl: string
+  httpMethod?: string | null
+  bodyExample?: Record<string, unknown> | null
+}): PlainHttpCatalogCall {
+  // #3769: a GET-only hint for a POST-declared resource described a call
+  // the merchant cannot answer usefully (Anchor's token price answers a
+  // GET 402 but its paid call is a POST with a {symbol} body). The call
+  // carries the declared shape; a row that declares none stays GET-only.
+  const call: PlainHttpCatalogCall = { url: entry.resourceUrl }
+  if (entry.httpMethod) call.method = entry.httpMethod
+  if (entry.bodyExample) {
+    // #5249: the body travels with its Content-Type. No tool infers one: a
+    // merchant kit refuses a product with an `input_schema` without it, and
+    // any other API would receive the paid call as plain text.
+    call.headers = { 'Content-Type': 'application/json' }
+    call.body = JSON.stringify(entry.bodyExample)
+  }
+  return call
+}
+
 /**
  * The catalog wrappers must refuse rows that cannot produce a live MCP quote.
  * Keep the existing manual fallback and error shape identical across the quote
@@ -55,12 +90,13 @@ export async function getUsableCatalogMcpEntry(
       message:
         `Catalog entry "${entry.id}" (${entry.name}) is a plain-HTTP x402 paywall, not an MCP ` +
         'tool — this guided preflight only handles MCP catalog rows. Nothing was contacted and ' +
-        'nothing was reserved. Call haven_quote_x402 with the entry\'s resource URL instead.',
+        'nothing was reserved. Call haven_quote_x402 with next_arguments as given; ' +
+        'they carry the call this row declares.',
       statusCode: 409,
       nextStep: refusalNextStep({
         nextAction: AgentPaymentNextAction.RetryWithExplicitContext,
         nextTool: 'haven_quote_x402',
-        nextArguments: { url: entry.resourceUrl },
+        nextArguments: { ...plainHttpCatalogCall(entry) },
       }),
       suggestedTool: 'haven_quote_x402',
     })

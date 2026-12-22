@@ -50,9 +50,8 @@ alerting are deferred and listed on the epic.
   2026-10-27, but #4488 does not name the account per provider, so those rows
   say `shared`; confirm the account before revoking. Partner-owned credentials
   are the accounting provider tokens encrypted under `HAVEN_SECRETS_KEY`: they
-  live in the database, not in Railway. Disconnecting in Haven also
-  tries to revoke a Fortnox token at Fortnox, but a failed revoke still
-  disconnects and only logs a warning: confirm it in the log, or remove the
+  live in the database, not in Railway. Disconnecting in Haven also tries
+  to revoke a Fortnox token at Fortnox, but a failed revoke still disconnects and only logs a warning: confirm it in the log, or remove the
   integration in Fortnox. An Accounted key keeps working until its owner
   deletes it in Accounted.
 - **Rotation.** `Done` names the slice that did it and the date. `Pending`
@@ -187,8 +186,8 @@ valid wherever it was copied.
   can clear the rows before the swap with the SQL in
   [`accounting-feed.md`](accounting-feed.md), *Secrets at rest, and the key*,
   and check that no version-1 rows remain just before swapping. That revokes
-  nothing at the provider. Dev was done that way on 2026-12-22 (#4537). Production's key was set after the
-  incident and stays.
+  nothing at the provider. Dev was done that way on 2026-12-22 (#4537).
+  Production's key was set after the incident and stays.
 - **The dev relayer is the dev passport attester.** Only the relayer that
   attested a dev passport can revoke it (`packages/backend/src/index.ts`), so
   the old dev relayer key is kept off Railway in the team's password manager.

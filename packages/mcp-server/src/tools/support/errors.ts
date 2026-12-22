@@ -59,6 +59,8 @@ export class HostedToolError extends Error {
   readonly suggestedTool?: string
   /** #3101 (decision 7): the typed next step a refusal hands the agent, emitted by `normalizeError`. */
   readonly nextStep?: NextStep
+  /** #5256: the arguments of `nextStep` whose values are a merchant's example. */
+  readonly exampleArguments?: string[]
 
   constructor(input: {
     code: string
@@ -73,6 +75,7 @@ export class HostedToolError extends Error {
     suggestedTool?: string
     /** #3102: the typed next step; the only way a refusal names a `next_action`. */
     nextStep?: NextStep
+    exampleArguments?: string[]
   }) {
     super(input.message)
     this.name = 'HostedToolError'
@@ -87,6 +90,7 @@ export class HostedToolError extends Error {
     this.retryWithNewQuote = input.retryWithNewQuote
     this.suggestedTool = input.suggestedTool
     this.nextStep = input.nextStep
+    this.exampleArguments = input.exampleArguments
   }
 }
 
@@ -624,6 +628,7 @@ export function normalizeError(err: unknown): ToolFailure {
       retry_with_new_quote: err.retryWithNewQuote,
       // #3101: the typed next step rides on refusals exactly as on successes.
       ...(err.nextStep ? nextStepWireFields(err.nextStep) : {}),
+      ...(err.exampleArguments ? { example_arguments: err.exampleArguments } : {}),
     }
   }
   if (err instanceof z.ZodError) {

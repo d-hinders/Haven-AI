@@ -27,8 +27,8 @@
  * `serializeMcpTransport` — are imported from that shared ownership, never
  * copied here.
  *
- * Three helpers it calls are NOT shared, and stay in support anyway:
- * `quoteMcpToolCall`, `getUsableCatalogMcpEntry` and `plainHttpCatalogCall`
+ * Four helpers it calls are NOT shared, and stay in support anyway:
+ * `quoteMcpToolCall`, `getUsableCatalogMcpEntry`, `plainHttpCatalogCall` and `exampleArgumentsOf`
  * have this capability as their only consumer, which by the epic's own rule would make them ours. The
  * argument for leaving them is recorded per-export in
  * `tools/support/shared-helper-ownership.test.ts`, not hand-waved here — in
@@ -37,8 +37,8 @@
  * `packages/mcp` also implements, and `getUsableCatalogMcpEntry`'s refusal
  * shape is pinned by #2811's resume tests, which could not import it from
  * here without breaking the dependency rule above. `plainHttpCatalogCall`
- * (#5252) sits beside that refusal, which builds its handoff with it and may
- * not import from here.
+ * (#5252) and `exampleArgumentsOf` (#5256) sit beside that refusal, which
+ * builds its handoff with them and may not import from here.
  */
 import {
   AgentPaymentNextAction,
@@ -62,7 +62,7 @@ import {
   readMaxAmountCap,
   requireSettleableSelection,
 } from './support/cap-price.js'
-import { getUsableCatalogMcpEntry, plainHttpCatalogCall } from './support/catalog-entry.js'
+import { exampleArgumentsOf, getUsableCatalogMcpEntry, plainHttpCatalogCall } from './support/catalog-entry.js'
 import { refuseUnshareableCheckoutDetails } from './support/checkout-details.js'
 import { resolveCatalogCallArguments } from './support/catalog-arguments.js'
 import { DELEGATION_EXPIRED_OMITTED_REASON, HostedToolError, runTool } from './support/errors.js'
@@ -126,7 +126,8 @@ function discoveryHintFor(entry: {
   bodyExample?: Record<string, unknown> | null
 }): DiscoveryHint {
   if (entry.protocol !== 'mcp') {
-    return { suggested_tool: 'haven_quote_x402', suggested_arguments: plainHttpCatalogCall(entry) }
+    const call = plainHttpCatalogCall(entry)
+    return { suggested_tool: 'haven_quote_x402', suggested_arguments: call, ...exampleArgumentsOf(call) }
   }
   if (entry.status === 'degraded') {
     return {

@@ -92,6 +92,28 @@ covers:
 last-verified: "2026-12-21"
 ---
 
+> **Contract change (#5256, 2026-12-22): a merchant's example body is marked,
+> and the local runtime quotes a plain-HTTP row before paying.**
+> `haven_discover_tools` (both runtimes) and the hosted `CATALOG_ENTRY_UNUSABLE`
+> refusal for a plain-HTTP row gain an optional `example_arguments`, the names
+> of the arguments whose values are the merchant's example. It is `["body"]`
+> for a row with an example body and absent for every other row. It sits beside
+> `suggested_arguments` / `next_arguments`, so those are still accepted by the
+> named tool as they are. The local hint for a plain-HTTP row names
+> `haven_quote_x402` instead of `haven_pay_x402`, with the same arguments; the
+> pay tool itself is unchanged. The `haven_discover_tools` description gains the
+> exception to "VERBATIM" (`tools-list.snapshot.json`,
+> `local-tool-contract.golden.json`, `description-size.test.ts` round 39 and the
+> parity manifest move for it), so the hosted contract fingerprint moves. Both
+> servers' `instructions` state the same rule, and the local ones send a
+> plain-HTTP catalogue entry through the quote. No
+> tool, input schema, strict-input entry, `next-arguments-corpus.json` row,
+> expected-context version or consent hash changes.
+> Skew: the hosted server has it when it deploys. An installed local runtime
+> keeps the old hint, with no marker, until a release. An older client that does
+> not know the field sees one more key and nothing else.
+> `last-verified` is not re-stamped: this block is the scope.
+>
 > **Contract change (#5252, 2026-12-22): the catalogue refusal for a
 > plain-HTTP row hands off the whole declared call.**
 > `packages/mcp-server/src/tools/**` is on this contract's cover list.
@@ -1045,7 +1067,7 @@ the whole call on both surfaces: `url`, `method` when the row declares one, and
 for a row with an example body the `body` (a JSON string) with `headers: {
 "Content-Type": "application/json" }`. The hosted hint (`haven_quote_x402`)
 carried `method` and `body` since #3769 and gains the header; the local hint
-(`haven_pay_x402`) was the `url` alone. No tool, argument or description moved.
+(`haven_pay_x402`, until #5256) was the `url` alone. No tool, argument or description moved.
 Skew: the hosted server has it as soon as it deploys; a published local runtime
 keeps suggesting the `url` alone until a release, so on it a POST listing is
 still called with GET unless the agent adds the method, body and header itself.

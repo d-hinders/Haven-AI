@@ -214,8 +214,8 @@ const PARITY_MANIFEST: Record<string, PairManifest> = {
   },
   'haven_discover_tools↔haven_discover_tools': {
     description: {
-      local: '47196709f983',
-      hosted: '342bd2c26816',
+      local: '98fe3fd4b692',
+      hosted: 'aa2cc5645808',
       reason:
         'Same inputs and the same text, except that the hosted one ends by pointing at haven_prepare_catalog_purchase, a hosted-only tool.',
     },

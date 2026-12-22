@@ -270,6 +270,8 @@ describe('haven_discover_tools', () => {
       body: '{"symbol":"BTC"}',
     })
     expect(() => parseStrict('haven_quote_x402', anchor.suggested_arguments)).not.toThrow()
+    // #5256: the example is marked beside the arguments, never inside them.
+    expect((anchor as { example_arguments?: string[] }).example_arguments).toEqual(['body'])
     expect(anchor.http_method).toBe('POST')
     expect(anchor.body_type).toBe('json')
     expect(anchor.body_example).toEqual({ symbol: 'BTC' })
@@ -283,6 +285,8 @@ describe('haven_discover_tools', () => {
       required: ['prompt'],
     })
     expect(soundside.http_method).toBeNull()
+    // An MCP row's arguments are pinned, not a merchant's example.
+    expect(soundside).not.toHaveProperty('example_arguments')
   })
 
   it('a self-submitted plain-HTTP row gets a haven_quote_x402 hint with the call the probe made (#5249)', async () => {
@@ -300,6 +304,7 @@ describe('haven_discover_tools', () => {
           entries: [
             { ...row, id: 'kit_post', resource_url: 'https://kit.test/v1/enrich', http_method: 'POST', body_type: 'json', body_example: { q: 'acme' } },
             { ...row, id: 'kit_get', resource_url: 'https://kit.test/v1/lookup', http_method: 'GET', body_type: null, body_example: null },
+            { ...row, id: 'kit_empty', resource_url: 'https://kit.test/v1/run', http_method: 'POST', body_type: 'json', body_example: {}, status: 'degraded' },
           ],
         },
       },
@@ -307,7 +312,10 @@ describe('haven_discover_tools', () => {
     const result = ok<Array<{ id: string; suggested_tool?: string; suggested_arguments?: Record<string, unknown> }>>(
       await handlers().haven_discover_tools({}),
     )
-    const [post, get] = result.data
+    const [post, get, empty] = result.data
+    // #5256: an empty example is still the merchant's, on a degraded row too.
+    expect(empty.suggested_arguments).toMatchObject({ body: '{}' })
+    expect(empty).toHaveProperty('example_arguments', ['body'])
     expect(post.suggested_tool).toBe('haven_quote_x402')
     expect(post.suggested_arguments).toEqual({
       url: 'https://kit.test/v1/enrich',
@@ -318,6 +326,8 @@ describe('haven_discover_tools', () => {
     expect(get.suggested_tool).toBe('haven_quote_x402')
     // A GET carries neither a body nor a Content-Type.
     expect(get.suggested_arguments).toEqual({ url: 'https://kit.test/v1/lookup', method: 'GET' })
+    expect(post).toHaveProperty('example_arguments', ['body'])
+    expect(get).not.toHaveProperty('example_arguments')
     for (const entry of result.data) {
       expect(() => parseStrict('haven_quote_x402', entry.suggested_arguments)).not.toThrow()
     }
@@ -599,7 +609,7 @@ describe('haven_quote_catalog_purchase', () => {
       'GET /catalog/cat_http': { status: 200, body: row },
     })
 
-    const [hint] = ok<Array<{ suggested_tool?: string; suggested_arguments?: Record<string, unknown> }>>(
+    const [hint] = ok<Array<{ suggested_tool?: string; suggested_arguments?: Record<string, unknown>; example_arguments?: string[] }>>(
       await handlers().haven_discover_tools({}),
     ).data
     const refusals = [
@@ -617,9 +627,13 @@ describe('haven_quote_catalog_purchase', () => {
       expect(payload.next_arguments).toEqual(hint.suggested_arguments)
       // The next tool accepts the handoff verbatim.
       expect(() => parseStrict('haven_quote_x402', payload.next_arguments)).not.toThrow()
-      expect(payload.message).toContain(
-        'Call haven_quote_x402 with next_arguments as given; they carry the call this row declares.',
-      )
+      expect(payload.message).toContain('Call haven_quote_x402 with next_arguments; they carry the call this row declares.')
+      // #5256: read off the tool's own answer. The marker and the sentence are
+      // there for a row with an example body and for no other, the same as on the hint.
+      expect(payload.example_arguments).toEqual('body' in call ? ['body'] : undefined)
+      expect('example_arguments' in payload).toBe('body' in call)
+      expect(payload.example_arguments).toEqual(hint.example_arguments)
+      expect(payload.message.includes('put in what the user asked for BEFORE you quote')).toBe('body' in call)
     }
     // Three catalog reads and nothing else: no merchant was contacted.
     expect(recordedCalls()).toHaveLength(3)

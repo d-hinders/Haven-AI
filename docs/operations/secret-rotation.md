@@ -50,8 +50,9 @@ alerting are deferred and listed on the epic.
   2026-10-27, but #4488 does not name the account per provider, so those rows
   say `shared`; confirm the account before revoking. Partner-owned credentials
   are the accounting provider tokens encrypted under `HAVEN_SECRETS_KEY`: they
-  live in the database, not in Railway. Disconnecting in Haven also tries
-  to revoke a Fortnox token at Fortnox, but a failed revoke still disconnects and only logs a warning: confirm it in the log, or remove the
+  live in the database, not in Railway. Disconnecting in Haven also tries to
+  revoke a Fortnox token at Fortnox, but a failed revoke still disconnects and
+  only logs a warning: confirm it in the row's `status_reason`, or remove the
   integration in Fortnox. An Accounted key keeps working until its owner
   deletes it in Accounted.
 - **Rotation.** `Done` names the slice that did it and the date. `Pending`

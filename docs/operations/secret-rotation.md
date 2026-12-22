@@ -50,8 +50,11 @@ alerting are deferred and listed on the epic.
   2026-10-27, but #4488 does not name the account per provider, so those rows
   say `shared`; confirm the account before revoking. Partner-owned credentials
   are the accounting provider tokens encrypted under `HAVEN_SECRETS_KEY`: they
-  live in the database, not in Railway, and partners revoke them by
-  disconnecting (#4537).
+  live in the database, not in Railway. Disconnecting in Haven also tries to
+  revoke a Fortnox token at Fortnox, but a failed revoke still disconnects and
+  only logs a warning: confirm it in the row's `status_reason`, or remove the
+  integration in Fortnox. An Accounted key keeps working until its owner
+  deletes it in Accounted.
 - **Rotation.** `Done` names the slice that did it and the date. `Pending`
   names the slice that will.
 - **Source.** The names-only Railway inventory, re-read on 2026-11-06: the
@@ -70,7 +73,7 @@ alerting are deferred and listed on the epic.
 | `OPS_JWT_SECRET` (dev) | @haven/backend: dev | Haven, owner | Ends every ops-console session; boot refuses if it equals `JWT_SECRET` or is too short | Done, #4486 (2026-10-29) |
 | `HAVEN_OPS_TOKEN` (dev) | @haven/backend: dev | Haven, owner | Bearer token for the ops endpoints; the canary and reconciliation script read it from the caller's env | Done, #4486 (2026-10-29) |
 | `HAVEN_OPS_TOKEN` (production) | @haven/backend: production | Haven, owner | Bearer token for the ops endpoints; the production canary reads it from the caller's env | Done, #4486 (2026-10-29) |
-| `HAVEN_SECRETS_KEY` (dev) | @haven/backend: dev | Haven, owner | Encrypts every accounting provider token in dev; the build knows one key version | Pending, #4537: partners disconnect first, then swap the key and reconnect |
+| `HAVEN_SECRETS_KEY` (dev) | @haven/backend: dev | Haven, owner | Encrypts every accounting provider token in dev; the build knows one key version | Done, #4537 (2026-12-22): the last three stored Fortnox connections cleared by an operator, not revoked at Fortnox |
 | `HAVEN_SECRETS_KEY` (production) | @haven/backend: production | Haven, owner | Encrypts every accounting provider token in production | No rotation: set 2026-10-29, after the incident, never exposed |
 | Dev relayer key | `RELAYER_PRIVATE_KEY` (@haven/backend: dev) | Haven hot key, shared | Gas-only relayer; can send ETH from the relayer address | Done, #4487 (2026-11-04) |
 | Production relayer key | `RELAYER_PRIVATE_KEY` (@haven/backend: production) | Haven hot key, shared | Gas-only relayer; can send ETH from the relayer address | Done, #4487 (2026-11-04) |
@@ -180,8 +183,12 @@ valid wherever it was copied.
 - **`HAVEN_SECRETS_KEY` has a single key version**
   (`packages/backend/src/infra/secrets.ts`). A new key at the same version
   cannot decrypt old rows, so disconnect the accounting connections before
-  swapping it, then reconnect. Production's key was set after the incident and
-  stays.
+  swapping it, then reconnect. If their owners cannot disconnect, an operator
+  can clear the rows before the swap with the SQL in
+  [`accounting-feed.md`](accounting-feed.md), *Secrets at rest, and the key*,
+  and check that no version-1 rows remain just before swapping. That revokes
+  nothing at the provider. Dev was done that way on 2026-12-22 (#4537).
+  Production's key was set after the incident and stays.
 - **The dev relayer is the dev passport attester.** Only the relayer that
   attested a dev passport can revoke it (`packages/backend/src/index.ts`), so
   the old dev relayer key is kept off Railway in the team's password manager.

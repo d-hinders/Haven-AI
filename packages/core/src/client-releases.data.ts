@@ -159,26 +159,26 @@ export const CLIENT_RELEASE_DATA = {
       {
         "version": "0.16.0-alpha.0",
         "date": "2026-12-22",
-        "summary": "The commands this connector prints name @latest. Re-run, repair and re-key commands named @alpha, a tag that no longer moves. (+3 more in the changelog)",
+        "summary": "The commands this connector prints follow the latest channel. Re-run, repair and re-key commands named the alpha tag, which no longer moves. (+3 more in the changelog)",
         "summary_segments": [
           {
-            "text": "The commands this connector prints name ",
+            "text": "The commands this connector prints follow the ",
             "code": false
           },
           {
-            "text": "@latest",
+            "text": "latest",
             "code": true
           },
           {
-            "text": ". Re-run, repair and re-key commands named ",
+            "text": " channel. Re-run, repair and re-key commands named the ",
             "code": false
           },
           {
-            "text": "@alpha",
+            "text": "alpha",
             "code": true
           },
           {
-            "text": ", a tag that no longer moves. (+3 more in the changelog)",
+            "text": " tag, which no longer moves. (+3 more in the changelog)",
             "code": false
           }
         ],

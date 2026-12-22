@@ -112,7 +112,7 @@ export interface MerchantRow {
 export interface MerchantListingRow extends MerchantRow {
   /** Non-delisted offers on the listed chains, both halves. */
   offer_count: number
-  /** Distinct `network` values of those offers (ingestion rows carry none). */
+  /** Distinct `network` values of those offers (an MCP ingestion row carries none; a plain-HTTP one carries its own). */
   networks: string[]
   /** Any offer verified payable (operator: active + verified_at; ingestion: always). */
   verified_payable: boolean
@@ -147,9 +147,10 @@ export function slugifyMerchantName(name: string): string {
 /**
  * The chain filter every listing applies on the operator half: `null` means
  * "every chain" (no marketplace list and no deploy list configured — a test
- * environment must never return zero rows by accident); ingestion rows carry
- * `network: null` and are never chain-filtered (routes/catalog.ts documents
- * why: an x402 endpoint is self-describing at pay time).
+ * environment must never return zero rows by accident). An MCP ingestion row
+ * carries `network: null` and is never chain-filtered (routes/catalog.ts
+ * documents why: an x402 endpoint is self-describing at pay time); a
+ * plain-HTTP ingestion row names its network and is filtered by it (#5249).
  */
 export type ChainScope = number[] | null
 
@@ -163,8 +164,11 @@ const MERCHANT_COLUMNS = `
 
 /**
  * Offer aggregates per merchant: operator rows on the listed chains that are
- * not delisted, plus verified_payable submissions (any chain). `$1` is the
- * network list or NULL for "every chain"; `$2` is the set of `asset` values
+ * not delisted, plus verified_payable submissions. An MCP submission counts
+ * on any chain (it carries no network); a plain-HTTP one (#5249, migration
+ * 136) names its network and counts only on the listed chains, exactly like
+ * an operator row, and its network joins the merchant's `networks`.
+ * `$1` is the network list or NULL for "every chain"; `$2` is the set of `asset` values
  * that count as USDC (`USDC_ASSET_IDENTIFIERS`) — the data carries the symbol
  * on most rows and Circle's contract address on the Ampersend seeds, so the
  * lowest price matches both. The lowest price is read over the SAME rows the
@@ -194,17 +198,31 @@ const OFFER_AGGREGATES_SQL = `
     GROUP BY merchant_id
   ),
   ingestion AS (
-    SELECT merchant_id, count(*)::int AS n
+    SELECT merchant_id,
+           count(*)::int AS n,
+           array_remove(array_agg(DISTINCT network), NULL) AS networks
     FROM catalog_submissions
     WHERE status = 'verified_payable' AND merchant_id IS NOT NULL
+      AND (protocol <> 'http' OR $1::text[] IS NULL OR network = ANY($1::text[]))
     GROUP BY merchant_id
   )`
+
+/**
+ * A merchant's networks: its operator offers' and, since #5249, its
+ * plain-HTTP verified submissions' (an MCP submission carries none). Distinct
+ * and sorted, so the answer does not depend on which half named a network.
+ */
+const MERCHANT_NETWORKS_SQL = `ARRAY(
+           SELECT DISTINCT n FROM unnest(
+             COALESCE(o.networks, ARRAY[]::text[]) || COALESCE(i.networks, ARRAY[]::text[])
+           ) AS n ORDER BY n
+         )`
 
 const LIST_MERCHANTS_SQL = `
   ${OFFER_AGGREGATES_SQL}
   SELECT ${MERCHANT_COLUMNS},
          (COALESCE(o.n, 0) + COALESCE(i.n, 0)) AS offer_count,
-         COALESCE(o.networks, ARRAY[]::text[]) AS networks,
+         ${MERCHANT_NETWORKS_SQL} AS networks,
          (COALESCE(o.any_verified, false) OR COALESCE(i.n, 0) > 0) AS verified_payable,
          o.lowest_price_atomic
   FROM merchants m
@@ -218,7 +236,7 @@ const GET_MERCHANT_BY_SLUG_SQL = `
   ${OFFER_AGGREGATES_SQL}
   SELECT ${MERCHANT_COLUMNS},
          (COALESCE(o.n, 0) + COALESCE(i.n, 0)) AS offer_count,
-         COALESCE(o.networks, ARRAY[]::text[]) AS networks,
+         ${MERCHANT_NETWORKS_SQL} AS networks,
          (COALESCE(o.any_verified, false) OR COALESCE(i.n, 0) > 0) AS verified_payable,
          o.lowest_price_atomic
   FROM merchants m

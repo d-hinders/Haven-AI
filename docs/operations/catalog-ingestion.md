@@ -11,11 +11,14 @@ covers:
   - packages/backend/src/db/migrations/088_merchants.ts
   - packages/backend/src/db/migrations/066_catalog_submissions.ts
   - packages/backend/src/modules/catalog/probe.ts
+  - packages/backend/src/modules/catalog/http-probe.ts
+  - packages/backend/src/modules/catalog/ingestion-listing.ts
+  - packages/backend/src/db/migrations/136_catalog_submissions_http.ts
   - packages/backend/src/modules/catalog/ownership.ts
   - packages/backend/src/modules/catalog/merchant-catalog.ts
   - packages/backend/src/modules/catalog/catalog-discovery.ts
   - packages/backend/src/routes/catalog.ts
-last-verified: "2026-12-07"
+last-verified: "2026-12-21"
 ---
 
 # Operations Runbook — Verified Payable Directory ingestion (#1714)
@@ -27,7 +30,9 @@ probe, re-verification cadence, retention, and the ops alarms.
 
 ## The pipeline in one paragraph
 
-A merchant `POST /catalog/submit`s a payable MCP endpoint (x402 over MCP). The request
+A merchant `POST /catalog/submit`s a payable x402 endpoint: an MCP server
+(x402 over MCP) or, since #5249, a plain-HTTP x402 merchant such as a merchant
+kit proxy. The request
 writes ONE inert `catalog_submissions` row (`submitted`) and nothing else —
 no outbound traffic on the request path (Pinned by #1711's route tests). A
 leader-locked monitor (every 5 minutes, lock key `catalogIngest`) then walks
@@ -43,7 +48,7 @@ period.
 |---|---|---|---|
 | `submitted` | Queued claim; seller controls nothing yet | `POST /catalog/submit` | ownership proof ok → `ownership_verified`; token TTL (7d) elapsed → `failed` |
 | `ownership_verified` | Seller proved control of the domain | ownership stage | probe ok → `verified_payable`; N consecutive probe failures → `failed` |
-| `verified_payable` | The probe's unpaid tool call was answered with a `payment_required` block carrying `extensions.bazaar.schema` | probe success | re-probe fails N times → `failed`; operator SQL → `delisted` |
+| `verified_payable` | MCP: the probe's unpaid tool call was answered with a `payment_required` block carrying `extensions.bazaar.schema`. Plain HTTP (#5249): the probe's one unpaid product call was answered with a 402 whose challenge is payable and names the document's network and recipient | probe success | re-probe fails N times → `failed`; operator SQL → `delisted` |
 | `failed` | Could not prove or maintain the claim | TTL / N failures / operator | retention purge (30d) |
 | `delisted` | Operator action (SQL; no route or code path sets it) | operator | retention purge (30d) |
 
@@ -59,10 +64,124 @@ then an unpaid `tools/call` of the first named tool, through the SSRF guard. It
 passes when that call answers with a `payment_required` block (top level,
 `error.data` or `result`) that carries `extensions.bazaar.schema`. It keeps
 only the schema's `name`, `description` and `entrypoint`. It reads no price
-and selects no payment option. The payability verdict that #4389 gave the
-catalog (below) runs on `merchant_catalog` rows only, so an ingestion row is
+and selects no payment option. An MCP ingestion row is
 served with `price_atomic`, `asset`, `network` and `asset_transfer_methods`
-all `null` (`serializeIngestion` in `routes/catalog.ts`).
+all `null` (`serializeIngestion` in `modules/catalog/ingestion-listing.ts`,
+served by `routes/catalog.ts`).
+
+### The plain-HTTP path (#5249)
+
+A plain-HTTP x402 merchant is not an MCP server. A merchant kit proxy answers
+the walk's `initialize` with a non-200, and `probe.ts` reports that as
+`not_mcp` on the `initialize` leg (as it does a 200 that is not a JSON-RPC
+result, such as an HTML page). For exactly that outcome the lifecycle then
+calls `modules/catalog/http-probe.ts`, in the same tick and under the same
+per-host cooldown visit. No other outcome leads there: `unreachable`, `not_mcp`
+on a later leg, `no_payable_tool` and `malformed_challenge` each count one
+failure, as before. A re-probe runs the same order, so every row is walked as
+MCP first, every time, from the `resource_url` it was submitted with.
+
+The HTTP probe makes two calls, both to the submission's own hostname, each
+through the SSRF guard's `safeRequest` with `sameHostOnly`, 5 s and 256 KiB.
+The first may follow up to 3 same-host redirects; the second follows none:
+
+1. `GET https://<hostname>/.well-known/x402`, whatever path `resource_url`
+   carries. It must answer 200 with a JSON object that has `version` exactly
+   `1`, a CAIP-2 `network`, an address `pay_to`, a boolean `testnet` and a
+   `products` array. The probe has its own reader for this; it does not use
+   the Sales catalogue's.
+2. One unpaid request to **the first probe-able product**, in document order
+   among the first 20. A product is probe-able when its route's method is GET
+   or POST, its path has no `{param}` segment and, for a POST, it carries an
+   `input_example` that is a JSON object of at most 16 KiB and 32 levels, with
+   no NUL or unpaired surrogate in it, which is sent as the JSON body. An entry with no `id` or no `route` string is passed over.
+   The URL is `https://<hostname>` plus the route's path.
+
+It passes when the second answer is a 402 whose challenge (the
+`PAYMENT-REQUIRED` header first, then the body) gives
+`selectCatalogPaymentOption` (below) an option, and that option's network and
+`payTo` are the document's `network` and `pay_to`. The 402's own
+`resource.url` is not compared. Nothing is paid: there is no paid retry,
+and the probe sets no request header of its own.
+
+**The product shown is the one probed.** A listing is one row per merchant
+host, and that row is the first probe-able product of the document, not the
+merchant's whole product list. A merchant that reorders its document changes
+which product its row shows at the next re-probe.
+
+The probe returns one of these reasons when it does not verify. Nothing
+persists them: as before, a failure is a count on the row and the reason is in
+the probe's return value and its tests.
+
+| Reason | Meaning |
+|---|---|
+| `unreachable` | The SSRF guard refused a request or nothing answered (either request). A redirect of the document to another host lands here, and any redirect of the product call |
+| `no_discovery_document` | The document URL answered anything other than 200 |
+| `malformed_document` | Not a JSON object, a `version` other than 1, or a missing or malformed `network`, `pay_to`, `testnet` or `products` |
+| `preview_document` | The document says `preview.takes_payment: false` (the kit's preview mode) |
+| `no_probeable_product` | None of the first 20 products can be called from the document alone |
+| `invalid_route` | A product's route is not `METHOD /path`, or it resolves to a host other than the submission's (for example `//other.example/x`) or to a URL over 2,048 characters. Nothing is sent, and no later product is tried |
+| `not_payment_required` | The product call answered anything other than 402. A 429 from the merchant's own limit on unpaid calls is one of these |
+| `unpayable_challenge` | The 402 carries no option the pay path could pay |
+| `challenge_mismatch` | The payable option is on another network, or names another `payTo`, than the document |
+
+A success writes `protocol = 'http'`, `probed_url`, `http_method`,
+`body_example` and `network` on the row (migration 136), with `name` = the
+product's `name` (else its `id`), `description` = the product's, and
+`entrypoint` = the product id, each capped at 300 characters. Text with a NUL
+or an unpaired surrogate, which Postgres refuses, is not kept: the name falls
+back to the id, and a product whose id has one is passed over. `resource_url`
+stays as submitted. Every success overwrites all of these, so an MCP success
+on a row that was once an HTTP listing writes `protocol = 'mcp'` and clears
+the other four. No price, asset or recipient is written: the table has no
+column for one.
+
+`GET /catalog` serves such a row as `protocol: 'http'`, `source: 'ingestion'`,
+`domain_verified: true`, with `resource_url` = `probed_url`, `http_method`,
+`body_type: 'json'` and `body_example` when there is a body, `tool_name` null,
+its `network`, and every price field `null`.
+
+**Chain scope.** An MCP ingestion row carries no network and is listed on
+every chain, as before. A plain-HTTP row names one network and is listed like
+an operator row: to an agent only when that network is the agent's own chain,
+and to any other reader only on the chains `marketplaceChainIds()` lists
+(`HAVEN_MARKETPLACE_CHAIN_IDS`, else `HAVEN_DEPLOY_CHAIN_IDS`, else every
+chain). That holds in `GET /catalog`, `GET /catalog/{id}`, `GET /merchants`
+and `GET /merchants/{slug}`, and the row's network is in its merchant's
+`networks`. A Base Sepolia listing is therefore not shown to a Base mainnet
+agent, nor on a deployment that lists 8453 only.
+
+**One row cannot stop the tick.** If a success cannot be saved, the monitor logs
+`[catalog-ingest] could not save the listing of submission <id>`, counts one
+failure on that row and goes on to the next. Two cases differ:
+
+- The database refuses the row itself. Three in a row fail it, as for a failed
+  probe.
+- The row is saved but its merchant cannot be founded (no free slug). The row is
+  already listed: it stays listed without a merchant, is missing from
+  `GET /merchants`, and is tried again at each re-probe. It does not fail out,
+  because each saved success resets the count. The log line is the signal.
+
+A database that is down still ends the tick.
+
+**Rolling back.** Code from before #5249 does not read `protocol`. If it runs
+against a database that holds verified plain-HTTP rows (a code rollback, with or
+without migration 136's `down()`), it serves them as MCP rows, on every chain,
+with the product id as the tool name. Before such a rollback, take them out of
+the catalogue; a merchant can submit again afterwards:
+
+```sql
+UPDATE catalog_submissions SET status = 'delisted', updated_at = now()
+WHERE protocol = 'http' AND status = 'verified_payable';
+```
+
+**What an operator should know.** The unpaid product call is a real request to
+the merchant: a kit with a sell check calls the merchant's own check route
+before it answers 402, and a server that is not a kit can do anything on a
+POST. The bound is one probe visit per host per 15 minutes and one re-probe
+per 24 hours while the row verifies. For a kit merchant the domain proof needs a domain whose DNS the merchant
+controls: the kit does not serve the well-known proof file, and a platform
+domain such as `*.up.railway.app` cannot publish the TXT record.
 
 ## The merchant step (#3078)
 
@@ -76,13 +195,18 @@ submission joins that live merchant (a `coming_soon` prospect never
 matches), and the submitter's `merchant_name` / `merchant_website` are ignored (the host proves
 the seller; `verified_payable` proves the offer). On a host nobody owns, a
 merchant is founded from `merchant_name` (else the probe's own name for the
-endpoint) and `merchant_website`, with a slug from the name and a numeric
+endpoint: the MCP schema's name, or for a plain-HTTP listing the document's
+own `name`, else the hostname) and `merchant_website`, with a slug from the name and a numeric
 suffix if that slug is taken by a different merchant. The attachment happens
 once (`merchant_id IS NULL` guard): a re-verification never re-homes an offer.
 
 A verified submission therefore renders on its merchant's page with the
 Verified badge and `source: 'ingestion'` — an operator did not curate it, and
-the page does not pretend otherwise. The Bazaar discovery cron
+the page does not pretend otherwise. A merchant founded this way is a live
+merchant and is not marked a test merchant; nothing in the lifecycle sets
+`is_test_merchant`. A self-submitted row never gives its merchant a funding
+target: the `pay_to` pin behind merchant-locked budgets is read from
+`merchant_catalog` only. The Bazaar discovery cron
 (`catalog-discovery.ts`) goes through the same writer before its insert, so
 `merchant_catalog.merchant_id NOT NULL` holds by construction. Its rows carry
 `merchant_catalog.source = 'bazaar'` (migration 117, #4245) and are served as
@@ -92,7 +216,8 @@ after operator and ingestion rows. Every other writer gets the column's `'operat
 
 Since #4389, the hourly refresh and discovery judge a `merchant_catalog`
 row's 402 the way the pay path does (`selectCatalogPaymentOption` in
-`modules/catalog/merchant-catalog.ts`). The verdict keeps the `accepts[]`
+`modules/catalog/merchant-catalog.ts`). Since #5249 the plain-HTTP ingestion
+probe uses the same verdict. The verdict keeps the `accepts[]`
 options that the SDK's `normalizePaymentRequired` keeps, then runs the SDK's
 `selectX402SettlementScheme` over all of them with `delegationRail: true`, so
 a payable erc7710 option is preferred over the EIP-3009 bridge. The asset's
@@ -177,7 +302,7 @@ backend log warning is the whole alert, as before.
    (see below). Rows self-resolve at the 7-day token TTL (→ `failed`).
 2. **Mass failure**: 20+ rows failed in one tick, counting rows that reached
    the failure threshold and `submitted` rows whose token expired. Causes to
-   check: the probe transport or verification DNS resolver misbehaving, or a
+   check: the probe transport (either probe's) or verification DNS resolver misbehaving, or a
    network-wide outage at a cluster of merchants. The global concurrency cap
    (4 in flight) and the per-host cooldown (one probe per host per 15
    minutes, held across ticks) bound the blast radius either way.
@@ -240,7 +365,10 @@ understood.
 - Rows are pointer-shaped: URL + normalized hostname + verification state +
   pointer metadata (name/description/entrypoint) + the submitter's
   `merchant_name` / `merchant_website` and the attached `merchant_id` (#3078).
-  No 402 bodies, no probe history, no prices.
+  A plain-HTTP listing (#5249) adds how it is called and where: `protocol`,
+  `probed_url`, `http_method`, `body_example` (the product's own example
+  body) and `network`.
+  No 402 bodies, no probe history, no prices, no recipient.
 - `submitter_ip` is stored as anti-abuse metadata on the row (the one
   personal-data point, previously named in the SI1 CASP shard) and is purged
   with the row at retention — no separate retention for it.

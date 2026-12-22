@@ -15,8 +15,20 @@
 
 export const CLIENT_RELEASE_DATA = {
   "@haven_ai/sdk": {
-    "released_version": "0.15.0-alpha.0",
+    "released_version": "0.16.0-alpha.0",
     "notes": [
+      {
+        "version": "0.16.0-alpha.0",
+        "date": "2026-12-22",
+        "summary": "A settled payment is presented again when the merchant's call failed. (+9 more in the changelog)",
+        "summary_segments": [
+          {
+            "text": "A settled payment is presented again when the merchant's call failed. (+9 more in the changelog)",
+            "code": false
+          }
+        ],
+        "action_required": false
+      },
       {
         "version": "0.15.0-alpha.0",
         "date": "2026-11-26",
@@ -40,72 +52,24 @@ export const CLIENT_RELEASE_DATA = {
           }
         ],
         "action_required": false
-      },
-      {
-        "version": "0.14.0-alpha.0",
-        "date": "2026-11-11",
-        "summary": "An x402 v2 payment goes out under PAYMENT-SIGNATURE alone, on either scheme. x402PaymentHeaderNamesFor now decides by the payload's x402Version: v2 → PAYMENT-SIGNATURE only; v1 (and an unreadable header) → both PAYMENT-SIGNATURE and X-PAYMENT, as before. (+9 more in the changelog)",
-        "summary_segments": [
-          {
-            "text": "An x402 v2 payment goes out under ",
-            "code": false
-          },
-          {
-            "text": "PAYMENT-SIGNATURE",
-            "code": true
-          },
-          {
-            "text": " alone, on either scheme. ",
-            "code": false
-          },
-          {
-            "text": "x402PaymentHeaderNamesFor",
-            "code": true
-          },
-          {
-            "text": " now decides by the payload's ",
-            "code": false
-          },
-          {
-            "text": "x402Version",
-            "code": true
-          },
-          {
-            "text": ": v2 → ",
-            "code": false
-          },
-          {
-            "text": "PAYMENT-SIGNATURE",
-            "code": true
-          },
-          {
-            "text": " only; v1 (and an unreadable header) → both ",
-            "code": false
-          },
-          {
-            "text": "PAYMENT-SIGNATURE",
-            "code": true
-          },
-          {
-            "text": " and ",
-            "code": false
-          },
-          {
-            "text": "X-PAYMENT",
-            "code": true
-          },
-          {
-            "text": ", as before. (+9 more in the changelog)",
-            "code": false
-          }
-        ],
-        "action_required": false
       }
     ]
   },
   "@haven_ai/signer": {
-    "released_version": "0.15.0-alpha.0",
+    "released_version": "0.16.0-alpha.0",
     "notes": [
+      {
+        "version": "0.16.0-alpha.0",
+        "date": "2026-12-22",
+        "summary": "The merchant header is built for the entry on the funded payment's network. (+2 more in the changelog)",
+        "summary_segments": [
+          {
+            "text": "The merchant header is built for the entry on the funded payment's network. (+2 more in the changelog)",
+            "code": false
+          }
+        ],
+        "action_required": false
+      },
       {
         "version": "0.15.0-alpha.0",
         "date": "2026-11-26",
@@ -117,36 +81,24 @@ export const CLIENT_RELEASE_DATA = {
           }
         ],
         "action_required": false
-      },
-      {
-        "version": "0.14.0-alpha.0",
-        "date": "2026-11-11",
-        "summary": "retry_headers names PAYMENT-SIGNATURE alone for an x402 v2 payload. It follows the SDK's new version rule: EIP-3009 used to return both names, and a doubled header carrying a merchant's echoed extensions was refused with HTTP 431 after funding.",
-        "summary_segments": [
-          {
-            "text": "retry_headers",
-            "code": true
-          },
-          {
-            "text": " names ",
-            "code": false
-          },
-          {
-            "text": "PAYMENT-SIGNATURE",
-            "code": true
-          },
-          {
-            "text": " alone for an x402 v2 payload. It follows the SDK's new version rule: EIP-3009 used to return both names, and a doubled header carrying a merchant's echoed extensions was refused with HTTP 431 after funding.",
-            "code": false
-          }
-        ],
-        "action_required": false
       }
     ]
   },
   "@haven_ai/mcp": {
-    "released_version": "0.15.0-alpha.0",
+    "released_version": "0.16.0-alpha.0",
     "notes": [
+      {
+        "version": "0.16.0-alpha.0",
+        "date": "2026-12-22",
+        "summary": "The pay tools ask again for a paid call the merchant failed to serve. When a merchant kit proxy answers that the payment settled and the call failed, the payment is recorded as taken by the merchant and not delivered, when Haven has verified the settlement. (+3 more in the changelog)",
+        "summary_segments": [
+          {
+            "text": "The pay tools ask again for a paid call the merchant failed to serve. When a merchant kit proxy answers that the payment settled and the call failed, the payment is recorded as taken by the merchant and not delivered, when Haven has verified the settlement. (+3 more in the changelog)",
+            "code": false
+          }
+        ],
+        "action_required": false
+      },
       {
         "version": "0.15.0-alpha.0",
         "date": "2026-11-26",
@@ -198,44 +150,40 @@ export const CLIENT_RELEASE_DATA = {
           }
         ],
         "action_required": false
-      },
-      {
-        "version": "0.14.0-alpha.0",
-        "date": "2026-11-11",
-        "summary": "haven_send and haven_sweep_delegate no longer point at a tool this package does not have. Both descriptions told the agent to use haven_check_funds, which only the hosted MCP registers. (+2 more in the changelog)",
-        "summary_segments": [
-          {
-            "text": "haven_send",
-            "code": true
-          },
-          {
-            "text": " and ",
-            "code": false
-          },
-          {
-            "text": "haven_sweep_delegate",
-            "code": true
-          },
-          {
-            "text": " no longer point at a tool this package does not have. Both descriptions told the agent to use ",
-            "code": false
-          },
-          {
-            "text": "haven_check_funds",
-            "code": true
-          },
-          {
-            "text": ", which only the hosted MCP registers. (+2 more in the changelog)",
-            "code": false
-          }
-        ],
-        "action_required": false
       }
     ]
   },
   "@haven_ai/connect": {
-    "released_version": "0.15.0-alpha.0",
+    "released_version": "0.16.0-alpha.0",
     "notes": [
+      {
+        "version": "0.16.0-alpha.0",
+        "date": "2026-12-22",
+        "summary": "The commands this connector prints follow the latest channel. Re-run, repair and re-key commands named the alpha tag, which no longer moves. (+3 more in the changelog)",
+        "summary_segments": [
+          {
+            "text": "The commands this connector prints follow the ",
+            "code": false
+          },
+          {
+            "text": "latest",
+            "code": true
+          },
+          {
+            "text": " channel. Re-run, repair and re-key commands named the ",
+            "code": false
+          },
+          {
+            "text": "alpha",
+            "code": true
+          },
+          {
+            "text": " tag, which no longer moves. (+3 more in the changelog)",
+            "code": false
+          }
+        ],
+        "action_required": false
+      },
       {
         "version": "0.15.0-alpha.0",
         "date": "2026-11-26",
@@ -255,34 +203,31 @@ export const CLIENT_RELEASE_DATA = {
           }
         ],
         "action_required": false
-      },
+      }
+    ]
+  },
+  "@haven_ai/cli": {
+    "released_version": "0.16.0-alpha.0",
+    "notes": [
       {
-        "version": "0.14.0-alpha.0",
-        "date": "2026-11-11",
-        "summary": "The runtime this connector installs moves to 0.14.0-alpha.0. A setup, a re-run or a --doctor repair now wires the @haven_ai/sdk and @haven_ai/signer releases that send an x402 v2 payment under PAYMENT-SIGNATURE alone.",
+        "version": "0.16.0-alpha.0",
+        "date": "2026-12-22",
+        "summary": "The approval lines say to open the link in the user's own default browser. haven budget grant, haven budget revoke and haven agents connect print the same URLs; the sentence above each now says to open it in the user's own default browser, because a browser an agent drives may not support a passkey.",
         "summary_segments": [
           {
-            "text": "The runtime this connector installs moves to ",
+            "text": "The approval lines say to open the link in the user's own default browser. ",
             "code": false
           },
           {
-            "text": "0.14.0-alpha.0",
+            "text": "haven budget grant",
             "code": true
           },
           {
-            "text": ". A setup, a re-run or a ",
+            "text": ", ",
             "code": false
           },
           {
-            "text": "--doctor",
-            "code": true
-          },
-          {
-            "text": " repair now wires the ",
-            "code": false
-          },
-          {
-            "text": "@haven_ai/sdk",
+            "text": "haven budget revoke",
             "code": true
           },
           {
@@ -290,29 +235,16 @@ export const CLIENT_RELEASE_DATA = {
             "code": false
           },
           {
-            "text": "@haven_ai/signer",
+            "text": "haven agents connect",
             "code": true
           },
           {
-            "text": " releases that send an x402 v2 payment under ",
-            "code": false
-          },
-          {
-            "text": "PAYMENT-SIGNATURE",
-            "code": true
-          },
-          {
-            "text": " alone.",
+            "text": " print the same URLs; the sentence above each now says to open it in the user's own default browser, because a browser an agent drives may not support a passkey.",
             "code": false
           }
         ],
         "action_required": false
-      }
-    ]
-  },
-  "@haven_ai/cli": {
-    "released_version": "0.15.0-alpha.0",
-    "notes": [
+      },
       {
         "version": "0.15.0-alpha.0",
         "date": "2026-11-26",
@@ -344,22 +276,6 @@ export const CLIENT_RELEASE_DATA = {
           },
           {
             "text": ".",
-            "code": false
-          }
-        ],
-        "action_required": false
-      },
-      {
-        "version": "0.14.0-alpha.0",
-        "date": "2026-11-11",
-        "summary": "haven guide's runbook says signup is passkey-only. Its copy of the agent runbook drops \"or a wallet\" from the account step and the signup hand-off script, regenerated from the SDK runbook: signup offers a passkey, and a wallet joins an existing account's signer set later. (+2 more in the changelog)",
-        "summary_segments": [
-          {
-            "text": "haven guide",
-            "code": true
-          },
-          {
-            "text": "'s runbook says signup is passkey-only. Its copy of the agent runbook drops \"or a wallet\" from the account step and the signup hand-off script, regenerated from the SDK runbook: signup offers a passkey, and a wallet joins an existing account's signer set later. (+2 more in the changelog)",
             "code": false
           }
         ],

@@ -270,7 +270,7 @@ export const toolDescriptions = {
       'The catalog price (price_display/price_atomic, marked price_is_indicative) is a last-verified hint, NOT authoritative — the real price comes from the merchant\'s live 402 at pay time. ' +
       'Never creates a payment, signature, or approval.',
     nextActionGuidance:
-      'Call suggested_tool with suggested_arguments VERBATIM (no hint: read suggested_tool_omitted_reason). Confirm the price from the live quote or pay result, not the catalog; if the next tool takes a cap, pass the user\'s cap as max_amount_human in whole tokens ("no more than 1 USDC" → max_amount_human: "1"), never atomic units by hand.',
+      'Call suggested_tool with suggested_arguments VERBATIM (no hint: read suggested_tool_omitted_reason), except values named in example_arguments: those are the merchant\'s example — keep the fields, put in what the user asked for BEFORE quoting; the quoted body is the one you pay for. Confirm the price from the live quote or pay result, not the catalog; if the next tool takes a cap, pass the user\'s cap as max_amount_human in whole tokens ("no more than 1 USDC" → max_amount_human: "1"), never atomic units by hand.',
   },
   submitCatalogEntry: {
     summary:

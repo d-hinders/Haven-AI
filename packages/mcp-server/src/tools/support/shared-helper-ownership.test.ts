@@ -289,6 +289,8 @@ const HELPER_OWNERSHIP: Record<string, { module: string; slices: Slice[] }> = {
   getUsableCatalogMcpEntry: { module: 'catalog-entry', slices: ['s2810'] },
   // #5252: the declared call of a plain-HTTP row — the discovery hint and the refusal above.
   plainHttpCatalogCall: { module: 'catalog-entry', slices: ['s2810'] },
+  // #5256: which of that call's arguments are the merchant's example, for the same two places.
+  exampleArgumentsOf: { module: 'catalog-entry', slices: ['s2810'] },
   // #3497 item 4: the moved block is called from BOTH slices' pay tools —
   // s2811's haven_pay_x402_quote (both branches) and s2810's
   // haven_pay_mcp_tool (both branches).
@@ -400,6 +402,9 @@ const SINGLE_SLICE_RETAINED: Record<string, string /* reason */> = {
     'DELIBERATE (#5252). Called by #2810\'s discovery hint AND by getUsableCatalogMcpEntry\'s refusal, ' +
     'which lives in support and may not import a capability module. One builder is what keeps the ' +
     'hint and the refusal from describing the same row with two different calls.',
+  exampleArgumentsOf:
+    'DELIBERATE (#5256). Same two callers and the same reason as plainHttpCatalogCall: the marker is ' +
+    'read off that call in one place, so the hint and the refusal cannot mark a row differently.',
   // s2812 (#2812 paid-MCP completion capability): the four helpers the map
   // retained "until #2812 moves them" are MOVED — they live in
   // tools/paid-mcp-completion.ts now, mapped there in HELPER_OWNERSHIP. The
@@ -552,7 +557,7 @@ const SUPPORT_MODULE_EXPORTS: Record<string, string[]> = {
     'quoteOnAgentChain',
     'AGENT_CHAIN_REFUSAL_CODES',
   ],
-  'catalog-entry': ['getUsableCatalogMcpEntry', 'plainHttpCatalogCall'],
+  'catalog-entry': ['getUsableCatalogMcpEntry', 'plainHttpCatalogCall', 'exampleArgumentsOf'],
   // #3497 item 4: the delegation-rail allowance block. #3476 built it inside
   // the plain-HTTP slice and declared it capability-local; wiring the SAME
   // block into `haven_pay_mcp_tool` (s2810) made it a two-slice helper —

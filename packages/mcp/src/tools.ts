@@ -275,7 +275,7 @@ export type HavenMcpToolName =
 
 /**
  * #3100 (epic #3105, decision 4): the structured hint on a local discovery
- * entry — a pay tool with arguments it accepts VERBATIM, or the reason no
+ * entry — a tool with arguments it accepts VERBATIM, or the reason no
  * verbatim hint exists for the row (decision 3's omitted-plus-reason shape).
  */
 export type DiscoveryHint =
@@ -285,8 +285,10 @@ export type DiscoveryHint =
     }
   // #5249: a plain-HTTP row's whole declared call, not its URL alone.
   | {
-      suggested_tool: 'haven_pay_x402'
+      suggested_tool: 'haven_quote_x402'
       suggested_arguments: { url: string; method?: string; headers?: Record<string, string>; body?: string }
+      // #5256: names the arguments whose values are the merchant's example.
+      example_arguments?: ['body']
     }
   | { suggested_tool_omitted_reason: string }
 
@@ -1203,8 +1205,11 @@ export function createToolHandlers(haven: HavenClient): Record<HavenMcpToolName,
           // Which Haven pay tool reaches this entry from the local MCP surface,
           // and — #3100 (epic #3105, decision 4) — the arguments that tool
           // accepts VERBATIM, spelled in ITS vocabulary (`merchant_url`, not
-          // the entry's `resource_url`). The local surface keeps pointing at
-          // its pay tools: they need no cap, so a verbatim hint exists.
+          // the entry's `resource_url`). An MCP row points at the pay tool:
+          // it needs no cap, and this surface has no MCP quote tool. A
+          // plain-HTTP row is QUOTED first (#5256), as on the hosted
+          // surface: the one-shot paid a price nobody had read, for a body
+          // that may be the merchant's example.
           // #1328: the 'mpp' rail's only-ever catalog row (the Haven MPP demo
           // resource) is delisted with the mpp_demo retirement, so this
           // fallback is unreachable today; it stays x402 rather than naming a
@@ -1229,10 +1234,7 @@ export function createToolHandlers(haven: HavenClient): Record<HavenMcpToolName,
                     'read the merchant\'s tool list yourself, then call haven_pay_mcp_tool with ' +
                     'merchant_url, tool_name and arguments',
                 }
-            : {
-                suggested_tool: 'haven_pay_x402',
-                suggested_arguments: httpCallArguments(entry),
-              }),
+            : plainHttpHint(entry)),
         }))
       })
     },
@@ -1527,7 +1529,7 @@ function objectInput<TName extends HavenMcpToolName>(
 }
 
 /**
- * #5249: the call a plain-HTTP catalog row declares, in `haven_pay_x402`'s own
+ * #5249: the call a plain-HTTP catalog row declares, in `haven_quote_x402`'s own
  * vocabulary. The hint used to be the URL alone, so a POST product was called
  * with GET (a merchant kit answers that 405). The body is the JSON string of
  * the row's example, and it travels with its `Content-Type`: no Haven tool
@@ -1535,17 +1537,24 @@ function objectInput<TName extends HavenMcpToolName>(
  * any other API would receive the paid call as plain text. Same fields as the
  * hosted `discoveryHintFor`.
  */
-function httpCallArguments(entry: {
+function plainHttpHint(entry: {
   resourceUrl: string
   httpMethod?: string | null
   bodyExample?: Record<string, unknown> | null
-}): Extract<DiscoveryHint, { suggested_tool: 'haven_pay_x402' }>['suggested_arguments'] {
+}): Extract<DiscoveryHint, { suggested_tool: 'haven_quote_x402' }> {
   return {
-    url: entry.resourceUrl,
-    ...(entry.httpMethod ? { method: entry.httpMethod } : {}),
-    ...(entry.bodyExample
-      ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(entry.bodyExample) }
-      : {}),
+    suggested_tool: 'haven_quote_x402',
+    suggested_arguments: {
+      url: entry.resourceUrl,
+      ...(entry.httpMethod ? { method: entry.httpMethod } : {}),
+      ...(entry.bodyExample
+        ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(entry.bodyExample) }
+        : {}),
+    },
+    // #5256: that body is the merchant's example. Said beside the arguments,
+    // never inside them: the hosted tool refuses an undeclared key and this
+    // runtime silently strips it.
+    ...(entry.bodyExample ? { example_arguments: ['body'] as ['body'] } : {}),
   }
 }
 

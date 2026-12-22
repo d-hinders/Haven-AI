@@ -167,7 +167,13 @@ export type DiscoveryHint =
   // haven_quote_x402's schema (url, method, headers, body), which already
   // takes all three; a GET-only hint for a POST-declared resource is what
   // made the Anchor rows unbuyable as listed.
-  | { suggested_tool: 'haven_quote_x402'; suggested_arguments: { url: string; method?: string; headers?: Record<string, string>; body?: string } }
+  // #5256: `example_arguments` names the arguments whose values are the
+  // merchant's example, beside the arguments and never inside them.
+  | {
+      suggested_tool: 'haven_quote_x402'
+      suggested_arguments: { url: string; method?: string; headers?: Record<string, string>; body?: string }
+      example_arguments?: ['body']
+    }
   | { suggested_tool_omitted_reason: string }
 
 /** One `haven_discover_tools` entry on the hosted surface (wire-shaped). */
@@ -1622,6 +1628,12 @@ export interface ToolFailure {
    * cap refusal.
    */
   retry_with_new_quote?: boolean
+  /**
+   * #5256: the names of the `next_arguments` whose values are the merchant's
+   * EXAMPLE, to be replaced with what the user asked for before the call.
+   * Absent when there is none.
+   */
+  example_arguments?: string[]
   /**
    * #3609: on `PREPARE_REVERTED`, the short reason the simulation revert
    * named (a decoded enforcer error; never an AA code — those answer

@@ -50,6 +50,17 @@ export function plainHttpCatalogCall(entry: {
 }
 
 /**
+ * #5256: which of that call's arguments are the merchant's EXAMPLE, for the
+ * field that travels BESIDE the arguments (never inside: the named tool
+ * refuses an undeclared key). Read off the call itself, so the marker cannot
+ * disagree with what is handed over: the only body a row declares is its
+ * `body_example`. Spread it; a call without a body adds no key.
+ */
+export function exampleArgumentsOf(call: PlainHttpCatalogCall): { example_arguments?: ['body'] } {
+  return call.body === undefined ? {} : { example_arguments: ['body'] }
+}
+
+/**
  * The catalog wrappers must refuse rows that cannot produce a live MCP quote.
  * Keep the existing manual fallback and error shape identical across the quote
  * and paid-preflight paths rather than teaching agents two catalog semantics.
@@ -85,19 +96,26 @@ export async function getUsableCatalogMcpEntry(
   // Precedent for a refusal that names a DIFFERENT tool: task-budgets.ts's
   // unresolved-token refusal (#3213).
   if (entry.protocol !== 'mcp') {
+    const call = plainHttpCatalogCall(entry)
+    const { example_arguments: exampleArguments } = exampleArgumentsOf(call)
     throw new HostedToolError({
       code: 'CATALOG_ENTRY_UNUSABLE',
       message:
         `Catalog entry "${entry.id}" (${entry.name}) is a plain-HTTP x402 paywall, not an MCP ` +
         'tool — this guided preflight only handles MCP catalog rows. Nothing was contacted and ' +
-        'nothing was reserved. Call haven_quote_x402 with next_arguments as given; ' +
-        'they carry the call this row declares.',
+        'nothing was reserved. Call haven_quote_x402 with next_arguments; ' +
+        'they carry the call this row declares.' +
+        (exampleArguments
+          ? ' The body is the merchant\'s example: keep its fields and put in what the user asked for ' +
+            'BEFORE you quote, because the body you quote is the one you pay for.'
+          : ''),
       statusCode: 409,
       nextStep: refusalNextStep({
         nextAction: AgentPaymentNextAction.RetryWithExplicitContext,
         nextTool: 'haven_quote_x402',
-        nextArguments: { ...plainHttpCatalogCall(entry) },
+        nextArguments: { ...call },
       }),
+      exampleArguments,
       suggestedTool: 'haven_quote_x402',
     })
   }

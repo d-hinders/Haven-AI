@@ -1008,9 +1008,16 @@ cannot answer usefully; `body` is the JSON string of the row's `body_example`),
 and since #5249 `headers: { "Content-Type": "application/json" }` beside a
 `body`, because no Haven tool infers it and a merchant kit refuses a product
 with an `input_schema` without it;
-the local runtime points at its pay tools with `{ merchant_url, tool_name,
-arguments }` (`arguments` only when the row carries them) / `haven_pay_x402`
-with the same `{ url, method, headers, body }` (the `url` alone before #5249).
+the local runtime points an MCP entry at its pay tool with `{ merchant_url,
+tool_name, arguments }` (`arguments` only when the row carries them), and an
+HTTP entry at `haven_quote_x402` with the same `{ url, method, headers, body }`.
+Since #5256 it quotes there first; before, it named `haven_pay_x402`, which
+probes and pays in one call with no price cap.
+That `body` is the merchant's **example**, so a hint that has one also carries
+`example_arguments: ["body"]` beside the arguments, never inside them (#5256, both
+runtimes). It is the one exception to "verbatim": the agent keeps the fields and
+puts in what its user asked for **before** it quotes, because the quoted body is
+the one that is paid for.
 A plain-HTTP merchant that listed itself (#5249) is such an HTTP row. A
 self-submitted (`source: 'ingestion'`) MCP row is the exception on the hosted
 surface (#4823): it is listed to agents but the agent detail read answers it
@@ -1045,7 +1052,8 @@ price reservation. A degraded or tool-less MCP row keeps the manual fallback
 `haven_pay_mcp_tool`. A plain-HTTP row hands off to `haven_quote_x402` (#3423)
 with the same call the discovery hint above carries: `url`, `method` when the
 row declares one, and `headers` with `body` when it has an example body (#5252;
-it was the `url` alone, so a POST product was quoted with a GET). An unknown row
+it was the `url` alone, so a POST product was quoted with a GET), marked with the
+same `example_arguments` beside `next_arguments` (#5256). An unknown row
 names `haven_discover_tools`. When ready to buy, call
 `haven_prepare_catalog_purchase` with a cap; that paid preflight obtains a
 fresh live quote and checks the cap independently.

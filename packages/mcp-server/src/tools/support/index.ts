@@ -19,7 +19,7 @@ export {
   resolveCapAtomic,
   type MaxAmountCap,
 } from './cap-price.js'
-export { getUsableCatalogMcpEntry, plainHttpCatalogCall } from './catalog-entry.js'
+export { getUsableCatalogMcpEntry, exampleArgumentsOf, plainHttpCatalogCall } from './catalog-entry.js'
 export { delegationAllowanceBlock, type DelegationAllowanceBlock } from './allowance-block.js'
 export {
   HostedToolError,

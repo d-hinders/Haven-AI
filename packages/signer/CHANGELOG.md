@@ -24,7 +24,7 @@ required") is refused — reword to "no update needed", or quote it in a code sp
 ### Changed
 
 - **Upgrade hints name `@latest` (#5138).** They named `@alpha`, a tag that no longer moves.
-- **The sign-in challenge checks and the message composer live in the SDK (#5199).** They moved from this package unchanged, and `haven_sign_siwx` refuses and signs exactly as before. This package re-exports them.
+- **The sign-in challenge checks and the message composer live in the SDK (#5199).** They moved from this package unchanged, and `haven_sign_siwx` refuses and signs exactly as before. The signer uses them from `@haven_ai/sdk/edge`.
 
 ## 0.15.0-alpha.0 — 2026-11-26
 

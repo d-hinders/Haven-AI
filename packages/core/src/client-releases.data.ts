@@ -90,10 +90,10 @@ export const CLIENT_RELEASE_DATA = {
       {
         "version": "0.16.0-alpha.0",
         "date": "2026-12-22",
-        "summary": "The pay tools ask again for a paid call the merchant failed to serve. When a merchant kit proxy answers that the payment settled and the call failed, the tool retries the same payment at most twice, with a sign-in proof the delegate key signs, and never pays again. (+3 more in the changelog)",
+        "summary": "The pay tools ask again for a paid call the merchant failed to serve. When a merchant kit proxy answers that the payment settled and the call failed, the payment is recorded as taken by the merchant and not delivered, when Haven has verified the settlement. (+3 more in the changelog)",
         "summary_segments": [
           {
-            "text": "The pay tools ask again for a paid call the merchant failed to serve. When a merchant kit proxy answers that the payment settled and the call failed, the tool retries the same payment at most twice, with a sign-in proof the delegate key signs, and never pays again. (+3 more in the changelog)",
+            "text": "The pay tools ask again for a paid call the merchant failed to serve. When a merchant kit proxy answers that the payment settled and the call failed, the payment is recorded as taken by the merchant and not delivered, when Haven has verified the settlement. (+3 more in the changelog)",
             "code": false
           }
         ],
@@ -159,10 +159,26 @@ export const CLIENT_RELEASE_DATA = {
       {
         "version": "0.16.0-alpha.0",
         "date": "2026-12-22",
-        "summary": "The installed skill says the settlement scheme is chosen among the merchant's options on your account's network. One sentence in the signing step, and the quote-stop list names the stop for a merchant with no payment option on your account's network.",
+        "summary": "The commands this connector prints name @latest. Re-run, repair and re-key commands named @alpha, a tag that no longer moves. (+3 more in the changelog)",
         "summary_segments": [
           {
-            "text": "The installed skill says the settlement scheme is chosen among the merchant's options on your account's network. One sentence in the signing step, and the quote-stop list names the stop for a merchant with no payment option on your account's network.",
+            "text": "The commands this connector prints name ",
+            "code": false
+          },
+          {
+            "text": "@latest",
+            "code": true
+          },
+          {
+            "text": ". Re-run, repair and re-key commands named ",
+            "code": false
+          },
+          {
+            "text": "@alpha",
+            "code": true
+          },
+          {
+            "text": ", a tag that no longer moves. (+3 more in the changelog)",
             "code": false
           }
         ],

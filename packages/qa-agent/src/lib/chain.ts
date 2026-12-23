@@ -82,7 +82,7 @@ const TRANSFER_TOPIC = ethers.id('Transfer(address,address,uint256)')
 /** Waits before the second and the third ask of a read the node's gateway failed. */
 const OBSERVER_RETRY_DELAYS_MS = [500, 1_500]
 
-/** Gateway answers that say the node was not reached, so nothing was read. */
+/** A gateway in front of the node answering for it: no result came back, so nothing was read. */
 const GATEWAY_STATUSES = new Set([502, 503, 504])
 
 const observerRetries = new Map<number, number>()
@@ -130,9 +130,16 @@ export function takeObserverRetries(): string | null {
   return `observer node reads asked again after a gateway error: ${counts}`
 }
 
-/** The observer node as an ethers provider. One per call: the harness is short-lived. */
+/**
+ * The observer node as an ethers provider. One per call: the harness is short-lived.
+ *
+ * The network is given and static. Left to detect it, ethers asks for the chain id
+ * with the first read, and when that fails it prints "failed to detect network" to
+ * the console and keeps asking for as long as the outage lasts, past the end of the
+ * leg. That breaks the result lines of this leg and the ones after it.
+ */
 export function observerProvider(url: string = BASE_SEPOLIA_RPC): ethers.JsonRpcProvider {
-  return new ObserverProvider(url)
+  return new ObserverProvider(url, BASE_SEPOLIA_CHAIN_ID, { staticNetwork: true })
 }
 
 /** The minimal read surface these helpers use, so tests can pass a fake. */

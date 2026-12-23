@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { readdirSync, readFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -322,13 +322,12 @@ describe('observerProvider asks again when the gateway fails a read (#2769)', ()
       req.on('data', (chunk) => { body += chunk })
       req.on('end', () => {
         const calls = [JSON.parse(body)].flat() as Array<{ id: number; method: string }>
-        // ethers asks for the chain id on its own; only the read under test is scripted.
-        const scripted = calls.some((c) => c.method !== 'eth_chainId')
-        if (scripted) asked.push(...calls.map((c) => c.method).filter((m) => m !== 'eth_chainId'))
-        const status = scripted ? (answers.shift() ?? 200) : 200
+        // Everything asked counts, a chain id ethers asks for on its own included.
+        asked.push(...calls.map((c) => c.method))
+        const status = answers.shift() ?? 200
         res.writeHead(status, { 'content-type': 'application/json' })
         res.end(status === 200
-          ? JSON.stringify(calls.map((c) => ({ jsonrpc: '2.0', id: c.id, result: c.method === 'eth_chainId' ? '0x14a34' : '0x2a' })))
+          ? JSON.stringify(calls.map((c) => ({ jsonrpc: '2.0', id: c.id, result: '0x2a' })))
           : 'upstream connect error')
       })
     })
@@ -357,10 +356,53 @@ describe('observerProvider asks again when the gateway fails a read (#2769)', ()
     expect(takeObserverRetries()).toBeNull()
   })
 
-  it('gives up after three asks with the node\'s own error', async () => {
-    answers = [503, 503, 503, 503]
-    await expect(read()).rejects.toThrow(/server response 503 .*code=SERVER_ERROR/)
+  it('gives up after three asks with the node\'s own error, and prints nothing while the leg runs', async () => {
+    answers = Array(20).fill(503)
+    const written = [
+      ...(['log', 'warn', 'error', 'info'] as const).map((m) => vi.spyOn(console, m).mockImplementation(() => {})),
+      vi.spyOn(process.stdout, 'write').mockImplementation(() => true),
+    ]
+    const provider = observerProvider(url)
+    try {
+      await expect(provider.send('eth_getBalance', [])).rejects.toThrow(/server response 503 .*code=SERVER_ERROR/)
+      // Left open past ethers' 1 s network-detection loop: it must not ask on its own.
+      await new Promise((resolve) => setTimeout(resolve, 1_300))
+      expect(written.flatMap((spy) => spy.mock.calls)).toEqual([])
+    } finally {
+      written.forEach((spy) => spy.mockRestore())
+      provider.destroy()
+    }
     expect(asked).toHaveLength(3)
+    expect(takeObserverRetries()).toBe('observer node reads asked again after a gateway error: 503 ×2')
+  })
+
+  it('watches the node QA_RPC_URL_BASE_SEPOLIA names', async () => {
+    vi.stubEnv('QA_RPC_URL_BASE_SEPOLIA', url)
+    vi.resetModules()
+    try {
+      const provider = (await import('./chain.js')).observerProvider()
+      expect(await provider.send('eth_getBalance', [])).toBe('0x2a')
+      provider.destroy()
+    } finally {
+      vi.unstubAllEnvs()
+      vi.resetModules()
+    }
+    expect(asked).toHaveLength(1)
+  })
+
+  it('the runner says it after the preflight and after each result line, never before one', () => {
+    const run = readFileSync(join(__dirname, '..', 'run.ts'), 'utf8')
+    const at = (text: string, from = 0) => {
+      const i = run.indexOf(text, from)
+      expect(i, text).toBeGreaterThan(-1)
+      return i
+    }
+    const calls = [...run.matchAll(/^ +printObserverRetries\(\)$/gm)].map((m) => m.index)
+    expect(calls).toHaveLength(2)
+    expect(calls[0]).toBeGreaterThan(at('console.log(formatPreflight(preflight))'))
+    expect(calls[0]).toBeLessThan(at('process.stdout.write(`• '))
+    expect(calls[1]).toBeGreaterThan(at('console.log(`${tag} — '))
+    expect(calls[1]).toBeLessThan(at('results.push({ scenario, result })'))
   })
 
   it.each([400, 500])('a %i is an answer: thrown at once', async (status) => {

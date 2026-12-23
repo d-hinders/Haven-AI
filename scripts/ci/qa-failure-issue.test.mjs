@@ -391,9 +391,17 @@ describe('qa-failure-issue: failure classes (#3337)', () => {
     const [leg] = classifyLog(`• x402-erc7710-settle … FAIL — ${ETHERS_503}`).legs
     assert.match(leg.signature, /server response 503/)
     assert.doesNotMatch(leg.signature, /SECRETKEY/)
-    for (const haven of ['authorize failed (503): Service Unavailable', 'server response 500 Internal Server Error (code=SERVER_ERROR)']) {
-      assert.equal(classifyLog(`• a … FAIL — ${haven}`).runClass, 'unclassified', haven)
-    }
+    for (const status of [502, 504]) assert.equal(classifyLog(`• a … FAIL — ${ETHERS_503.replaceAll('503', status)}`).runClass, 'provider')
+    assert.equal(classifyLog(`• a … FAIL — post-funding recovery failed: ${ETHERS_503}`).runClass, 'provider')
+    for (const other of [
+      'authorize failed (503): Service Unavailable',
+      'server response 503 Service Unavailable from the merchant',
+      'server response 500 Internal Server Error (code=SERVER_ERROR)',
+      // A read error appended to a failure that may be Haven's own.
+      `resume money proof failed: treasury did not move; cleanup sweep failed: ${ETHERS_503}`,
+      `delegation 0xd is not disabled on-chain after 90s (read failed: ${ETHERS_503}; observer: dedicated)`,
+      `no USDC Transfer 0xa→0xb of 1000 since block 5 on the observer after 60s (getLogs failed: ${ETHERS_503})`,
+    ]) assert.equal(classifyLog(`• a … FAIL — ${other}`).runClass, 'unclassified', other)
   })
 
   test('#2769: the harness line about repeated reads never classes the leg above it', () => {

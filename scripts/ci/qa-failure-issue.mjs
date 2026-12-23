@@ -130,10 +130,11 @@ const PROVIDER = [
   // of the 2026-09-26 sample and otherwise left unclassified.
   /on the free plan|upgrade to paid plan/,
   // #2769 (run 51327835728): ethers' own wording when the node's gateway answers
-  // 502/503/504 to a read. Only an ethers client prints both halves, and the
-  // harness and the SDK use ethers for RPC alone; Haven's API failing with the
-  // same status reads `<step> failed (503)` and stays unclassified.
-  /server response 50[234] .*code=SERVER_ERROR/,
+  // 502/503/504 to a read. Only when it IS the leg's failure: several details
+  // append a read error to something else that failed ("… is not disabled on-chain
+  // after 90s (read failed: server response 503 …)", "…; cleanup sweep failed: …"),
+  // and those may be Haven's, so they stay unclassified and keep the mention.
+  /^• \S+ … FAIL — (?:post-funding recovery failed: )?server response 50[234] .*code=SERVER_ERROR/,
 ]
 // The harness prints `err.message`, never the error's name (thrown-error-detail.ts,
 // run.ts), so match the MESSAGE shapes a JS runtime error has — a quoted

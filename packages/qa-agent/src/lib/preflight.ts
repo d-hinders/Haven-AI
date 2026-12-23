@@ -25,7 +25,7 @@
  */
 
 import { ethers } from 'ethers'
-import { BASE_SEPOLIA_RPC, SEPOLIA_USDC, ERC20_BALANCE_ABI, USDC_DECIMALS } from './chain.js'
+import { SEPOLIA_USDC, ERC20_BALANCE_ABI, USDC_DECIMALS, observerProvider } from './chain.js'
 import { HavenApi } from './haven-api.js'
 import type { QaConfig } from '../config.js'
 
@@ -325,7 +325,7 @@ export async function runPreflight(
   deps: { fetchImpl?: typeof fetch; provider?: ethers.Provider; api?: Pick<HavenApi, 'getAgent'> } = {},
 ): Promise<PreflightResult> {
   const fetchImpl = deps.fetchImpl ?? fetch
-  const provider = deps.provider ?? new ethers.JsonRpcProvider(BASE_SEPOLIA_RPC)
+  const provider = deps.provider ?? observerProvider()
   const checks: ResourceCheck[] = []
 
   if (cfg.demoMerchantUrl) {

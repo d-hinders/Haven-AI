@@ -10,7 +10,7 @@
  */
 
 import { loadQaConfig, QaConfigError } from './config.js'
-import { describeObserverRpc } from './lib/chain.js'
+import { describeObserverRpc, takeObserverRetries } from './lib/chain.js'
 import type { Scenario, ScenarioContext, ScenarioResult } from './scenarios/types.js'
 import { withinBudgetSettle } from './scenarios/within-budget-settle.js'
 import { overBudgetRefused } from './scenarios/over-budget-refused.js'
@@ -204,6 +204,7 @@ async function main(): Promise<void> {
   // chasing something else.
   const preflight = await runPreflight(cfg)
   console.log(formatPreflight(preflight))
+  printObserverRetries()
   if (preflight.blocked) {
     // Refuse rather than run: every leg downstream would fail for this reason
     // and report it as its own, which is exactly the masking #1530 describes.
@@ -229,6 +230,7 @@ async function main(): Promise<void> {
     const tag = result.skipped ? 'SKIP' : result.pass ? 'PASS' : 'FAIL'
     console.log(`${tag} — ${result.detail}`)
     if (result.cleanupWarning) console.log(`  ⚠ cleanup: ${result.cleanupWarning}`)
+    printObserverRetries()
     results.push({ scenario, result })
   }
 
@@ -263,6 +265,12 @@ async function main(): Promise<void> {
     return
   }
   console.log(`\n✓ all ${results.length} scenario(s) passed`)
+}
+
+/** A read that needed asking twice is said out loud, never folded into a pass (#2769). */
+function printObserverRetries(): void {
+  const retries = takeObserverRetries()
+  if (retries) console.log(`  ⚠ ${retries}`)
 }
 
 function printRunReport(apiUrl: string, results: ScenarioOutcome[]): void {

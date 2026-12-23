@@ -68,7 +68,7 @@
 import { HavenClient, buildSweepTypedData, signUserOpTypedDataForDelegation } from '@haven_ai/sdk'
 import { ethers } from 'ethers'
 import { HavenApi } from '../lib/haven-api.js'
-import { BASE_SEPOLIA_RPC, SEPOLIA_USDC, waitForReceipt } from '../lib/chain.js'
+import { BASE_SEPOLIA_RPC, SEPOLIA_USDC, waitForReceipt, observerProvider } from '../lib/chain.js'
 import { decodeChallenge, MCP_HEADERS, mcpBody, readMcpOutcome } from '../lib/merchant-mcp.js'
 import { freshPurchaseIdempotencyKey } from '../lib/run-idempotency.js'
 import { assertSdkSettlementRecorded, merchantSettlementHashFrom } from '../lib/settlement-record.js'
@@ -223,7 +223,7 @@ export const x402Delegation3009GraceResume: Scenario = {
       chainRpcs: { 84532: BASE_SEPOLIA_RPC },
     })
     const delegate = new ethers.Wallet(ctx.cfg.delegationDelegateKey)
-    const provider = new ethers.JsonRpcProvider(BASE_SEPOLIA_RPC)
+    const provider = observerProvider()
     const usdc = new ethers.Contract(SEPOLIA_USDC, USDC_ABI, provider)
     const mcpUrl = `${ctx.cfg.demoMerchantUrl}/mcp`
     const initialBody = mcpBody(1)

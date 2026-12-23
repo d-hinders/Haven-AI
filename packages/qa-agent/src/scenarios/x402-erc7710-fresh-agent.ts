@@ -29,7 +29,7 @@ import { ethers } from 'ethers'
 import { HavenApi } from '../lib/haven-api.js'
 import { merchant402Reason } from '../lib/merchant-402.js'
 import { type Scenario, type ScenarioContext, type ScenarioResult, pass, fail, skip } from './types.js'
-import { BASE_SEPOLIA_RPC, SEPOLIA_USDC, describeObserverRpc } from '../lib/chain.js'
+import { SEPOLIA_USDC, describeObserverRpc, observerProvider } from '../lib/chain.js'
 import { MCP_HEADERS, decodeChallenge, mcpBody, readMcpOutcome } from '../lib/merchant-mcp.js'
 import { withThrowawayIdentity, payViaDelegation, signTyped, type ThrowawayIdentity } from '../lib/throwaway-identity.js'
 
@@ -104,7 +104,7 @@ async function freshAgentLeg(
   standing: { demoMerchantUrl: string; apiKey: string; delegateKey: string },
 ): Promise<ScenarioResult> {
   const apiUrl = ctx.cfg.apiUrl
-  const provider = new ethers.JsonRpcProvider(BASE_SEPOLIA_RPC)
+  const provider = observerProvider()
   const usdc = new ethers.Contract(SEPOLIA_USDC, USDC_ABI, provider)
   const mcpUrl = `${standing.demoMerchantUrl}/mcp`
 

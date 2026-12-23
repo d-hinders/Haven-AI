@@ -126,7 +126,7 @@ import { HavenApi, type MachinePaymentReceipt } from '../lib/haven-api.js'
 import { merchant402Reason } from '../lib/merchant-402.js'
 import { freshPurchaseIdempotencyKey } from '../lib/run-idempotency.js'
 import { type Scenario, type ScenarioContext, pass, fail, skip } from './types.js'
-import { BASE_SEPOLIA_RPC, SEPOLIA_USDC, describeObserverRpc, waitForReceipt as waitForTxReceipt } from '../lib/chain.js'
+import { BASE_SEPOLIA_RPC, SEPOLIA_USDC, describeObserverRpc, waitForReceipt as waitForTxReceipt, observerProvider } from '../lib/chain.js'
 import { assertSdkSettlementRecorded, merchantSettlementHashFrom } from '../lib/settlement-record.js'
 
 // Circle's canonical Base Sepolia USDC (matches the SDK's CHAIN_USDC[84532]).
@@ -290,7 +290,7 @@ export const x402Delegation3009: Scenario = {
       chainRpcs: { 84532: BASE_SEPOLIA_RPC },
     })
     const api = new HavenApi(ctx.cfg, ctx.cfg.delegationAgentApiKey)
-    const provider = new ethers.JsonRpcProvider(BASE_SEPOLIA_RPC)
+    const provider = observerProvider()
     const fmt = (v: bigint) => ethers.formatUnits(v, 6)
 
     const mcpUrl = `${ctx.cfg.demoMerchantUrl}/mcp`

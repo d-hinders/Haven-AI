@@ -35,7 +35,7 @@
 import { HavenClient, buildSweepTypedData } from '@haven_ai/sdk'
 import { ethers } from 'ethers'
 import { type Scenario, type ScenarioContext, pass, fail, skip } from './types.js'
-import { BASE_SEPOLIA_RPC, SEPOLIA_USDC, describeObserverRpc } from '../lib/chain.js'
+import { BASE_SEPOLIA_RPC, SEPOLIA_USDC, describeObserverRpc, observerProvider } from '../lib/chain.js'
 import { freshPurchaseIdempotencyKey } from '../lib/run-idempotency.js'
 
 const USDC_ABI = ['function balanceOf(address) view returns (uint256)'] as const
@@ -82,7 +82,7 @@ export const x402Delegation3009Sweep: Scenario = {
       baseUrl: ctx.cfg.apiUrl,
       chainRpcs: { 84532: BASE_SEPOLIA_RPC },
     })
-    const provider = new ethers.JsonRpcProvider(BASE_SEPOLIA_RPC)
+    const provider = observerProvider()
     const fmt = (v: bigint) => ethers.formatUnits(v, 6)
 
     // storage_50gb is the merchant's verify-without-settle product: Haven funds

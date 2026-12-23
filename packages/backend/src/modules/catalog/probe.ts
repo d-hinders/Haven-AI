@@ -150,7 +150,7 @@ export interface ProbeCandidate {
 export type ProbeOutcome =
   | { id: string; status: 'verified_payable'; metadata: ProbeMetadata; lastVerifiedAt: Date }
   | { id: string; status: 'failed'; reason: ProbeFailureReason; detail: string; leg: ProbeLeg }
-  | { id: string; status: 'skipped'; reason: 'host_cooldown' }
+  | { id: string; status: 'skipped'; reason: 'host_cooldown' | 'withheld' }
 
 /**
  * Strip everything an untrusted caller must not see.
@@ -431,6 +431,13 @@ export class HostCooldown {
 export interface BatchOptions extends ProbeDeps {
   maxConcurrency?: number
   cooldown?: HostCooldown
+  /**
+   * #5262: asked for each ADMITTED candidate, inside the concurrency cap and
+   * before any probe request. False withholds the probe: the outcome is
+   * `skipped`/`withheld`, and the caller, which knows why, decides what it
+   * counts as. A candidate in cooldown is never asked about.
+   */
+  admit?: (id: string) => Promise<boolean>
 }
 
 /**
@@ -488,6 +495,10 @@ export async function runProbeBatch(
       if (candidate === undefined) return
       inFlight += 1
       try {
+        if (options.admit !== undefined && !(await options.admit(candidate.id))) {
+          outcomes.push({ id: candidate.id, status: 'skipped', reason: 'withheld' })
+          continue
+        }
         const result = await probeSubmission(candidate.resourceUrl, options)
         outcomes.push(
           result.ok

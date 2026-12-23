@@ -62,7 +62,16 @@ import { findOrCreateMerchantByHost } from '../../infra/repositories/merchants.j
 import pool from '../../db.js'
 import type { Executor } from '../../infra/transaction.js'
 import * as repo from '../../infra/repositories/catalog-submissions.js'
-import { isTokenExpired, verifyDomainOwnership, type OwnershipClaim, type OwnershipDeps } from './ownership.js'
+import {
+  expectedProofPayload,
+  isTokenExpired,
+  proofLineSha256,
+  recheckDomainOwnership,
+  verifyDomainOwnership,
+  type OwnershipClaim,
+  type OwnershipDeps,
+  type ProofRecheck,
+} from './ownership.js'
 import { probeHttpSubmission, type GuardedSend, type HttpProbeResult } from './http-probe.js'
 import {
   HostCooldown,
@@ -74,6 +83,13 @@ import {
 
 /** Re-probe a verified entry when its last success is older than this. */
 export const REVERIFY_CADENCE_MS = 24 * 60 * 60 * 1000
+/**
+ * How long a listed row may go without its proof being READ (#5262). An
+ * unreadable proof counts as missing after this, so a resolver outage on our
+ * side does not take rows down and a holder whose name servers only ever fail
+ * is not listed for ever.
+ */
+export const PROOF_UNREADABLE_GRACE_MS = 72 * 60 * 60 * 1000
 /** Consecutive probe failures before a row degrades to `failed`. */
 export const FAIL_AFTER_CONSECUTIVE_FAILURES = 3
 /** Terminal rows are purged after this long in `failed`/`delisted`. */
@@ -150,7 +166,7 @@ export async function runCatalogIngestTick(deps: CatalogIngestDeps = {}): Promis
   report.ownershipVerified += ownership.verified
   report.ownershipExpired += ownership.expired
 
-  const probe = await runProbeStage({ ...deps, db, now })
+  const probe = await runProbeStage(secret, { ...deps, db, now })
   report.probedVerified += probe.verified
   report.probedFailed += probe.failed
   report.degraded += probe.degraded
@@ -253,7 +269,8 @@ async function runOwnershipStage(
       ttlMs,
     })
     if (result.ok) {
-      if (await repo.markCatalogSubmissionOwnershipVerified(row.id, db)) verified += 1
+      const proven = proofLineSha256(expectedProofPayload(claim, secret))
+      if (await repo.markCatalogSubmissionOwnershipVerified(row.id, proven, db)) verified += 1
     }
     // Any other outcome leaves the row `submitted` for the next tick. The
     // token TTL bounds retries; per-tick network blips must not kill a claim.
@@ -262,26 +279,69 @@ async function runOwnershipStage(
 }
 
 async function runProbeStage(
+  secret: string,
   deps: CatalogIngestDeps & { db: Executor; now: () => Date },
 ): Promise<{ verified: number; failed: number; degraded: number; skipped: number }> {
   const db = deps.db
   const failAfter = deps.failAfter ?? FAIL_AFTER_CONSECUTIVE_FAILURES
   const cadenceMs = deps.cadenceMs ?? REVERIFY_CADENCE_MS
 
-  const rows = [
-    ...(await repo.listOwnershipVerifiedCatalogSubmissions(db)),
-    ...(await repo.listVerifiedCatalogSubmissionsDueForRecheck(
-      new Date(deps.now().getTime() - cadenceMs),
-      db,
-    )),
-  ]
+  const listed = await repo.listVerifiedCatalogSubmissionsDueForRecheck(
+    new Date(deps.now().getTime() - cadenceMs),
+    db,
+  )
+  const rows = [...(await repo.listOwnershipVerifiedCatalogSubmissions(db)), ...listed]
   if (rows.length === 0) return { verified: 0, failed: 0, degraded: 0, skipped: 0 }
   const candidates: ProbeCandidate[] = rows.map((r) => ({ id: r.id, resourceUrl: r.resource_url }))
   const hostnameById = new Map(rows.map((r) => [r.id, r.hostname]))
   const maxConcurrency = deps.maxConcurrency ?? MAX_PROBE_CONCURRENCY
 
+  // #5262: a listed row is visited only while its address still carries the
+  // proof it was listed with. The look happens first: without the proof there is
+  // nobody whose price is worth asking for, and nothing of the answer may be
+  // written over the row. A row not listed yet proved its address just now.
+  const listedById = new Map(listed.map((row) => [row.id, row]))
+  const proofMissing = new Set<string>()
+  if (secret === '' && listed.length > 0) {
+    console.warn(
+      `[catalog-ingest] CATALOG_OWNERSHIP_SECRET is not set: ${listed.length} listed row(s) due are probed without a proof check`,
+    )
+  }
+  const admit = async (id: string): Promise<boolean> => {
+    const row = listedById.get(id)
+    if (row === undefined || secret === '') return true
+    const claim: OwnershipClaim = {
+      submissionId: row.id,
+      hostname: row.hostname,
+      verifyToken: row.verify_token,
+      tokenIssuedAt: new Date(row.created_at),
+    }
+    // A stored claim the proof module refuses to build a URL from is this ROW's
+    // failure; thrown, it would end the tick for every row after it.
+    const found = await recheckDomainOwnership(claim, secret, row.proof_sha256, {
+      fetchText: deps.fetchText,
+      resolveTxt: deps.resolveTxt,
+    }).catch((err: unknown): ProofRecheck => {
+      console.warn(`[catalog-ingest] could not check the domain proof of submission ${id}: ${err instanceof Error ? err.message : String(err)}`)
+      return { state: 'missing' }
+    })
+    if (found.state === 'confirmed') {
+      await repo.recordCatalogSubmissionProofConfirmed(id, found.sha256, db)
+      return true
+    }
+    const seenAt = row.proof_seen_at === null ? 0 : new Date(row.proof_seen_at).getTime()
+    if (found.state === 'unreadable' && deps.now().getTime() - seenAt < PROOF_UNREADABLE_GRACE_MS) {
+      console.warn(`[catalog-ingest] the domain proof of submission ${id} could not be read; not counted`)
+      return false
+    }
+    proofMissing.add(id)
+    await repo.recordCatalogSubmissionProofLost(id, db)
+    return false
+  }
+
   // The MCP walk first, for every candidate, first probe and re-probe alike.
   const outcomes = await runProbeBatch(candidates, {
+    admit,
     cooldown: deps.cooldown,
     post: deps.post,
     now: deps.now,
@@ -377,7 +437,9 @@ async function runProbeStage(
       continue
     }
     if (outcome.status === 'skipped') {
-      skipped += 1
+      // #5262: one failure for the visit, the same streak the price probe counts in.
+      if (proofMissing.has(outcome.id)) await countFailure(outcome.id)
+      else skipped += 1
       continue
     }
     // failed: the MCP walk failed and the plain-HTTP path either was not

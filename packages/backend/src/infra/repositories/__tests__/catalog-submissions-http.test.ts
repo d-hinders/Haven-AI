@@ -33,7 +33,7 @@ async function ownershipVerified(hostname: string): Promise<string> {
     queueCap: 10_000,
   })
   expect(created).not.toBeNull()
-  expect(await markCatalogSubmissionOwnershipVerified(created!.id)).toBe(true)
+  expect(await markCatalogSubmissionOwnershipVerified(created!.id, 'ab'.repeat(32))).toBe(true)
   return created!.id
 }
 
@@ -84,8 +84,17 @@ describeDb('catalog_submissions repository: the plain-HTTP call shape (#5249)', 
     ])
     await markCatalogSubmissionVerifiedPayable(id, { name: 'n', description: null, entrypoint: 'e', http: shape('eip155:84532') })
     await db.query(`UPDATE catalog_submissions SET last_verified_at = now() - interval '2 days' WHERE id = $1`, [id])
+    // #5262: a listed row due for its visit also carries what the proof check needs.
     expect(await listVerifiedCatalogSubmissionsDueForRecheck(new Date(Date.now() - 86_400_000))).toEqual([
-      { id, hostname: 'kit.example', resource_url: 'https://kit.example/submitted' },
+      {
+        id,
+        hostname: 'kit.example',
+        resource_url: 'https://kit.example/submitted',
+        verify_token: expect.any(String),
+        created_at: expect.anything(),
+        proof_sha256: 'ab'.repeat(32),
+        proof_seen_at: expect.anything(),
+      },
     ])
   })
 

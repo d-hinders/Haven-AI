@@ -48,7 +48,7 @@ describeDb('catalog_submissions lifecycle (#1714)', () => {
   it('lists only submitted rows in the ownership stage', async () => {
     const { id } = await submit('one.example.com', 1)
     await submit('two.example.com', 2)
-    await markCatalogSubmissionOwnershipVerified(id)
+    await markCatalogSubmissionOwnershipVerified(id, 'ab'.repeat(32))
 
     const rows = await listSubmittedCatalogSubmissions()
     expect(rows.map((r) => r.hostname)).toEqual(['two.example.com'])
@@ -59,9 +59,9 @@ describeDb('catalog_submissions lifecycle (#1714)', () => {
     // Simulate a prior failed ownership attempt.
     await incrementCatalogSubmissionFailures(id)
 
-    expect(await markCatalogSubmissionOwnershipVerified(id)).toBe(true)
+    expect(await markCatalogSubmissionOwnershipVerified(id, 'ab'.repeat(32))).toBe(true)
     // Second call is a no-op — the transition is once-only.
-    expect(await markCatalogSubmissionOwnershipVerified(id)).toBe(false)
+    expect(await markCatalogSubmissionOwnershipVerified(id, 'ab'.repeat(32))).toBe(false)
 
     const [row] = await listOwnershipVerifiedCatalogSubmissions()
     expect(row.id).toBe(id)
@@ -73,7 +73,7 @@ describeDb('catalog_submissions lifecycle (#1714)', () => {
 
   it('verified_payable persiss pointer metadata and resets the streak', async () => {
     const { id } = await submit('mcp.example.com', 1)
-    await markCatalogSubmissionOwnershipVerified(id)
+    await markCatalogSubmissionOwnershipVerified(id, 'ab'.repeat(32))
     await incrementCatalogSubmissionFailures(id) // one failure before success
 
     const moved = await markCatalogSubmissionVerifiedPayable(id, {
@@ -114,7 +114,7 @@ describeDb('catalog_submissions lifecycle (#1714)', () => {
     ).toBeNull()
 
     const { id: re } = await submit('re.example.com', 2)
-    await markCatalogSubmissionOwnershipVerified(re)
+    await markCatalogSubmissionOwnershipVerified(re, 'ab'.repeat(32))
     await markCatalogSubmissionVerifiedPayable(re, {
       name: 'First',
       description: null,
@@ -132,7 +132,7 @@ describeDb('catalog_submissions lifecycle (#1714)', () => {
 
   it('a row degrades to failed at the caller threshold, once, with failed_at set', async () => {
     const { id } = await submit('degrade.example.com', 1)
-    await markCatalogSubmissionOwnershipVerified(id)
+    await markCatalogSubmissionOwnershipVerified(id, 'ab'.repeat(32))
 
     // Two failures below the threshold: not failed yet.
     expect(await incrementCatalogSubmissionFailures(id)).toEqual({ streak: 1, status: 'ownership_verified' })
@@ -163,7 +163,7 @@ describeDb('catalog_submissions lifecycle (#1714)', () => {
 
   it('marks a row as due for recheck once last_verified_at goes stale', async () => {
     const { id } = await submit('stale.example.com', 1)
-    await markCatalogSubmissionOwnershipVerified(id)
+    await markCatalogSubmissionOwnershipVerified(id, 'ab'.repeat(32))
     await markCatalogSubmissionVerifiedPayable(id, {
       name: 'SoonStale',
       description: null,
@@ -179,7 +179,7 @@ describeDb('catalog_submissions lifecycle (#1714)', () => {
   it('counts stuck submitted rows by created_at, excluding moved rows', async () => {
     const { id: old } = await submit('stuck.example.com', 1)
     const { id: newRow } = await submit('moving.example.com', 2)
-    await markCatalogSubmissionOwnershipVerified(newRow)
+    await markCatalogSubmissionOwnershipVerified(newRow, 'ab'.repeat(32))
     await db.query(`UPDATE catalog_submissions SET created_at = now() - interval '3 days' WHERE id = $1`, [old])
 
     expect(await countStuckCatalogSubmissions(new Date(Date.now() - 48 * 3600_000))).toBe(1)

@@ -79,7 +79,7 @@ async function ownershipVerified(hostname: string): Promise<string> {
     verify_token: `tok-${seq}`,
     queueCap: 10_000,
   })
-  await markCatalogSubmissionOwnershipVerified(created!.id)
+  await markCatalogSubmissionOwnershipVerified(created!.id, 'ab'.repeat(32))
   return created!.id
 }
 

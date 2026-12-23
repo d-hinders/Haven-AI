@@ -292,6 +292,12 @@ export async function getMerchantBySlug(
  * `assertMerchantAcceptsOffers` below (the application-level half, called on
  * every path this function returns through) so the rule holds even if one of
  * the two is ever edited without the other.
+ *
+ * #5262: a submission that left the catalogue without its domain proof in
+ * place does not hand its merchant on. Whoever submits that address next may
+ * be someone else, so they found their own (owner decision, 2026-12-23); an
+ * operator attaches the earlier one by hand when a returning merchant asks
+ * (`docs/operations/catalog-ingestion.md`).
  */
 const FIND_MERCHANT_BY_HOST_SQL = `
   SELECT ${MERCHANT_COLUMNS}
@@ -300,7 +306,9 @@ const FIND_MERCHANT_BY_HOST_SQL = `
     AND m.id IN (
       SELECT merchant_id FROM merchant_catalog WHERE ${HOST_OF_URL_SQL} = $1
       UNION
-      SELECT merchant_id FROM catalog_submissions WHERE merchant_id IS NOT NULL AND lower(hostname) = $1
+      SELECT merchant_id FROM catalog_submissions
+      WHERE merchant_id IS NOT NULL AND lower(hostname) = $1
+        AND NOT (status IN ('failed', 'delisted') AND proof_lost_at IS NOT NULL)
     )
   ORDER BY m.created_at ASC, m.id ASC
   LIMIT 1`

@@ -653,3 +653,70 @@ export async function verifyDomainOwnership(
     attempts,
   }
 }
+
+// ---------------------------------------------------------------------------
+// The recurring check of a listed row (#5262)
+// ---------------------------------------------------------------------------
+
+/** SHA-256, in hex, of a proof line: what a row keeps instead of the line. */
+export function proofLineSha256(line: string): string {
+  return createHash('sha256').update(line, 'utf8').digest('hex')
+}
+
+/**
+ * What one look at a listed row's proof found.
+ *
+ * - `confirmed` — the line is in place, in the file or the DNS record.
+ * - `missing`   — it is not. An address that does not answer, answers with an
+ *   error, or answers without the line counts as this: every one of those is
+ *   in the hands of whoever serves the address, so none of them may excuse it.
+ * - `unreadable` — the file did not have it, and the DNS lookup ended in a
+ *   resolver error rather than an answer, so a DNS proof may well be in place.
+ *   That can be Haven's own resolver. It can also be the holder's name servers,
+ *   so the caller bounds how long it is tolerated.
+ */
+export type ProofRecheck =
+  | { state: 'confirmed'; method: OwnershipMethod; sha256: string }
+  | { state: 'missing' | 'unreadable' }
+
+/** The two DNS answers that mean "there is no such record". Everything else is a failed lookup. */
+const NO_SUCH_RECORD = new Set(['ENOTFOUND', 'ENODATA'])
+
+/**
+ * Is the proof this row was listed with still published?
+ *
+ * Differs from `verifyDomainOwnership` in two ways, both on purpose. The token
+ * lifetime does not apply: it bounds how long a claim may be PROVEN, and this
+ * asks whether a proven one still holds. And the comparison is against the hash
+ * of the line the row was proven with, when it has one, so a rotated secret
+ * does not turn a correct proof into a missing one. A row proven before that
+ * hash was kept is compared with the line `secret` gives today.
+ *
+ * Requests: one GET through the guarded reader (its own redirect, size and time
+ * limits; redirects are followed as they are for the first proof), and one TXT
+ * lookup only when the file did not have the line.
+ */
+export async function recheckDomainOwnership(
+  claim: OwnershipClaim,
+  secret: string,
+  provenSha256: string | null,
+  deps: Pick<OwnershipDeps, 'fetchText' | 'resolveTxt'> = {},
+): Promise<ProofRecheck> {
+  const fetchText = deps.fetchText ?? safeGetText
+  const resolveTxt = deps.resolveTxt ?? systemTxtResolver
+  const wanted = provenSha256 ?? proofLineSha256(expectedProofPayload(claim, secret))
+  const isProof = (line: string): boolean => proofLineSha256(line.trim()) === wanted
+
+  const response = await fetchText(wellKnownUrl(claim))
+  if (response.ok && response.body.split(/\r?\n/).some(isProof)) {
+    return { state: 'confirmed', method: 'well-known', sha256: wanted }
+  }
+  try {
+    const records = await resolveTxt(dnsTxtName(claim))
+    return records.some((chunks) => isProof(chunks.join('')))
+      ? { state: 'confirmed', method: 'dns-txt', sha256: wanted }
+      : { state: 'missing' }
+  } catch (err) {
+    return { state: NO_SUCH_RECORD.has((err as NodeJS.ErrnoException).code ?? '') ? 'missing' : 'unreadable' }
+  }
+}

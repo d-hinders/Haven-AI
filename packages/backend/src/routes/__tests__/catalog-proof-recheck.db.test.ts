@@ -318,6 +318,24 @@ describeDb('the recurring domain-proof check of a listed row (#5262)', () => {
     expect((await findOrCreateMerchantByHost(HOST, { name: 'x' })).id).toBe(merchant)
   })
 
+  it('a loss on one address leaves the merchants of other addresses alone', async () => {
+    const first = await listed()
+    const merchant = (await row(first.id)).merchant_id as string
+    await db.query(
+      `INSERT INTO catalog_submissions (hostname, resource_url, status, submitter_ip, verify_token, proof_lost_at, failed_at, created_at)
+       VALUES ('lost.example', 'https://lost.example/', 'failed', '127.0.0.1', $1, now(), now(), now() + interval '1 minute')`,
+      ['cd'.repeat(24)],
+    )
+    expect((await findOrCreateMerchantByHost(HOST, { name: 'x' })).id).toBe(merchant)
+    // The same through a discovered offer alone.
+    await db.query(
+      `INSERT INTO merchant_catalog (name, description, category, resource_url, rail, protocol, network, status, verified_at, merchant_id, source)
+       VALUES ('b', 'x', 'api', 'https://found.example/b', 'x402', 'http', 'eip155:84532', 'active', now(), $1, 'bazaar')`,
+      [merchant],
+    )
+    expect((await findOrCreateMerchantByHost('found.example', { name: 'x' })).id).toBe(merchant)
+  })
+
   it('a row an operator delisted after its proof was lost does not hand its merchant on', async () => {
     const first = await listed()
     world.files = {}

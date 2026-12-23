@@ -224,11 +224,19 @@ fetched counts as missing, so file-proven rows due in that window lose their
 listing, as they already did for the price probe, and now also their merchant.
 The mass-failure alarm fires only at 20 failures in one tick. If it was our
 outage, clear the loss before those merchants submit again, and they get their
-page back:
+page back. Look at the rows first: a row whose loss began before the outage, or
+that failed after it, really had no proof, and clearing it can hand the merchant
+to whoever has the address now. End the window one tick (5 minutes) after the
+outage did:
 
 ```sql
+SELECT id, hostname, proof_lost_at, failed_at FROM catalog_submissions
+WHERE status = 'failed' AND proof_lost_at >= '<outage start>'
+  AND failed_at BETWEEN '<outage start>' AND '<outage end + 5 minutes>';
+
 UPDATE catalog_submissions SET proof_lost_at = NULL
-WHERE status = 'failed' AND failed_at BETWEEN '<outage start>' AND '<outage end + 1 hour>';
+WHERE status = 'failed' AND proof_lost_at >= '<outage start>'
+  AND failed_at BETWEEN '<outage start>' AND '<outage end + 5 minutes>';
 ```
 
 ## The merchant step (#3078)
@@ -255,15 +263,25 @@ address over. So once a row has `proof_lost_at` set, nothing on that address joi
 the merchant of that row, of any submission made before it, or of a discovered
 (`source = 'bazaar'`) offer, which whoever holds the address can create. A
 submission made after the loss counts again. An operator's own offer always does.
-This lasts for as long as the lost row is kept, 30 days after it failed.
+This lasts until the proof is seen again on that row, or for as long as the lost
+row is kept, 30 days after it failed.
 
-Two cases still hand the merchant on, because no loss was seen:
+Three cases still hand the merchant on, because no loss was seen:
 
 - A row that failed on its **price**, its proof in place at the last visit. If the
   address changes hands within the 30 days that row is kept, the next submission
   joins its merchant.
+- A row that failed while `CATALOG_OWNERSHIP_SECRET` was **unset**, when no proof
+  is checked.
 - A row an operator **delisted**. When you delist because an address changed hands,
   set the loss too: `SET status = 'delisted', proof_lost_at = now(), updated_at = now()`.
+
+With `CATALOG_DISCOVERY_ENABLED` on, two more things follow. An offer discovered
+after an address changed hands, but before the first visit that missed the proof,
+joins the first merchant and stays on its page after the takedown. And every offer
+discovered while a loss stands gets a merchant of its own, also when the honest
+merchant only missed a visit; those pages stay. Settle both before discovery and
+self-service listing are on at the same time.
 
 A submitter names itself, so the new page can carry any `merchant_name`, the old
 one included. It is a separate page with its own slug. To give a returning

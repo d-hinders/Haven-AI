@@ -524,11 +524,13 @@ wrote.
   one literal path `/v1/*`. `readRoute` refuses it, naming the route.
 - **A path the proxy answers itself.** The handler answers `GET /healthz` and
   `GET` (and `HEAD`, which no route can have) on `/.well-known/x402` before it
-  matches a route, so a `GET` route served there is never reached. A route
+  matches a route, so a `GET` route served there is never reached. With the two
+  `HAVEN_LISTING_PROOF` settings it does the same for Haven's domain-proof file
+  (#5263), at a path the setting names. A route
   there with another method is reached and is not refused.
   `assertRoutesNotReserved` compares the route's method, and the path it is
   served at, the base path followed by the route's path (and the bare base
-  path for the route `/`), with those two. That needs the settings as well as
+  path for the route `/`), with those paths. That needs the settings as well as
   the file: `BASE_PATH=/.well-known` with the route `/x402` collides and the
   file alone cannot show it. So the refusal is made where both are known, in
   `startProxy` (before the store is opened) and `check`'s products line, beside
@@ -867,10 +869,15 @@ listing keeps the product's `id`, `name`, `description`, URL, method and
 demo merchant's reduced document above has no `testnet` and no `route`, so it
 cannot be listed this way.
 
-The kit has no code for this. It does not serve the file form of the domain
-proof, so a kit merchant proves the domain with a DNS TXT record, which a
-platform domain such as `*.up.railway.app` cannot publish. The rules are in
-`docs/operations/catalog-ingestion.md`.
+The kit's part is the domain proof (#5263). Given the URL and the line Haven
+hands the merchant (`HAVEN_LISTING_PROOF_URL`, `HAVEN_LISTING_PROOF`), the proxy
+serves that line at that path (`packages/paywall-proxy/src/listing-proof.ts`), so
+a platform address such as `*.up.railway.app` can be proven without DNS. The
+proxy computes and checks nothing: the line is Haven's MAC over one submission
+and one hostname. It refuses to start on a malformed value, on one setting
+without the other, and on a URL for another host than `PUBLIC_BASE_URL`. A
+merchant with its own domain can publish the DNS TXT record instead. The rules
+are in `docs/operations/catalog-ingestion.md`.
 
 ### Fields for Coinbase's directory
 

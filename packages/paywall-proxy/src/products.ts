@@ -1012,11 +1012,17 @@ export function assertRoutesNotReserved(
   products: readonly Product[],
   freeRoutes: readonly FreeRoute[],
   basePath: string,
+  listingProofPath?: string,
 ): void {
   const problems: string[] = []
+  // #5263: the domain-proof file's path is a setting, so it joins the constant ones here.
+  const reservedPaths =
+    listingProofPath === undefined
+      ? RESERVED_PATHS
+      : [...RESERVED_PATHS, { method: 'GET' as const, path: listingProofPath, what: "Haven's domain-proof file" }]
   const check = (what: string, route: string, method: HttpMethod, routePath: string): void => {
     for (const served of servedPaths(routePath, basePath)) {
-      const reserved = RESERVED_PATHS.find((entry) => entry.method === method && entry.path === served)
+      const reserved = reservedPaths.find((entry) => entry.method === method && entry.path === served)
       if (reserved === undefined) continue
       const under =
         basePath === '' ? '' : served === basePath ? ` (the bare BASE_PATH "${basePath}")` : ` (BASE_PATH "${basePath}" + the route's path)`

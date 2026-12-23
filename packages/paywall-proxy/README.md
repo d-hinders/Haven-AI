@@ -515,7 +515,7 @@ directory instead of a file, or a file this user may not read.
 | `version` | Yes | The products-file schema version. `1` is the only version. |
 | `products[].id` | Yes | Stable, unique, lower-case identifier. It is the key the discovery document lists. |
 | `products[].name` | No | Human name. When absent the document omits it; the receipt line and the sale record use the `id`. |
-| `products[].route` | Yes | `METHOD /path`, matched against the request's method and path after `BASE_PATH`. A whole segment written `{name}` is a path parameter, so one product can sell a family of paths such as `GET /v1/items/{id}` ([Path parameters](#path-parameters)). A route with no brace is matched exactly, as before. There is no wildcard: a `*` in the path is refused when the file is loaded, and the refusal names the route, so a path with a literal `*` in it cannot be sold. A `GET` route that would be served at `/healthz` or `/.well-known/x402` is refused too ([Paths the proxy answers itself](#paths-the-proxy-answers-itself)). The discovery document lists it with `BASE_PATH` in front, so the listed route is how a buyer calls the product. |
+| `products[].route` | Yes | `METHOD /path`, matched against the request's method and path after `BASE_PATH`. A whole segment written `{name}` is a path parameter, so one product can sell a family of paths such as `GET /v1/items/{id}` ([Path parameters](#path-parameters)). A route with no brace is matched exactly, as before. There is no wildcard: a `*` in the path is refused when the file is loaded, and the refusal names the route, so a path with a literal `*` in it cannot be sold. A `GET` route that would be served at a path the proxy answers itself, such as `/healthz`, is refused too ([Paths the proxy answers itself](#paths-the-proxy-answers-itself)). The discovery document lists it with `BASE_PATH` in front, so the listed route is how a buyer calls the product. |
 | `products[].model` | No | When present, the request body's `model` must equal it, or the request is refused before settlement. |
 | `products[].price` | Yes | The price in whole atomic USDC units, as a decimal string. USDC has 6 decimals, so `"10000"` is $0.01. A JSON number is refused. |
 | `products[].output_token_cap` | No | The maximum output tokens one purchase buys. Required for an inference product. |
@@ -564,9 +564,12 @@ Remove them.
 ### Paths the proxy answers itself
 
 The proxy answers two requests before it looks at your routes: `GET /healthz`,
-its readiness probe, and `GET /.well-known/x402`, the discovery document. Both
-sit outside `BASE_PATH`. A `GET` product or a `GET` free route served at either
-path would load and not be served there, so the proxy refuses to start,
+its readiness probe, and `GET /.well-known/x402`, the discovery document. With
+`HAVEN_LISTING_PROOF_URL` and `HAVEN_LISTING_PROOF` set it answers a third,
+Haven's domain-proof file, at the path in that URL
+([Get listed in Haven's catalogue](#get-listed-in-havens-catalogue)). They all
+sit outside `BASE_PATH`. A `GET` product or a `GET` free route served at one of
+these paths would load and not be served there, so the proxy refuses to start,
 `check` prints `products: fail`, and the refusal names the route and the path.
 A route there with another method, such as `POST /healthz`, does receive its
 requests and is not refused.
@@ -1055,7 +1058,9 @@ follows as a `sales_key` line, [Log output](#log-output)), `sales_outbox_depth` 
 records waiting for a replay), and
 `receipt` (`"on"`, `"off (no VAT_RULE)"` or `"off (seller details missing)"`). With
 `X402_V1=on` the line also carries `"x402_v1":true`; without it the field is
-absent ([x402 version 1](#x402-version-1)). A
+absent ([x402 version 1](#x402-version-1)). While the proxy serves Haven's
+domain-proof file it carries `"listing_proof":"served"`
+([Get listed in Haven's catalogue](#get-listed-in-havens-catalogue)). A
 missing or invalid setting refuses startup and names every problem at once,
 never a secret's value.
 
@@ -2594,14 +2599,13 @@ yourself, with no approval step. You need three things:
 
 - **The proxy running on a public https address, taking payments.** A preview
   (`PREVIEW=on`) cannot be listed.
-- **A domain whose DNS you control**, pointed at the proxy, with `PUBLIC_BASE_URL`
-  set to that `https` origin and the proxy restarted before you submit. The
-  listing check does not catch a wrong value, but buyers' tools do: the challenge
-  names that address, and a buyer's retry of a failed call is refused when it
-  differs from the address they called. A platform address
-  such as `your-service.up.railway.app` cannot be listed yet: the proof below is
-  a DNS record, and you cannot publish one on the platform's domain. The proof
-  can also be a file on your domain, but the kit does not serve that file.
+- **An address that is yours for as long as you are listed**, with
+  `PUBLIC_BASE_URL` set to that `https` origin and the proxy restarted before you
+  submit. Your own domain works, and so does a platform address such as
+  `your-service.up.railway.app`. The listing check does not catch a wrong
+  `PUBLIC_BASE_URL`, but buyers' tools do: the challenge names that address, and
+  a buyer's retry of a failed call is refused when it differs from the address
+  they called.
 - **One product Haven can call from your discovery document alone.** Haven takes
   the first of your first 20 products that is a `GET` or `POST` route with no
   path parameter, and tries no other. A `POST` product also needs an
@@ -2621,22 +2625,47 @@ yourself, with no approval step. You need three things:
    # {"id":"<submission id>","verify_token":"<token>","status":"submitted"}
    ```
 
-2. **Read the record to publish.**
+2. **Read the proof to publish.**
 
    ```bash
    curl -s https://havenbackend-dev-8b95.up.railway.app/catalog/submit/<submission id>
    ```
 
-   While the proof is open the answer carries `instructions.dns_txt`: a `name`,
-   `_haven-verify.api.example.com`, and a `value`. If there is no `instructions`,
-   the proof is not switched on at that Haven address yet.
-3. **Publish it** as a TXT record at that name, with exactly that value. You have
-   seven days from the submission.
+   While the proof is open the answer carries `instructions`, with the proof in two
+   forms: a file (`well_known`) and a DNS record (`dns_txt`). If there is no
+   `instructions`, the proof is not switched on at that Haven address yet. Copy
+   what you need now: Haven stops showing it once the listing is live.
+3. **Publish the proof, one way or the other.** You have seven days from the
+   submission.
+   - **The file, on any address.** The proxy serves it. Set both values from the
+     same answer, and restart the proxy:
+
+     ```bash
+     HAVEN_LISTING_PROOF_URL=<instructions.well_known.url>
+     HAVEN_LISTING_PROOF=<instructions.well_known.content>
+     ```
+
+     Check it with `curl` on that URL: it answers the one line.
+   - **The DNS record, on a domain whose DNS you control.** Publish
+     `instructions.dns_txt.value`, exactly, as a TXT record at
+     `instructions.dns_txt.name`.
 4. **Wait, and read the status again.** Haven looks every five minutes. The
    status goes from `submitted` to `ownership_verified`, then to
    `verified_payable`, and the listing is then live. `failed` means the proof
    expired or three checks in a row failed; submit again, and publish the new
-   value.
+   proof.
+5. **Keep the proof in place for as long as you want to be listed.** Haven is
+   going to check it again while you are listed
+   ([#5262](https://github.com/d-hinders/Haven-AI/issues/5262)). A missing proof
+   can then take the listing down within about a day.
+
+**Leaving.** There is no command that takes a listing down. Stop the proxy, wait
+until `GET /catalog/submit/<submission id>` answers `failed`, which takes about a
+day. Give the address up after that, not before: whoever has it next would
+otherwise keep your listing by answering with a price. Until
+[#5262](https://github.com/d-hinders/Haven-AI/issues/5262) changes it, someone who
+gets the address and lists it within 30 days after that is still shown under your
+merchant name, so it is safest to keep the address that long.
 
 To check your product, Haven asks the submitted address whether it is an MCP
 server, reads `https://<your host>/.well-known/x402`, and sends **one unpaid
@@ -2686,6 +2715,7 @@ Optional:
 | `PORT`, `HOST` | Listen address. Defaults `8080` and `0.0.0.0`. |
 | `UPSTREAM_TIMEOUT_MS` | The whole upstream call's deadline, at most `180000`. |
 | `RESERVATION_DEADLINE_MS` | How long the request that reserved a payment is trusted to finish settling, at least `110000`. |
+| `HAVEN_LISTING_PROOF_URL`, `HAVEN_LISTING_PROOF` | Haven's domain-proof file, for a listing in Haven's catalogue: `instructions.well_known.url` and `instructions.well_known.content` from one answer of `GET /catalog/submit/<id>`. Set both, or neither. The proxy then serves that line at that URL's path, with no payment. A malformed value refuses startup, and so does a URL whose host is not `PUBLIC_BASE_URL`'s ([Get listed in Haven's catalogue](#get-listed-in-havens-catalogue)). |
 | `DIRECTORY_LISTING` | Coinbase's directory listing. Off by default, and `on` is refused in this release. |
 | `X402_V1` | `on` accepts x402 version 1 clients beside version 2. Off by default; off, nothing changes. On, the JSON body of every 402 that carries a challenge has the version 1 challenge instead of the version 2 one (the `PAYMENT-REQUIRED` header keeps the version 2 challenge), and a version 1 payment is checked and settled like a version 2 one ([x402 version 1](#x402-version-1)). Any other non-empty value refuses startup; an empty value is the same as unset. |
 | `PREVIEW` | `on` starts preview mode: the discovery document and the 402 challenge for every product, with no Coinbase settings, and every payment refused before any verify or settle call. Off by default. Local only: a non-loopback `PUBLIC_BASE_URL` refuses startup, and a request whose `Host` is not a loopback name is answered `403 preview_local_only`. Refused together with `CDP_API_KEY_ID` or `CDP_API_KEY_SECRET`. It is not a way to run without a facilitator — it takes no payment at all ([Preview](#preview-a-402-on-localhost-with-no-account-anywhere)). |
@@ -3349,8 +3379,8 @@ to the section that explains it.
   startup ([All settings](#all-settings)). It is parked in #5254. Haven's own
   catalogue takes your proxy
   ([Get listed in Haven's catalogue](#get-listed-in-havens-catalogue)).
-- **A platform domain cannot be listed in Haven's catalogue.** The domain proof
-  is a DNS record, and the kit does not serve the file form of it
+- **No command takes a listing in Haven's catalogue down.** Stop the proxy and
+  wait for the listing to fail before you give the address up
   ([Get listed in Haven's catalogue](#get-listed-in-havens-catalogue)).
 
 ## Where the design lives

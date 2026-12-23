@@ -275,7 +275,7 @@ function checkProducts(env: Readonly<Record<string, string | undefined>>, config
       assertUpstreamsConfigured(file.products, Object.keys(config.upstreams), file.freeRoutes)
       assertFreeRoutesConfigured(file.freeRoutes, config.upstreams)
       // #5149: the same answer startup gives, on the served path (BASE_PATH + route).
-      assertRoutesNotReserved(file.products, file.freeRoutes, config.basePath)
+      assertRoutesNotReserved(file.products, file.freeRoutes, config.basePath, config.listingProof?.path)
     }
     const ids = file.products.map((product) => product.id).join(', ')
     const freeCount = file.freeRoutes.length

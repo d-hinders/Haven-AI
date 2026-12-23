@@ -537,6 +537,12 @@ of that request is the bot honeypot and is unrelated. The submit modal exposes
 both as optional inputs (`components/CatalogSubmitModal.tsx`), reachable from
 the marketplace grid — a merchant page carries no seller entry point (#3981).
 
+The submitter then proves the address, with a DNS TXT record or a file at
+`/.well-known/haven-verify-<token>.txt`. A merchant kit serves that file itself
+when its two `HAVEN_LISTING_PROOF` settings are set (#5263), so a kit on a
+hosting platform's address can be listed too. The proof is checked once today;
+the recurring check is #5262.
+
 ## Screens (#3079)
 
 `/marketplace` replaces `/catalog` (a permanent redirect preserves the query

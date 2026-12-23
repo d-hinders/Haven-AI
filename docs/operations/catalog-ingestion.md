@@ -179,9 +179,15 @@ WHERE protocol = 'http' AND status = 'verified_payable';
 the merchant: a kit with a sell check calls the merchant's own check route
 before it answers 402, and a server that is not a kit can do anything on a
 POST. The bound is one probe visit per host per 15 minutes and one re-probe
-per 24 hours while the row verifies. For a kit merchant the domain proof needs a domain whose DNS the merchant
-controls: the kit does not serve the well-known proof file, and a platform
-domain such as `*.up.railway.app` cannot publish the TXT record.
+per 24 hours while the row verifies.
+
+A kit merchant can prove any address, a platform address such as
+`*.up.railway.app` included: the kit serves the well-known proof file when the
+merchant sets the two values from the status answer (#5263). **The proof is
+checked once, before the first probe, and not again.** An address that changes
+hands keeps its listing for as long as it answers with a payable price. #5262
+adds the recurring check, and it comes before `CATALOG_OWNERSHIP_SECRET` is set
+in production (owner decision, 2026-12-23).
 
 ## The merchant step (#3078)
 

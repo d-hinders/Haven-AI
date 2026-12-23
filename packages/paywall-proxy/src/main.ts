@@ -162,7 +162,7 @@ export async function startProxy(env: Readonly<Record<string, string | undefined
   // #5149: a GET route served at /healthz or the discovery path would never
   // be reached. Refused here, before the store is opened, so a refused start
   // leaves no payments file behind.
-  assertRoutesNotReserved(products, freeRoutes, config.basePath)
+  assertRoutesNotReserved(products, freeRoutes, config.basePath, config.listingProof?.path)
   const updated = productsFileUpdatedAt(config.productsFile)
   const log = overrides.log ?? createLogger(secretValues(config))
   const restoreConsole = installConsoleRedaction(secretValues(config))
@@ -362,6 +362,8 @@ export async function startProxy(env: Readonly<Record<string, string | undefined
       // #5160: preview is on, so the line says so. Omitted otherwise, so a real
       // run's line is unchanged.
       ...(config.preview ? { preview: true } : {}),
+      // #5263: that the domain-proof file is served, never what it says.
+      ...(config.listingProof !== undefined ? { listing_proof: 'served' } : {}),
       // #5161: version 1 is on, so the line says so. Omitted when it is off, so
       // a deployment that never set it prints the line it always did.
       ...(config.x402V1 ? { x402_v1: true } : {}),

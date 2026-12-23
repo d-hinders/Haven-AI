@@ -1,0 +1,12 @@
+{
+  "claim": {
+    "submissionId": "5b1f0c9e-7a44-4a0d-9a53-0d1c6f0a2e77",
+    "hostname": "my-kit.up.railway.app",
+    "verifyToken": "Zq3-k7_Bk7_Bk7_Bk7_Bk7_Bk7_Bk7_Bk7_Bk7_Bk7_Bk7_B",
+    "tokenIssuedAt": "2026-12-23T12:00:00.000Z"
+  },
+  "secret": "test-ownership-secret-not-a-real-key",
+  "url": "https://my-kit.up.railway.app/.well-known/haven-verify-Zq3-k7_Bk7_Bk7_Bk7_Bk7_Bk7_Bk7_Bk7_Bk7_Bk7_Bk7_B.txt",
+  "line": "haven-domain-verification=v1.5b1f0c9e-7a44-4a0d-9a53-0d1c6f0a2e77.wX1Pg3AN0kA9UqGZSEyhDtscomaOKQK6uUoAlWIu-Gk",
+  "served_body": "haven-domain-verification=v1.5b1f0c9e-7a44-4a0d-9a53-0d1c6f0a2e77.wX1Pg3AN0kA9UqGZSEyhDtscomaOKQK6uUoAlWIu-Gk\n"
+}

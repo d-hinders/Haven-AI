@@ -2019,6 +2019,19 @@ export function createProxyHandler(deps: ProxyDeps): (req: IncomingMessage, res:
     if ((method === 'GET' || method === 'HEAD') && url.pathname === DISCOVERY_PATH) {
       return send(res, 200, discovery)
     }
+    // #5263: Haven's domain-proof file. One exact path, outside BASE_PATH, and
+    // only when the merchant set it; every other path falls through unchanged.
+    const { listingProof } = config
+    if (listingProof !== undefined && (method === 'GET' || method === 'HEAD') && url.pathname === listingProof.path) {
+      const body = `${listingProof.line}\n`
+      res.writeHead(200, {
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Content-Length': Buffer.byteLength(body),
+        'Cache-Control': 'no-store',
+      })
+      res.end(body)
+      return
+    }
 
     const { basePath } = config
     if (basePath && url.pathname !== basePath && !url.pathname.startsWith(`${basePath}/`)) {

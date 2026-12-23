@@ -17,6 +17,7 @@ import { VAT_RULES, type VatRule } from '@haven_ai/merchant-payments'
 import { chainForNetwork, type ProxyChain } from './chains.js'
 import type { ReceiptSettings } from './receipt.js'
 import { SALES_KEY_PREFIX, type SalesSettings, type SalesStatus } from './sales.js'
+import { LISTING_PROOF_SETTING, LISTING_PROOF_URL_SETTING, readListingProof, type ListingProof } from './listing-proof.js'
 
 /** One upstream's settings: the unprefixed `UPSTREAM_*` set, or one `UPSTREAM_<NAME>_*` set (#5126). */
 export interface UpstreamConfig {
@@ -111,6 +112,8 @@ export interface ProxyConfig {
   basePath: string
   /** Absolute public origin used in the challenge's resource URL; absent: derived from the request's Host. */
   publicBaseUrl?: string
+  /** #5263: Haven's domain-proof file, served when both of its settings are set. */
+  listingProof?: ListingProof
   /**
    * The request header the merchant's own front proxy sets to the client's
    * address (lower-case), for the per-IP limits (§7). Absent: the socket's
@@ -547,6 +550,15 @@ export function loadConfig(env: Env): ProxyConfig {
     }
   }
 
+  // #5263: preview answers on loopback names only and cannot be listed, so its
+  // origin says nothing about the address the proof is for.
+  const listingProof = readListingProof(
+    text(LISTING_PROOF_URL_SETTING),
+    text(LISTING_PROOF_SETTING),
+    publicBaseUrl !== undefined && !preview ? new URL(publicBaseUrl).hostname : undefined,
+    problems,
+  )
+
   if (text('DIRECTORY_LISTING')?.toLowerCase() === 'on') {
     problems.push('DIRECTORY_LISTING=on is not built in this release (the pilot runs with listing off)')
   }
@@ -694,6 +706,7 @@ export function loadConfig(env: Env): ProxyConfig {
     upstreams,
     basePath,
     ...(publicBaseUrl ? { publicBaseUrl } : {}),
+    ...(listingProof ? { listingProof } : {}),
     ...(clientIpHeader ? { clientIpHeader } : {}),
     preview,
     x402V1,

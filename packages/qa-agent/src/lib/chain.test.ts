@@ -399,6 +399,7 @@ describe('observerProvider asks again when the gateway fails a read (#2769)', ()
     }
     const calls = [...run.matchAll(/^ +printObserverRetries\(\)$/gm)].map((m) => m.index)
     expect(calls).toHaveLength(2)
+    at('if (retries) console.log(`  ⚠ ${retries}`)')
     expect(calls[0]).toBeGreaterThan(at('console.log(formatPreflight(preflight))'))
     expect(calls[0]).toBeLessThan(at('process.stdout.write(`• '))
     expect(calls[1]).toBeGreaterThan(at('console.log(`${tag} — '))

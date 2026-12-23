@@ -2101,8 +2101,9 @@ appeared only in an earlier attempt.
 502, 503 or 504 to a read, the harness asks again after 0.5 s and then after 1.5 s,
 and prints one line under the preflight or the leg it happened in, also when that leg passed:
 `⚠ observer node reads asked again after a gateway error: 503 ×1`. Three such
-answers in a row are the read's error: a leg that fails on it is `provider`, and an
-assertion that polls the chain asks again until its deadline. Nothing else is repeated: a 429
+answers in a row are the read's error: a leg that fails on it is `provider`. Only the
+waits for a receipt, a Transfer or a disabled delegation ask again until their
+deadline. Nothing else is repeated: a 429
 keeps ethers' own handling, any other answer is thrown at once, and a transaction is
 never sent twice. The SDK's own reads (`chainRpcs`) and the backend's node are not
 covered. The agent evals read through the same function and ask again too, without

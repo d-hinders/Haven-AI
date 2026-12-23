@@ -876,8 +876,10 @@ a platform address such as `*.up.railway.app` can be proven without DNS. The
 proxy computes and checks nothing: the line is Haven's MAC over one submission
 and one hostname. It refuses to start on a malformed value, on one setting
 without the other, and on a URL for another host than `PUBLIC_BASE_URL`. A
-merchant with its own domain can publish the DNS TXT record instead. The rules
-are in `docs/operations/catalog-ingestion.md`.
+merchant with its own domain can publish the DNS TXT record instead. Haven looks
+for the proof again on every daily visit to a listed address (#5262), so the
+settings stay set for as long as the merchant is listed. The rules are in
+`docs/operations/catalog-ingestion.md`.
 
 ### Fields for Coinbase's directory
 

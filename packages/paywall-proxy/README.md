@@ -2654,18 +2654,15 @@ yourself, with no approval step. You need three things:
    `verified_payable`, and the listing is then live. `failed` means the proof
    expired or three checks in a row failed; submit again, and publish the new
    proof.
-5. **Keep the proof in place for as long as you want to be listed.** Haven is
-   going to check it again while you are listed
-   ([#5262](https://github.com/d-hinders/Haven-AI/issues/5262)). A missing proof
-   can then take the listing down within about a day.
+5. **Keep the proof in place for as long as you want to be listed.** Haven looks
+   for it again about once a day. When it is missing Haven looks twice more within
+   about 40 minutes, and then takes the listing down. Submit again to come back:
+   you get a new proof, and a new merchant page in the catalogue.
 
-**Leaving.** There is no command that takes a listing down. Stop the proxy, wait
-until `GET /catalog/submit/<submission id>` answers `failed`, which takes about a
-day. Give the address up after that, not before: whoever has it next would
-otherwise keep your listing by answering with a price. Until
-[#5262](https://github.com/d-hinders/Haven-AI/issues/5262) changes it, someone who
-gets the address and lists it within 30 days after that is still shown under your
-merchant name, so it is safest to keep the address that long.
+**Leaving.** There is no command that takes a listing down. Remove the proof or
+stop the proxy, and wait until `GET /catalog/submit/<submission id>` answers
+`failed`, which takes about a day. Give the address up after that, not before:
+until the listing is down, it points at that address under your name.
 
 To check your product, Haven asks the submitted address whether it is an MCP
 server, reads `https://<your host>/.well-known/x402`, and sends **one unpaid

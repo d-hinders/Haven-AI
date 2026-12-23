@@ -24,7 +24,9 @@
  *      plain-HTTP x402 merchant (`http-probe.ts`, #5249): its own
  *      `/.well-known/x402` document and one unpaid product call. The order
  *      is the same on a re-probe, so every row is asked "are you MCP?"
- *      first, every time. Success persists the pointer metadata
+ *      first, every time. A row already listed is asked for its domain proof
+ *      before any of that, and without it is not probed (#5262). Success
+ *      persists the pointer metadata
  *      (`name`/`description`/`entrypoint`) and, for a plain-HTTP success,
  *      the call shape and the network. Failure increments the
  *      consecutive-failure streak; at the threshold the row degrades to

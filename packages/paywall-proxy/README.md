@@ -515,7 +515,7 @@ directory instead of a file, or a file this user may not read.
 | `version` | Yes | The products-file schema version. `1` is the only version. |
 | `products[].id` | Yes | Stable, unique, lower-case identifier. It is the key the discovery document lists. |
 | `products[].name` | No | Human name. When absent the document omits it; the receipt line and the sale record use the `id`. |
-| `products[].route` | Yes | `METHOD /path`, matched against the request's method and path after `BASE_PATH`. A whole segment written `{name}` is a path parameter, so one product can sell a family of paths such as `GET /v1/items/{id}` ([Path parameters](#path-parameters)). A route with no brace is matched exactly, as before. There is no wildcard: a `*` in the path is refused when the file is loaded, and the refusal names the route, so a path with a literal `*` in it cannot be sold. A `GET` route that would be served at `/healthz` or `/.well-known/x402` is refused too ([Paths the proxy answers itself](#paths-the-proxy-answers-itself)). The discovery document lists it with `BASE_PATH` in front, so the listed route is how a buyer calls the product. |
+| `products[].route` | Yes | `METHOD /path`, matched against the request's method and path after `BASE_PATH`. A whole segment written `{name}` is a path parameter, so one product can sell a family of paths such as `GET /v1/items/{id}` ([Path parameters](#path-parameters)). A route with no brace is matched exactly, as before. There is no wildcard: a `*` in the path is refused when the file is loaded, and the refusal names the route, so a path with a literal `*` in it cannot be sold. A `GET` route that would be served at a path the proxy answers itself, such as `/healthz`, is refused too ([Paths the proxy answers itself](#paths-the-proxy-answers-itself)). The discovery document lists it with `BASE_PATH` in front, so the listed route is how a buyer calls the product. |
 | `products[].model` | No | When present, the request body's `model` must equal it, or the request is refused before settlement. |
 | `products[].price` | Yes | The price in whole atomic USDC units, as a decimal string. USDC has 6 decimals, so `"10000"` is $0.01. A JSON number is refused. |
 | `products[].output_token_cap` | No | The maximum output tokens one purchase buys. Required for an inference product. |
@@ -1058,7 +1058,9 @@ follows as a `sales_key` line, [Log output](#log-output)), `sales_outbox_depth` 
 records waiting for a replay), and
 `receipt` (`"on"`, `"off (no VAT_RULE)"` or `"off (seller details missing)"`). With
 `X402_V1=on` the line also carries `"x402_v1":true`; without it the field is
-absent ([x402 version 1](#x402-version-1)). A
+absent ([x402 version 1](#x402-version-1)). While the proxy serves Haven's
+domain-proof file it carries `"listing_proof":"served"`
+([Get listed in Haven's catalogue](#get-listed-in-havens-catalogue)). A
 missing or invalid setting refuses startup and names every problem at once,
 never a secret's value.
 
@@ -2659,8 +2661,11 @@ yourself, with no approval step. You need three things:
 
 **Leaving.** There is no command that takes a listing down. Stop the proxy, wait
 until `GET /catalog/submit/<submission id>` answers `failed`, which takes about a
-day, and only then give the address up. Whoever gets a platform address after you
-could otherwise answer in your name.
+day. Give the address up after that, not before: whoever has it next would
+otherwise keep your listing by answering with a price. Until
+[#5262](https://github.com/d-hinders/Haven-AI/issues/5262) changes it, someone who
+gets the address and lists it within 30 days after that is still shown under your
+merchant name, so it is safest to keep the address that long.
 
 To check your product, Haven asks the submitted address whether it is an MCP
 server, reads `https://<your host>/.well-known/x402`, and sends **one unpaid

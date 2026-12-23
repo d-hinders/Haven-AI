@@ -52,6 +52,8 @@ describe("serving Haven's domain-proof file (#5263)", () => {
     expect(res.headers.get('cache-control')).toBe('no-store')
     expect(res.headers.get('payment-required')).toBeNull()
 
+    expect(await (await fetch(`${h.base}${PATH}?check=1`)).text()).toBe(fixture.served_body)
+
     const head = await fetch(`${h.base}${PATH}`, { method: 'HEAD' })
     expect(head.status).toBe(200)
     expect(head.headers.get('content-length')).toBe(String(Buffer.byteLength(fixture.served_body)))
@@ -65,6 +67,12 @@ describe("serving Haven's domain-proof file (#5263)", () => {
     h = await startHarness({ env: BOTH })
     for (let i = 0; i < 80; i += 1) expect((await fetch(`${h.base}${PATH}`)).status).toBe(200)
     expect((await fetch(`${h.base}/v1/lookup`)).status).toBe(402)
+    await h.proxy.close()
+    // Nor traced as unpaid traffic: the one challenge above is all the line counts.
+    const traces = h.logs.filter((line) => line.event === 'unpaid_traffic')
+    expect(traces).toHaveLength(1)
+    expect(traces[0]).toMatchObject({ challenges: { lookup: 1 } })
+    expect(traces[0]).not.toHaveProperty('unknown_route')
   })
 
   it('sits outside BASE_PATH', async () => {
@@ -139,6 +147,8 @@ describe('the two settings (#5263)', () => {
     expect(problems({ HAVEN_LISTING_PROOF_URL: ` ${fixture.url}\n`, HAVEN_LISTING_PROOF: `${fixture.line}\r\n` })).toEqual([])
     expect(problems({ ...BOTH, PUBLIC_BASE_URL: `https://${fixture.claim.hostname.toUpperCase()}/` })).toEqual([])
     expect(problems({ HAVEN_LISTING_PROOF_URL: '  ', HAVEN_LISTING_PROOF: '' })).toEqual([])
+    // Haven's id alphabet is wider than the UUIDs it uses today.
+    expect(problems({ ...BOTH, HAVEN_LISTING_PROOF: fixture.line.replace(/v1\.[^.]+\./, 'v1.sub:01_A.b-2.') })).toEqual([])
   })
 
   it('one without the other is refused, naming both', () => {
@@ -171,6 +181,7 @@ describe('the two settings (#5263)', () => {
     ['a token with a dot', `${origin}/.well-known/haven-verify-${token}.x.txt`],
     ['a short token', `${origin}/.well-known/haven-verify-${'a'.repeat(15)}.txt`],
     ['a long token', `${origin}/.well-known/haven-verify-${'a'.repeat(129)}.txt`],
+    ['the path in upper case', `${origin}${PATH.toUpperCase()}`],
     ['the token alone', token],
   ])('refuses a URL with %s, and never prints it', (_what, url) => {
     const found = problems({ ...BOTH, HAVEN_LISTING_PROOF_URL: url })
@@ -186,6 +197,7 @@ describe('the two settings (#5263)', () => {
     ['a long proof', `${fixture.line}A`],
     ['a second line', `${fixture.line}\nhaven-domain-verification=v1.other`],
     ['quotes from the JSON', `"${fixture.line}"`],
+    ['a space in the submission id', fixture.line.replace('=v1.', '=v1. ')],
   ])('refuses a line with %s, and never prints it', (_what, line) => {
     const found = problems({ ...BOTH, HAVEN_LISTING_PROOF: line })
     expect(found).toHaveLength(1)

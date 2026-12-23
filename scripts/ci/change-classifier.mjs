@@ -307,6 +307,15 @@ export const SURFACE_RULES = Object.freeze([
     surfaces: ['code', 'ops', 'packages'],
   },
   { patterns: ['packages/frontend/*'], surfaces: ['code', 'frontend', 'packages'] },
+  {
+    // Haven's domain-proof file (#5263). The backend's test passes these bytes
+    // through its own ownership check, and a paywall-proxy test holds them equal
+    // to what a running proxy serves. The two packages do not depend on each
+    // other, so without this arm a change to the proof format that updates the
+    // fixture would never run the proxy's half. Above the generic backend arm.
+    patterns: ['packages/backend/src/modules/catalog/__tests__/fixtures/kit-domain-proof.json'],
+    surfaces: ['code', 'backend', 'paywall_proxy', 'packages'],
+  },
   { patterns: ['packages/backend/*'], surfaces: ['code', 'backend', 'packages'] },
   { patterns: ['packages/sdk/*'], surfaces: ['code', 'sdk', 'packages'] },
   { patterns: ['packages/connect/*'], surfaces: ['code', 'connect', 'packages'] },

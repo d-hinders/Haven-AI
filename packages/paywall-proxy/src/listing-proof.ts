@@ -26,9 +26,10 @@ export interface ListingProof {
 /**
  * The whole URL, matched as written and never through `new URL`, which would
  * rewrite `..` and `\`. The token alphabet has no `.` and no `/`, so the path
- * cannot leave `/.well-known/`. No port, query, fragment or credentials fits.
+ * cannot leave `/.well-known/`. Only the host may differ in case: Haven asks for
+ * the path exactly as it wrote it. No port, query, fragment or credentials fits.
  */
-const PROOF_URL = /^https:\/\/([a-z0-9.-]+)(\/\.well-known\/haven-verify-[A-Za-z0-9_-]{16,128}\.txt)$/i
+const PROOF_URL = /^https:\/\/([A-Za-z0-9.-]+)(\/\.well-known\/haven-verify-[A-Za-z0-9_-]{16,128}\.txt)$/
 
 /** `v1`, the submission id, and the 43 base64url characters of a SHA-256 MAC. */
 const PROOF_LINE = /^haven-domain-verification=v1\.[A-Za-z0-9._:-]{1,128}\.[A-Za-z0-9_-]{43}$/

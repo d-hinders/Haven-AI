@@ -181,6 +181,12 @@ export const ROUTING_MATRIX = [
     why: 'Backend alone. Nothing depends on the backend, so it fans out to nothing.',
   },
   {
+    files: ['packages/backend/src/modules/catalog/__tests__/fixtures/kit-domain-proof.json'],
+    expect: ['code', 'backend', 'paywall_proxy', 'packages'],
+    kind: CONTRACT,
+    why: 'Haven\'s domain-proof file (#5263). The backend proves these bytes pass its ownership check, and the paywall proxy\'s listing-proof.test.ts proves a running proxy serves them. Neither package depends on the other, so the dependency table cannot carry it; without this arm a change to the proof format that updates the fixture never runs the proxy\'s half. Any other packages/backend/ file still routes backend alone.',
+  },
+  {
     files: ['packages/connect/src/index.ts'],
     expect: ['code', 'connect', 'packages'],
     kind: CONTRACT,

@@ -2656,11 +2656,16 @@ yourself, with no approval step. You need three things:
    proof.
 5. **Keep the proof in place for as long as you want to be listed.** Haven looks
    for it again about once a day. When it is missing Haven looks twice more within
-   about 40 minutes, and then takes the listing down. Submit again to come back:
-   you get a new proof, and a new merchant page in the catalogue.
+   about 40 minutes, and then takes the listing down. A proxy that is down at that
+   time cannot serve the file, so it counts as missing too. Submit again to come
+   back: you get a new proof, and a new merchant page in the catalogue. Ask Haven
+   if you want your old page back.
 
-**Leaving.** There is no command that takes a listing down. Remove the proof or
-stop the proxy, and wait until `GET /catalog/submit/<submission id>` answers
+**Leaving.** There is no command that takes a listing down. **Remove the proof
+itself**: unset both settings and restart, or delete the DNS record. Stopping the
+proxy is not enough when your proof is a DNS record: Haven then sees an address
+that is still yours, and the next one to list it could be shown under your name.
+Then wait until `GET /catalog/submit/<submission id>` answers
 `failed`, which takes about a day. Give the address up after that, not before:
 until the listing is down, it points at that address under your name.
 

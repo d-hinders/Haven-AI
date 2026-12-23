@@ -15,12 +15,12 @@ import { assertWorkerSchemaAtHead, describeDb, initDbHarness, resetDb } from '..
 import type { SafeFetchResult } from '../../infra/http/ssrf-guard.js'
 import { HostCooldown } from '../../modules/catalog/probe.js'
 import {
-  PROOF_UNREADABLE_GRACE_MS,
   resetCatalogAlertStateForTests,
   runCatalogIngestTick,
   type CatalogIngestDeps,
   type CatalogIngestTickResult,
 } from '../../modules/catalog/lifecycle.js'
+import { findOrCreateMerchantByHost } from '../../infra/repositories/merchants.js'
 import catalogRoutes from '../catalog.js'
 import catalogSubmissionRoutes from '../catalog-submissions.js'
 import merchantRoutes from '../merchants.js'
@@ -265,6 +265,86 @@ describeDb('the recurring domain-proof check of a listed row (#5262)', () => {
     expect((await row(second.id)).merchant_id).toBe((await row(first.id)).merchant_id)
   })
 
+  it('an earlier row that failed on its price does not hand the merchant past a later lost one', async () => {
+    const first = await listed()
+    world.payable = false
+    for (let visit = 0; visit < 3; visit += 1) await tick()
+    world.payable = true
+    const again = await submit('First Kit')
+    publishFile(again.instructions)
+    await tick()
+    const merchant = (await row(first.id)).merchant_id
+    expect((await row(again.id)).merchant_id).toBe(merchant)
+
+    // The address changes hands.
+    await due(again.id)
+    world = { ...world, name: 'Second Holder', files: {} }
+    for (let visit = 0; visit < 3; visit += 1) await tick()
+    expect((await row(first.id)).proof_lost_at).toBeNull()
+    const second = await submit('Second Holder')
+    publishFile(second.instructions)
+    await tick()
+    const own = (await row(second.id)).merchant_id
+    expect(own).not.toBe(merchant)
+    expect(await merchantNames()).toEqual(['Second Holder'])
+
+    // From there on the new holder keeps its own page through a price failure.
+    world.payable = false
+    await due(second.id)
+    for (let visit = 0; visit < 3; visit += 1) await tick()
+    world.payable = true
+    const third = await submit('Second Holder')
+    publishFile(third.instructions)
+    await tick()
+    expect((await row(third.id)).merchant_id).toBe(own)
+  })
+
+  it('a discovered offer does not hand the merchant past a lost proof; an operator offer still does', async () => {
+    const first = await listed()
+    const merchant = (await row(first.id)).merchant_id as string
+    const offer = (source: string) =>
+      db.query(
+        `INSERT INTO merchant_catalog (name, description, category, resource_url, rail, protocol, network, status, verified_at, merchant_id, source)
+         VALUES ($1, 'x', 'api', $2, 'x402', 'http', 'eip155:84532', 'active', now(), $3, $1)`,
+        [source, `https://${HOST}/${source}`, merchant],
+      )
+    await offer('bazaar')
+    expect((await findOrCreateMerchantByHost(HOST, { name: 'x' })).id).toBe(merchant)
+    world.files = {}
+    await tick()
+    // Lost, and still listed: nothing on this address joins the first merchant from here on.
+    expect((await findOrCreateMerchantByHost(HOST, { name: 'Someone' })).id).not.toBe(merchant)
+    await offer('operator')
+    expect((await findOrCreateMerchantByHost(HOST, { name: 'x' })).id).toBe(merchant)
+  })
+
+  it('a row an operator delisted after its proof was lost does not hand its merchant on', async () => {
+    const first = await listed()
+    world.files = {}
+    await tick()
+    await db.query(`UPDATE catalog_submissions SET status = 'delisted' WHERE id = $1`, [first.id])
+    const second = await submit('Second Holder')
+    publishFile(second.instructions)
+    await tick()
+    expect((await row(second.id)).merchant_id).not.toBe((await row(first.id)).merchant_id)
+  })
+
+  it('more lost rows than probe workers are all counted in one tick', async () => {
+    const { id } = await listed()
+    world.files = {}
+    for (let i = 0; i < 9; i += 1) {
+      await db.query(
+        `INSERT INTO catalog_submissions (hostname, resource_url, status, submitter_ip, verify_token, last_verified_at)
+         VALUES ($1, 'https://' || $1 || '/', 'verified_payable', '127.0.0.1', $2, now() - interval '9 days')`,
+        [`lost-${i}.example`, 'cd'.repeat(24)],
+      )
+    }
+    await tick()
+    const { rows } = await db.query<{ n: number }>(`SELECT count(*)::int AS n FROM catalog_submissions WHERE consecutive_failures = 1`)
+    expect(rows[0].n).toBe(10)
+    expect((await row(id)).consecutive_failures).toBe(1)
+  })
+
   it('only a visit where the proof AND the price pass resets the streak', async () => {
     const { id } = await listed()
     const files = world.files
@@ -312,6 +392,29 @@ describeDb('the recurring domain-proof check of a listed row (#5262)', () => {
     expect((await row(id)).consecutive_failures).toBe(1)
   })
 
+  it.each(['ENOTFOUND', 'ENODATA'])('%s is an answer, not an outage: the DNS proof is missing', async (code) => {
+    const { id } = await listed('dns')
+    world.txt = resolverError(code)
+    await tick()
+    expect(await row(id)).toMatchObject({ consecutive_failures: 1, proof_lost_at: expect.any(Date) })
+  })
+
+  it('the three days run from when the proof was last seen; for a row from before that was kept, from its last good visit', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { id } = await listed('dns')
+    world.txt = resolverError('ESERVFAIL')
+    // Seen recently, though the last visit where the price passed too is long ago.
+    await db.query(`UPDATE catalog_submissions SET last_verified_at = now() - interval '9 days', proof_confirmed_at = now() - interval '71 hours' WHERE id = $1`, [id])
+    await tick()
+    expect((await row(id)).consecutive_failures).toBe(0)
+    await db.query(`UPDATE catalog_submissions SET last_verified_at = now() - interval '71 hours', proof_confirmed_at = NULL WHERE id = $1`, [id])
+    await tick()
+    expect((await row(id)).consecutive_failures).toBe(0)
+    await db.query(`UPDATE catalog_submissions SET last_verified_at = now() - interval '73 hours' WHERE id = $1`, [id])
+    await tick()
+    expect((await row(id)).consecutive_failures).toBe(1)
+  })
+
   it('a resolver outage does not count for three days, and after that it does', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const { id } = await listed('dns')
@@ -323,7 +426,7 @@ describeDb('the recurring domain-proof check of a listed row (#5262)', () => {
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not be read; not counted'))
     expect(seen.filter((line) => line.startsWith('mcp') || line.startsWith('http'))).toEqual([])
 
-    await due(id, `${PROOF_UNREADABLE_GRACE_MS / 3_600_000 + 1} hours`)
+    await due(id, '73 hours')
     for (let visit = 0; visit < 3; visit += 1) await tick()
     expect((await row(id)).status).toBe('failed')
   })

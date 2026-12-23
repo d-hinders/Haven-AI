@@ -218,6 +218,19 @@ TXT record is world-readable and may sit in historical DNS data, and the status
 route shows the line while a submission is pending. A DNS record left behind on a
 domain keeps proving it.
 
+**Haven's own outages.** A resolver outage is covered above. An outage of
+Haven's outbound HTTP while DNS still answers is not: a file that cannot be
+fetched counts as missing, so file-proven rows due in that window lose their
+listing, as they already did for the price probe, and now also their merchant.
+The mass-failure alarm fires only at 20 failures in one tick. If it was our
+outage, clear the loss before those merchants submit again, and they get their
+page back:
+
+```sql
+UPDATE catalog_submissions SET proof_lost_at = NULL
+WHERE status = 'failed' AND failed_at BETWEEN '<outage start>' AND '<outage end + 1 hour>';
+```
+
 ## The merchant step (#3078)
 
 When a submission reaches `verified_payable` the lifecycle attaches it to a
@@ -238,11 +251,23 @@ once (`merchant_id IS NULL` guard): a re-verification never re-homes an offer.
 
 **An address that lost its proof starts as a new merchant (#5262, owner decision
 2026-12-23).** Haven cannot tell a returning merchant from someone who took the
-address over, so a `failed` or `delisted` row with `proof_lost_at` set does not
-hand its merchant on. A row that failed on its price, its proof in place at the
-last visit, still does. A host that also has an operator or discovered offer
-still joins that offer's merchant. To give a returning merchant its page back,
-see *A returning merchant asks for its old page* below.
+address over. So once a row has `proof_lost_at` set, nothing on that address joins
+the merchant of that row, of any submission made before it, or of a discovered
+(`source = 'bazaar'`) offer, which whoever holds the address can create. A
+submission made after the loss counts again. An operator's own offer always does.
+This lasts for as long as the lost row is kept, 30 days after it failed.
+
+Two cases still hand the merchant on, because no loss was seen:
+
+- A row that failed on its **price**, its proof in place at the last visit. If the
+  address changes hands within the 30 days that row is kept, the next submission
+  joins its merchant.
+- A row an operator **delisted**. When you delist because an address changed hands,
+  set the loss too: `SET status = 'delisted', proof_lost_at = now(), updated_at = now()`.
+
+A submitter names itself, so the new page can carry any `merchant_name`, the old
+one included. It is a separate page with its own slug. To give a returning
+merchant its page back, see *A returning merchant asks for its old page* below.
 
 A verified submission therefore renders on its merchant's page with the
 Verified badge and `source: 'ingestion'` — an operator did not curate it, and
@@ -334,12 +359,12 @@ All in `packages/backend/src/modules/catalog/lifecycle.ts` (and the probe's
   Rotate it only with a plan for live claims. Proofs embed an HMAC of the claim,
   so rotating invalidates the ones not yet verified: those merchants read a new
   value from the status route. Listed rows are compared with a stored hash and
-  are not affected, except a row proven before migration 137 that has not been
-  visited since. This must return 0 before you rotate:
+  are not affected, except a row proven before migration 137 whose proof has not
+  been checked since. This must return 0 before you rotate:
 
   ```sql
   SELECT count(*) FROM catalog_submissions
-  WHERE status = 'verified_payable' AND proof_sha256 IS NULL;
+  WHERE status IN ('ownership_verified', 'verified_payable') AND proof_sha256 IS NULL;
   ```
 - `DELEGATE_ALERT_WEBHOOK_URL` — optional; where alerts POST (Slack-shaped
   `{ text }`). No webhook configured = alerts still log as `warn`.
@@ -411,7 +436,16 @@ A merchant whose proof was gone for a while is listed as a new merchant when it
 submits again. Before you attach the new row to the old page, make sure it is the
 same party, by something other than the address: the contact you already had with
 them, or an account in Haven. Holding the address proves nothing here; that is
-the whole question. Then:
+the whole question. The old submission row is deleted 30 days after it failed, and
+the merchant stays. Find it by name or by the old row:
+
+```sql
+SELECT id, slug, name, created_at FROM merchants WHERE name ILIKE '%<name>%' ORDER BY created_at;
+SELECT id, status, merchant_id, proof_lost_at FROM catalog_submissions
+WHERE lower(hostname) = '<host>' ORDER BY created_at;
+```
+
+Then attach the new row:
 
 ```sql
 -- the new, listed row, and the old merchant's id

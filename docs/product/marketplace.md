@@ -543,7 +543,8 @@ when its two `HAVEN_LISTING_PROOF` settings are set (#5263), so a kit on a
 hosting platform's address can be listed too. Haven looks for the proof again on
 every daily visit and takes the listing down after three visits without it
 (#5262). An address that lost its proof and is submitted again gets a merchant
-page of its own, not the earlier merchant's.
+page of its own, not the earlier merchant's, unless an operator's own offer is on
+that host. The exceptions are in `docs/operations/catalog-ingestion.md`.
 
 ## Screens (#3079)
 

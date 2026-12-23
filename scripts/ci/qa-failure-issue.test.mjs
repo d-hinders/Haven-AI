@@ -360,6 +360,10 @@ const PREFLIGHT = [
 // The harness prints err.message, never the error's name (thrown-error-detail.ts).
 const HARNESS = '• x402-catalog-guided-purchase … FAIL — api.getAgent is not a function'
 const HAVEN_4XX = '• delegation-lifecycle … FAIL — throwaway signup failed (400): email already registered'
+// Run 51327835728, attempt 1 (#2769), with a stand-in for the redacted node URL.
+const ETHERS_503 =
+  'server response 503 Service Unavailable (request={  }, response={  }, error=null, info={ "requestUrl": "https://base-sepolia.example-rpc.io/v2/SECRETKEYSECRETKEY", ' +
+  '"responseBody": "upstream connect error or disconnect/reset before headers. reset reason: connection termination", "responseStatus": "503 Service Unavailable" }, code=SERVER_ERROR, version=6.16.0)'
 const MERCHANT_402 = '• x402-erc7710-hosted … FAIL — hosted haven_settle_mcp_tool refused: MERCHANT_REJECTED_AFTER_FUNDING — Merchant refused to deliver the tool (HTTP 402).'
 
 describe('qa-failure-issue: failure classes (#3337)', () => {
@@ -379,7 +383,22 @@ describe('qa-failure-issue: failure classes (#3337)', () => {
       'Sweep relay failed: {"message":"No label `flashblocks`"}',
       'Sweep relay failed: {"message":"Request timeout on the free plan, please upgrade to paid plan","code":30}',
       'sweep failed: HTTP request failed. URL: https://sepolia.base.org Status: 503',
+      ETHERS_503,
     ]) assert.equal(classifyLog(`• x402-delegation-3009-sweep … FAIL — ${detail}`).runClass, 'provider', detail)
+  })
+
+  test('#2769: the ethers signature keeps the node URL out, and Haven answering 503 is not the provider', () => {
+    const [leg] = classifyLog(`• x402-erc7710-settle … FAIL — ${ETHERS_503}`).legs
+    assert.match(leg.signature, /server response 503/)
+    assert.doesNotMatch(leg.signature, /SECRETKEY/)
+    for (const haven of ['authorize failed (503): Service Unavailable', 'server response 500 Internal Server Error (code=SERVER_ERROR)']) {
+      assert.equal(classifyLog(`• a … FAIL — ${haven}`).runClass, 'unclassified', haven)
+    }
+  })
+
+  test('#2769: the harness line about repeated reads never classes the leg above it', () => {
+    const log = '• a … FAIL — budget did not move\n  ⚠ observer node reads asked again after a gateway error: 503 ×2, 429 ×1\n• b … PASS — ok'
+    assert.deepEqual(classifyLog(log).legs.map((l) => [l.leg, l.class]), [['a', 'unclassified']])
   })
 
   test('a leg block stops at the next leg: a provider signature under leg b never classes leg a', () => {

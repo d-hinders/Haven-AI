@@ -30,7 +30,7 @@ import { ethers } from 'ethers'
 import { HavenClient } from '@haven_ai/sdk'
 import { merchant402Reason } from '../lib/merchant-402.js'
 import { type Scenario, type ScenarioContext, pass, fail, skip } from './types.js'
-import { BASE_SEPOLIA_RPC, SEPOLIA_USDC } from '../lib/chain.js'
+import { SEPOLIA_USDC, observerProvider } from '../lib/chain.js'
 
 const ERC20_ABI = ['function balanceOf(address) view returns (uint256)']
 const SETTLE_WAIT_MS = 120_000
@@ -78,7 +78,7 @@ export const x402Erc7710Sdk: Scenario = {
       delegateKey: ctx.cfg.delegationDelegateKey,
     })
     const delegate = new ethers.Wallet(ctx.cfg.delegationDelegateKey)
-    const rpc = new ethers.JsonRpcProvider(BASE_SEPOLIA_RPC)
+    const rpc = observerProvider()
     const usdc = new ethers.Contract(SEPOLIA_USDC, ERC20_ABI, rpc)
 
     // ── 1. The merchant's 402, and its erc7710 advertisement ─────────────────

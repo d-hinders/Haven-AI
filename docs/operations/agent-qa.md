@@ -2081,7 +2081,7 @@ everything else is `unclassified`, never a guess. Read the class before reading 
 
 | Class | Signature | What it means, and the example | Next step |
 |---|---|---|---|
-| `provider` | `-32016` / `over rate limit`, `RPC Request failed`, `Status: 429` or `Too Many Requests` (on the line after `HTTP request failed.`, or JSON-escaped inside a relayed 502 body), `Batch of more than N requests`, `no available upstreams`, `flashblocks`, dRPC's `on the free plan` / `upgrade to paid plan` limits, and a body quoting `URL: https://sepolia.base.org` ([#2511](#a-502-whose-body-carries-url-httpssepoliabaseorg-is-an-rpc-outage-not-a-regression-2511)) | The RPC or bundler provider refused the request. #2449: `-32016 over rate limit` inside the delegate-account deploy. | A finding for the provider, not a flake to re-dispatch away. A **recurring** provider class means the endpoint does not fit the harness's load — report it (epic #3335) and check the endpoint before retrying into the same limit. |
+| `provider` | `-32016` / `over rate limit`, `RPC Request failed`, `Status: 429` or `Too Many Requests` (on the line after `HTTP request failed.`, or JSON-escaped inside a relayed 502 body), `Batch of more than N requests`, `no available upstreams`, `flashblocks`, dRPC's `on the free plan` / `upgrade to paid plan` limits, ethers' `server response 502/503/504 … code=SERVER_ERROR` (#2769: a gateway in front of the node), and a body quoting `URL: https://sepolia.base.org` ([#2511](#a-502-whose-body-carries-url-httpssepoliabaseorg-is-an-rpc-outage-not-a-regression-2511)) | The RPC or bundler provider refused the request. #2449: `-32016 over rate limit` inside the delegate-account deploy. | A finding for the provider, not a flake to re-dispatch away. A **recurring** provider class means the endpoint does not fit the harness's load — report it (epic #3335) and check the endpoint before retrying into the same limit. |
 | `preflight` | the run-level `✗ preflight:` line, and the resource line above it that failed its floor | The harness stopped before any leg ran. #2485: the merchant settlement wallet's gas below its floor. 2026-10-01 → 10-05 (#3631): the delegation treasury at 0.0 USDC, about 40 failing runs. | Top up or fix the named resource; no leg result exists to read. |
 | `harness` | the message of a JS runtime error (`… is not a function`, `… is not defined`, `Cannot read properties of undefined`) — the harness prints `err.message`, never the error's name, so a relayed body quoting `TypeError` does not count — or the run-level `✗ harness crashed:` line | The harness itself threw. No failure in the 40-run sample below carries this signature. A harness defect does not always announce itself: #2443's second failure was intra-attempt contamination between scenarios, and this classifier records it as `unclassified`. | Fix the harness; the product may be fine. |
 | `rate_limit` | `Rate limit exceeded: max <n> x402 payments per hour`, however the leg relays it (`authorize failed (429)`, the SDK's `settleX402Erc7710 failed:`, a hosted `API_ERROR`, a bare FAIL line, `(HTTP 429: …)`); checked first, ahead of every other class (#3541) | Haven's own per-agent x402 cap (`max_x402_per_hour`, default 100, a sliding one-hour window) working as designed, out-run by the harness's own volume. Run 36840685285: about four hand dispatches plus post-deploy runs in an hour on the one QA identity, ten x402 legs refused; attempt 2 passed about 30 s later. Only that body: Haven's other limiters — `moneyPathRateLimit`'s 429 (`Rate limit exceeded, retry in 1 minute`) and `Relayer budget exceeded` — land in `haven` when relayed as `failed (429)`, and in `unclassified` when the status is lost (the SDK, the sweep scenario). | Never a product defect. Stop hand-dispatching runs back to back; the window slides, so the in-step retry often clears it, and a further hand dispatch should be spaced out. |
@@ -2096,6 +2096,16 @@ qa-dev runs' money-flow logs (`gh run list --workflow qa-dev.yml --status failur
 1 `provider`, 2 `preflight`, 15 `mixed` (every one with a `provider` leg), 22
 `unclassified` — the masked 502 is most of that — and in 6 runs a `provider` leg
 appeared only in an earlier attempt.
+
+**Reads the harness asks again (#2769).** When the observer node's gateway answers
+502, 503 or 504 to a read, the harness asks again after 0.5 s and then after 1.5 s,
+and prints one line under the preflight or the leg it happened in, also when that leg passed:
+`⚠ observer node reads asked again after a gateway error: 503 ×1`. Three such
+answers in a row still fail the leg, as `provider`. Nothing else is repeated: a 429
+keeps ethers' own handling, any other answer is thrown at once, and a transaction is
+never sent twice. The SDK's own reads (`chainRpcs`) and the backend's node are not
+covered. A line in most runs is a finding for the provider, like a recurring
+`provider` class.
 
 If nothing below matches, the cause may simply be somewhere this session
 cannot look — see [What this session cannot see, and what to ask for](#what-this-session-cannot-see-and-what-to-ask-for) for the artifacts to

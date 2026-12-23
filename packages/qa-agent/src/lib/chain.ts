@@ -79,9 +79,60 @@ export const DELEGATION_MANAGER_BASE_SEPOLIA = '0xdb9B1e94B5b69Df7e401DDbedE4349
 const DISABLED_DELEGATIONS_ABI = ['function disabledDelegations(bytes32) view returns (bool)'] as const
 const TRANSFER_TOPIC = ethers.id('Transfer(address,address,uint256)')
 
+/** Waits before the second and the third ask of a read the node's gateway failed. */
+const OBSERVER_RETRY_DELAYS_MS = [500, 1_500]
+
+/** Gateway answers that say the node was not reached, so nothing was read. */
+const GATEWAY_STATUSES = new Set([502, 503, 504])
+
+const observerRetries = new Map<number, number>()
+
+/**
+ * An ethers provider that asks again when the observer's gateway answers 502,
+ * 503 or 504 (#2769). ethers repeats only a 429 on its own, so one such answer
+ * to one balance read failed a leg, and with it the whole run (run 51327835728:
+ * a different leg in each attempt).
+ *
+ * Reads only. A transaction is never sent twice, even though the harness sends
+ * none through this provider today. Any other error is thrown at once: it is an
+ * answer, and repeating the question would hide it. After the last attempt the
+ * node's own error is thrown unchanged, so the failure still names the provider.
+ */
+class ObserverProvider extends ethers.JsonRpcProvider {
+  override async _send(
+    payload: ethers.JsonRpcPayload | Array<ethers.JsonRpcPayload>,
+  ): Promise<Array<ethers.JsonRpcResult>> {
+    const readOnly = [payload].flat().every(({ method }) => !/^eth_send|sign/i.test(method))
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        return await super._send(payload)
+      } catch (err) {
+        const status = (err as { response?: { statusCode?: number } } | null)?.response?.statusCode
+        if (!readOnly || status === undefined || !GATEWAY_STATUSES.has(status)) throw err
+        if (attempt >= OBSERVER_RETRY_DELAYS_MS.length) throw err
+        observerRetries.set(status, (observerRetries.get(status) ?? 0) + 1)
+        await new Promise((resolve) => setTimeout(resolve, OBSERVER_RETRY_DELAYS_MS[attempt]))
+      }
+    }
+  }
+}
+
+/**
+ * What was asked again since the last call, as one line for the run's log, or
+ * null. The caller prints it AFTER a leg's result: the runner writes
+ * `• <leg> … ` before the leg runs, and `qa-failure-issue.mjs` reads
+ * `• <leg> … FAIL — …` as one line, so nothing may be printed in between.
+ */
+export function takeObserverRetries(): string | null {
+  if (observerRetries.size === 0) return null
+  const counts = [...observerRetries].map(([status, n]) => `${status} ×${n}`).join(', ')
+  observerRetries.clear()
+  return `observer node reads asked again after a gateway error: ${counts}`
+}
+
 /** The observer node as an ethers provider. One per call: the harness is short-lived. */
-export function observerProvider(): ethers.JsonRpcProvider {
-  return new ethers.JsonRpcProvider(BASE_SEPOLIA_RPC)
+export function observerProvider(url: string = BASE_SEPOLIA_RPC): ethers.JsonRpcProvider {
+  return new ObserverProvider(url)
 }
 
 /** The minimal read surface these helpers use, so tests can pass a fake. */

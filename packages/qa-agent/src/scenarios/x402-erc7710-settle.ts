@@ -33,7 +33,7 @@ import { ethers } from 'ethers'
 import { HavenApi } from '../lib/haven-api.js'
 import { merchant402Reason } from '../lib/merchant-402.js'
 import { type Scenario, type ScenarioContext, pass, fail, skip } from './types.js'
-import { BASE_SEPOLIA_RPC, SEPOLIA_USDC } from '../lib/chain.js'
+import { SEPOLIA_USDC, observerProvider } from '../lib/chain.js'
 import { MCP_HEADERS, decodeChallenge, mcpBody, readMcpOutcome } from '../lib/merchant-mcp.js'
 
 const USDC_ABI = ['function balanceOf(address) view returns (uint256)'] as const
@@ -60,7 +60,7 @@ export const x402Erc7710Settle: Scenario = {
 
     const api = new HavenApi(ctx.cfg, ctx.cfg.delegationAgentApiKey)
     const delegate = new ethers.Wallet(ctx.cfg.delegationDelegateKey)
-    const provider = new ethers.JsonRpcProvider(BASE_SEPOLIA_RPC)
+    const provider = observerProvider()
     const usdc = new ethers.Contract(SEPOLIA_USDC, USDC_ABI, provider)
     const mcpUrl = `${ctx.cfg.demoMerchantUrl}/mcp`
 

@@ -1,8 +1,10 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { readdirSync, readFileSync } from 'node:fs'
+import { createServer, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import { ethers } from 'ethers'
-import { describeObserverRpc, GET_LOGS_MAX_RANGE, GET_LOGS_TIP_RESCAN, proveUsdcTransfer, redactUrls, proveUsdcTransferSince, SEPOLIA_USDC, usdcTransfers, waitForDisabled, waitForReceipt } from './chain.js'
+import { describeObserverRpc, GET_LOGS_MAX_RANGE, GET_LOGS_TIP_RESCAN, observerProvider, proveUsdcTransfer, redactUrls, proveUsdcTransferSince, SEPOLIA_USDC, takeObserverRetries, usdcTransfers, waitForDisabled, waitForReceipt } from './chain.js'
 
 /**
  * The observer-RPC announcement must never print the endpoint (#2511).
@@ -298,5 +300,88 @@ describe('redactUrls — RPC errors never carry the observer URL into a report',
     const r = await proveUsdcTransferSince({ from: '0x' + '11'.repeat(20), to: '0x' + '22'.repeat(20), amount: 1n }, { fromBlock: 5, timeoutMs: 20, intervalMs: 5, provider: reader })
     expect(r.ok).toBe(false)
     if (!r.ok) expect(r.error).not.toContain('SECRETKEY123')
+  })
+})
+
+/**
+ * #2769: a gateway 503 on ONE read failed the whole money-flow run. Driven over
+ * a real HTTP server, so what is tested is what ethers does with the answer.
+ */
+describe('observerProvider asks again when the gateway fails a read (#2769)', () => {
+  let server: Server
+  let url = ''
+  let answers: number[] = []
+  let asked: string[] = []
+
+  beforeEach(async () => {
+    answers = []
+    asked = []
+    takeObserverRetries()
+    server = createServer((req, res) => {
+      let body = ''
+      req.on('data', (chunk) => { body += chunk })
+      req.on('end', () => {
+        const calls = [JSON.parse(body)].flat() as Array<{ id: number; method: string }>
+        // ethers asks for the chain id on its own; only the read under test is scripted.
+        const scripted = calls.some((c) => c.method !== 'eth_chainId')
+        if (scripted) asked.push(...calls.map((c) => c.method).filter((m) => m !== 'eth_chainId'))
+        const status = scripted ? (answers.shift() ?? 200) : 200
+        res.writeHead(status, { 'content-type': 'application/json' })
+        res.end(status === 200
+          ? JSON.stringify(calls.map((c) => ({ jsonrpc: '2.0', id: c.id, result: c.method === 'eth_chainId' ? '0x14a34' : '0x2a' })))
+          : 'upstream connect error')
+      })
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  })
+  afterEach(async () => {
+    server.closeAllConnections()
+    await new Promise((resolve) => server.close(resolve))
+  })
+
+  const read = async (method = 'eth_getBalance') => {
+    const provider = observerProvider(url)
+    try {
+      return await provider.send(method, [])
+    } finally {
+      provider.destroy()
+    }
+  }
+
+  it.each([502, 503, 504])('a %i is asked again, and the retry is reported once', async (status) => {
+    answers = [status]
+    expect(await read()).toBe('0x2a')
+    expect(asked).toHaveLength(2)
+    expect(takeObserverRetries()).toBe(`observer node reads asked again after a gateway error: ${status} ×1`)
+    expect(takeObserverRetries()).toBeNull()
+  })
+
+  it('gives up after three asks with the node\'s own error', async () => {
+    answers = [503, 503, 503, 503]
+    await expect(read()).rejects.toThrow(/server response 503 .*code=SERVER_ERROR/)
+    expect(asked).toHaveLength(3)
+  })
+
+  it.each([400, 500])('a %i is an answer: thrown at once', async (status) => {
+    answers = [status]
+    await expect(read()).rejects.toThrow()
+    expect(asked).toHaveLength(1)
+    expect(takeObserverRetries()).toBeNull()
+  })
+
+  it.each(['eth_sendRawTransaction', 'eth_sendTransaction'])('%s is never sent twice', async (method) => {
+    answers = [503]
+    await expect(read(method)).rejects.toThrow(/503/)
+    expect(asked).toEqual([method])
+  })
+
+  it('no leg opens the observer node any other way', () => {
+    const src = join(__dirname, '..')
+    const offenders = ['scenarios', 'lib']
+      .flatMap((dir) => readdirSync(join(src, dir)).map((file) => join(dir, file)))
+      .filter((file) => file.endsWith('.ts') && !file.endsWith('.test.ts') && file !== join('lib', 'chain.ts'))
+      .filter((file) => /new (ethers\.)?JsonRpcProvider\(/.test(readFileSync(join(src, file), 'utf8')))
+    expect(offenders).toEqual([])
   })
 })

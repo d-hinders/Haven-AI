@@ -90,7 +90,7 @@ import {
   type HostedSettleMcpToolResult,
 } from '../lib/hosted-mcp.js'
 import { type Scenario, type ScenarioContext, pass, fail, skip } from './types.js'
-import { BASE_SEPOLIA_RPC, SEPOLIA_USDC, waitForReceipt as waitForReceiptOn } from '../lib/chain.js'
+import { SEPOLIA_USDC, waitForReceipt as waitForReceiptOn, observerProvider } from '../lib/chain.js'
 import { freshPurchaseIdempotencyKey } from '../lib/run-idempotency.js'
 import { assertHostedSettlementRecorded } from '../lib/settlement-record.js'
 
@@ -163,7 +163,7 @@ export const x402HostedMcpSigner: Scenario = {
       )
     }
 
-    const provider = new ethers.JsonRpcProvider(BASE_SEPOLIA_RPC)
+    const provider = observerProvider()
     const usdc = new ethers.Contract(SEPOLIA_USDC, USDC_ABI, provider)
     const fmt = (value: bigint) => ethers.formatUnits(value, 6)
     const mcpUrl = `${ctx.cfg.demoMerchantUrl}/mcp`

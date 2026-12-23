@@ -292,15 +292,35 @@ export async function getMerchantBySlug(
  * `assertMerchantAcceptsOffers` below (the application-level half, called on
  * every path this function returns through) so the rule holds even if one of
  * the two is ever edited without the other.
+ *
+ * #5262: an address whose domain proof was found missing does not hand its
+ * merchant on. Whoever has it next may be someone else, so they found their own
+ * (owner decision, 2026-12-23); an operator attaches the earlier one by hand
+ * when a returning merchant asks (`docs/operations/catalog-ingestion.md`). The
+ * loss belongs to the ADDRESS and not to one row: it also cuts off every
+ * submission made before the one that lost it, and the discovered offers, which
+ * whoever holds the address can create. A submission made after it counts
+ * again, and an operator's own offer always does.
  */
 const FIND_MERCHANT_BY_HOST_SQL = `
   SELECT ${MERCHANT_COLUMNS}
   FROM merchants m
   WHERE m.listing_status = 'live'
     AND m.id IN (
-      SELECT merchant_id FROM merchant_catalog WHERE ${HOST_OF_URL_SQL} = $1
+      SELECT merchant_id FROM merchant_catalog
+      WHERE ${HOST_OF_URL_SQL} = $1
+        AND (source <> 'bazaar' OR NOT EXISTS (
+          SELECT 1 FROM catalog_submissions lost
+          WHERE lower(lost.hostname) = $1 AND lost.proof_lost_at IS NOT NULL
+        ))
       UNION
-      SELECT merchant_id FROM catalog_submissions WHERE merchant_id IS NOT NULL AND lower(hostname) = $1
+      SELECT cs.merchant_id FROM catalog_submissions cs
+      WHERE cs.merchant_id IS NOT NULL AND lower(cs.hostname) = $1
+        AND NOT EXISTS (
+          SELECT 1 FROM catalog_submissions lost
+          WHERE lower(lost.hostname) = $1 AND lost.proof_lost_at IS NOT NULL
+            AND lost.created_at >= cs.created_at
+        )
     )
   ORDER BY m.created_at ASC, m.id ASC
   LIMIT 1`

@@ -137,6 +137,7 @@ import * as merchantDepositAddresses from './134_merchant_deposit_addresses.js'
 // #4871: the per-agent checkout-details sharing switch (epic #4868).
 import * as agentCheckoutDetailsSharing from './135_agent_checkout_details_sharing.js'
 import * as catalogSubmissionsHttp from './136_catalog_submissions_http.js'
+import * as catalogSubmissionProof from './137_catalog_submission_proof.js'
 
 /**
  * The shape every entry in `migrations` must have.
@@ -339,4 +340,6 @@ export const migrations: Migration[] = [
   agentCheckoutDetailsSharing,
   // #5249: the call shape and network of a plain-HTTP self-submitted listing.
   catalogSubmissionsHttp,
+  // #5262: what the recurring domain-proof check of a listed row needs.
+  catalogSubmissionProof,
 ]

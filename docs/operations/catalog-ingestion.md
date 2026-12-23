@@ -48,7 +48,7 @@ period.
 |---|---|---|---|
 | `submitted` | Queued claim; seller controls nothing yet | `POST /catalog/submit` | ownership proof ok → `ownership_verified`; token TTL (7d) elapsed → `failed` |
 | `ownership_verified` | Seller proved control of the domain | ownership stage | probe ok → `verified_payable`; N consecutive probe failures → `failed` |
-| `verified_payable` | MCP: the probe's unpaid tool call was answered with a `payment_required` block carrying `extensions.bazaar.schema`. Plain HTTP (#5249): the probe's one unpaid product call was answered with a 402 whose challenge is payable and names the document's network and recipient | probe success | re-probe fails N times → `failed`; operator SQL → `delisted` |
+| `verified_payable` | MCP: the probe's unpaid tool call was answered with a `payment_required` block carrying `extensions.bazaar.schema`. Plain HTTP (#5249): the probe's one unpaid product call was answered with a 402 whose challenge is payable and names the document's network and recipient. Since #5262 also: the address still carried the proof the row was listed with, at the last visit | probe success | N visits in a row without the proof or without a payable price → `failed`; operator SQL → `delisted` |
 | `failed` | Could not prove or maintain the claim | TTL / N failures / operator | retention purge (30d) |
 | `delisted` | Operator action (SQL; no route or code path sets it) | operator | retention purge (30d) |
 
@@ -183,11 +183,61 @@ per 24 hours while the row verifies.
 
 A kit merchant can prove any address, a platform address such as
 `*.up.railway.app` included: the kit serves the well-known proof file when the
-merchant sets the two values from the status answer (#5263). **The proof is
-checked once, before the first probe, and not again.** An address that changes
-hands keeps its listing for as long as it answers with a payable price. #5262
-adds the recurring check, and it comes before `CATALOG_OWNERSHIP_SECRET` is set
-in production (owner decision, 2026-12-23).
+merchant sets the two values from the status answer (#5263).
+
+### The recurring proof check (#5262)
+
+An address can change hands: a domain expires, a platform address is released.
+So the daily visit to a listed row looks for the domain proof first
+(`recheckDomainOwnership`, `modules/catalog/ownership.ts`), for MCP and
+plain-HTTP rows alike. Requests per visit: one `GET` of the well-known file,
+through the same guarded reader as the first proof (5 s, 64 KiB, up to 3
+redirects, to another host too), and one TXT lookup only when the file did not
+have the line.
+
+| What the look finds | What happens |
+|---|---|
+| The line, in the file or the DNS record | The price probe runs as before. Only a visit where both pass refreshes the row and resets its failure streak |
+| No line, and DNS answers that there is no such record or has another value | One failure in the row's streak. No price probe runs and nothing is written over the row's listing. A file that times out or answers an error is this too: whoever serves the address decides that, so it excuses nothing |
+| No line in the file, and the TXT lookup ends in a resolver error | Nothing is counted and no price probe runs, for up to 72 hours since the proof was last seen (`PROOF_UNREADABLE_GRACE_MS`). After that it counts as missing. A resolver outage on our side therefore does not take rows down, and a holder whose name servers only fail is not listed for ever |
+
+The comparison is against `proof_sha256`, a hash of the line the row was proven
+with (migration 137), so it does not depend on the current secret. The line
+itself is never stored, and the status route stops showing it once a row is
+listed: the id of a listed row is public, and the line would let whoever holds
+the address next keep the listing. The seven-day limit is for proving an address
+the first time and does not apply here.
+
+**A row proven before migration 137** has no hash. It is compared with the line
+the current secret gives, and the hash is filled in the first time that passes.
+See *Required configuration* before rotating the secret.
+
+**What it does not catch.** About a day passes between losing an address and the
+row coming down. A line that can be read elsewhere can be published again: a DNS
+TXT record is world-readable and may sit in historical DNS data, and the status
+route shows the line while a submission is pending. A DNS record left behind on a
+domain keeps proving it.
+
+**Haven's own outages.** A resolver outage is covered above. An outage of
+Haven's outbound HTTP while DNS still answers is not: a file that cannot be
+fetched counts as missing, so file-proven rows due in that window lose their
+listing, as they already did for the price probe, and now also their merchant.
+The mass-failure alarm fires only at 20 failures in one tick. If it was our
+outage, clear the loss before those merchants submit again, and they get their
+page back. Look at the rows first: a row whose loss began before the outage, or
+that failed after it, really had no proof, and clearing it can hand the merchant
+to whoever has the address now. End the window one tick (5 minutes) after the
+outage did:
+
+```sql
+SELECT id, hostname, proof_lost_at, failed_at FROM catalog_submissions
+WHERE status = 'failed' AND proof_lost_at >= '<outage start>'
+  AND failed_at BETWEEN '<outage start>' AND '<outage end + 5 minutes>';
+
+UPDATE catalog_submissions SET proof_lost_at = NULL
+WHERE status = 'failed' AND proof_lost_at >= '<outage start>'
+  AND failed_at BETWEEN '<outage start>' AND '<outage end + 5 minutes>';
+```
 
 ## The merchant step (#3078)
 
@@ -197,7 +247,8 @@ catalog path shares, `findOrCreateMerchantByHost` in
 `infra/repositories/merchants.ts`. The **hostname is the find key**: a
 submission on a host that already has offers in the catalog (a curated
 merchant's host, say `services.ampersend.ai`) or an earlier attached
-submission joins that live merchant (a `coming_soon` prospect never
+submission joins that live merchant, unless that earlier submission left the
+catalogue without its domain proof in place (below) (a `coming_soon` prospect never
 matches), and the submitter's `merchant_name` / `merchant_website` are ignored (the host proves
 the seller; `verified_payable` proves the offer). On a host nobody owns, a
 merchant is founded from `merchant_name` (else the probe's own name for the
@@ -205,6 +256,36 @@ endpoint: the MCP schema's name, or for a plain-HTTP listing the document's
 own `name`, else the hostname) and `merchant_website`, with a slug from the name and a numeric
 suffix if that slug is taken by a different merchant. The attachment happens
 once (`merchant_id IS NULL` guard): a re-verification never re-homes an offer.
+
+**An address that lost its proof starts as a new merchant (#5262, owner decision
+2026-12-23).** Haven cannot tell a returning merchant from someone who took the
+address over. So once a row has `proof_lost_at` set, nothing on that address joins
+the merchant of that row, of any submission made before it, or of a discovered
+(`source = 'bazaar'`) offer, which whoever holds the address can create. A
+submission made after the loss counts again. An operator's own offer always does.
+This lasts until the proof is seen again on that row, or for as long as the lost
+row is kept, 30 days after it failed.
+
+Three cases still hand the merchant on, because no loss was seen:
+
+- A row that failed on its **price**, its proof in place at the last visit. If the
+  address changes hands within the 30 days that row is kept, the next submission
+  joins its merchant.
+- A row that failed while `CATALOG_OWNERSHIP_SECRET` was **unset**, when no proof
+  is checked.
+- A row an operator **delisted**. When you delist because an address changed hands,
+  set the loss too: `SET status = 'delisted', proof_lost_at = now(), updated_at = now()`.
+
+With `CATALOG_DISCOVERY_ENABLED` on, two more things follow. An offer discovered
+after an address changed hands, but before the first visit that missed the proof,
+joins the first merchant and stays on its page after the takedown. And every offer
+discovered while a loss stands gets a merchant of its own, also when the honest
+merchant only missed a visit; those pages stay. Settle both before discovery and
+self-service listing are on at the same time.
+
+A submitter names itself, so the new page can carry any `merchant_name`, the old
+one included. It is a separate page with its own slug. To give a returning
+merchant its page back, see *A returning merchant asks for its old page* below.
 
 A verified submission therefore renders on its merchant's page with the
 Verified badge and `source: 'ingestion'` — an operator did not curate it, and
@@ -277,7 +358,8 @@ All in `packages/backend/src/modules/catalog/lifecycle.ts` (and the probe's
 | Monitor tick | 5 min (`CATALOG_INGEST_INTERVAL_MS`, `background-jobs.ts`) | How often the leader scans the queue |
 | Probe cooldown | 15 min / host (`DEFAULT_HOST_COOLDOWN_MS`) | The cooldown is per process: the monitor (`createCatalogIngestMonitor`) holds one for the process lifetime, so the window spans that process's ticks (#4407), and a restart starts it empty. The leader lock is taken per tick, so with more than one replica the tick can land on a different replica, and each replica holds its own window: a host is probed at most once per window per replica, off by at most the replica count |
 | Re-verification cadence | 24 h (`REVERIFY_CADENCE_MS`) | `verified_payable` entries are re-probed when `last_verified_at` is older. A failed re-probe does not move `last_verified_at`, so the row stays due and is probed again as soon as the per-host cooldown allows, until it passes or degrades |
-| Failure threshold | 3 (`FAIL_AFTER_CONSECUTIVE_FAILURES`) | Consecutive probe failures before a row degrades to `failed` |
+| Failure threshold | 3 (`FAIL_AFTER_CONSECUTIVE_FAILURES`) | Consecutive failed visits, for the proof or the price, before a row degrades to `failed` |
+| Unreadable proof | 72 h (`PROOF_UNREADABLE_GRACE_MS`) | How long after the proof was last seen a DNS resolver error is not counted as a missing proof (#5262) |
 | Ownership token TTL | 7 d (`TOKEN_TTL_MS`, ownership.ts) | A proof is only accepted inside this window; expiry fails the row |
 | Retention TTL | 30 d (`RETENTION_TTL_MS`) | Terminal rows are deleted after this long |
 | Stuck alarm | 48 h (`STUCK_AFTER_MS`) | A row still `submitted` more than this long after `created_at` fires the stuck alarm |
@@ -289,9 +371,19 @@ All in `packages/backend/src/modules/catalog/lifecycle.ts` (and the probe's
   **Fail-closed:** if unset, the ownership stage does not run, rows accumulate
   in `submitted`, and the stuck alarm fires after 48 h. That is the designed
   signal for a misconfiguration — do not silence it by lowering the threshold.
-  Rotate it only with a plan for live claims (proofs embed an HMAC of the
-  claim; rotating invalidates in-flight proofs but verification retries until
-  TTL).
+  **Unset, listed rows are not checked for their proof either** (#5262): they are
+  only probed, and the log says so on each tick that has rows due. Do not run a
+  deployment with listed rows and no secret for long.
+  Rotate it only with a plan for live claims. Proofs embed an HMAC of the claim,
+  so rotating invalidates the ones not yet verified: those merchants read a new
+  value from the status route. Listed rows are compared with a stored hash and
+  are not affected, except a row proven before migration 137 whose proof has not
+  been checked since. This must return 0 before you rotate:
+
+  ```sql
+  SELECT count(*) FROM catalog_submissions
+  WHERE status IN ('ownership_verified', 'verified_payable') AND proof_sha256 IS NULL;
+  ```
 - `DELEGATE_ALERT_WEBHOOK_URL` — optional; where alerts POST (Slack-shaped
   `{ text }`). No webhook configured = alerts still log as `warn`.
 
@@ -345,14 +437,42 @@ characterization-tested against real Postgres in
 
 ### A listed entry stops verifying (`verified_payable` → `failed`)
 
-Normal: the merchant endpoint changed or went down. The first failure comes on
+Normal: the merchant endpoint changed or went down, or its domain proof is gone
+(#5262). `proof_lost_at` says which: set, the last visits did not find the proof.
+The first failure comes on
 the first tick after the 24 h cadence, at T. A failed re-probe leaves
 `last_verified_at` unchanged, so the row stays due and is probed again as soon
 as the per-host cooldown allows: probes at T, ≥T+15 min and ≥T+30 min on the
 5-minute ticks. The third consecutive failure degrades the row, about 30
 minutes after the first failure (up to about 40, depending on where the ticks
-fall). It is purged 30 days after that. The merchant can resubmit. No action
-required unless the mass-failure alarm fires (above).
+fall). It is purged 30 days after that. The merchant can resubmit, and publishes
+the new proof. No action required unless the mass-failure alarm fires (above).
+
+### A returning merchant asks for its old page (#5262)
+
+A merchant whose proof was gone for a while is listed as a new merchant when it
+submits again. Before you attach the new row to the old page, make sure it is the
+same party, by something other than the address: the contact you already had with
+them, or an account in Haven. Holding the address proves nothing here; that is
+the whole question. The old submission row is deleted 30 days after it failed, and
+the merchant stays. Find it by name or by the old row:
+
+```sql
+SELECT id, slug, name, created_at FROM merchants WHERE name ILIKE '%<name>%' ORDER BY created_at;
+SELECT id, status, merchant_id, proof_lost_at FROM catalog_submissions
+WHERE lower(hostname) = '<host>' ORDER BY created_at;
+```
+
+Then attach the new row:
+
+```sql
+-- the new, listed row, and the old merchant's id
+UPDATE catalog_submissions SET merchant_id = '<old merchant id>', updated_at = now()
+WHERE id = '<new submission id>' AND status = 'verified_payable';
+```
+
+The merchant that was founded for the new row is left with no offer and is not
+shown.
 
 ### Turning the pipeline off for an incident
 
@@ -373,7 +493,8 @@ understood.
   `merchant_name` / `merchant_website` and the attached `merchant_id` (#3078).
   A plain-HTTP listing (#5249) adds how it is called and where: `protocol`,
   `probed_url`, `http_method`, `body_example` (the product's own example
-  body) and `network`.
+  body) and `network`. The domain proof (#5262) adds `proof_sha256`,
+  `proof_confirmed_at` and `proof_lost_at`: a hash and two times, never the line.
   No 402 bodies, no probe history, no prices, no recipient.
 - `submitter_ip` is stored as anti-abuse metadata on the row (the one
   personal-data point, previously named in the SI1 CASP shard) and is purged

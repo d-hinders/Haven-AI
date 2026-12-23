@@ -187,7 +187,8 @@ export const LIST_OWNERSHIP_VERIFIED_CATALOG_SUBMISSIONS_SQL = `
 
 /** Verified rows whose last success is older than the re-verification cadence. */
 export const LIST_VERIFIED_CATALOG_SUBMISSIONS_DUE_SQL = `
-  SELECT id, hostname, resource_url
+  SELECT id, hostname, resource_url, verify_token, created_at,
+         proof_sha256, COALESCE(proof_confirmed_at, last_verified_at) AS proof_seen_at
   FROM catalog_submissions
   WHERE status = 'verified_payable'
     AND (last_verified_at IS NULL OR last_verified_at < $1)
@@ -196,11 +197,13 @@ export const LIST_VERIFIED_CATALOG_SUBMISSIONS_DUE_SQL = `
 /**
  * `submitted -> ownership_verified`. The WHERE guard makes the transition
  * once-only even across leader crashes: only a row still in `submitted` can
- * move, and nothing re-enters that status.
+ * move, and nothing re-enters that status. The hash of the line it was proven
+ * with is what the recurring check compares against (#5262).
  */
 export const MARK_CATALOG_SUBMISSION_OWNERSHIP_VERIFIED_SQL = `
   UPDATE catalog_submissions
-  SET status = 'ownership_verified', consecutive_failures = 0, updated_at = now()
+  SET status = 'ownership_verified', consecutive_failures = 0,
+      proof_sha256 = $2, proof_confirmed_at = now(), proof_lost_at = NULL, updated_at = now()
   WHERE id = $1 AND status = 'submitted'`
 
 /**
@@ -291,23 +294,62 @@ export async function listOwnershipVerifiedCatalogSubmissions(
   return result.rows.map((r) => ({ id: r.id, hostname: r.hostname, resource_url: r.resource_url }))
 }
 
+/** A listed row due for its daily visit, with what the proof check needs (#5262). */
+export interface CatalogRecheckRow extends CatalogProbeCandidateRow {
+  verify_token: string
+  created_at: string
+  /** NULL on a row proven before migration 137. */
+  proof_sha256: string | null
+  /** When the proof was last seen; before migration 137, the last good visit. */
+  proof_seen_at: string | null
+}
+
 export async function listVerifiedCatalogSubmissionsDueForRecheck(
   olderThan: Date,
   db: Executor = pool,
-): Promise<CatalogProbeCandidateRow[]> {
-  const result = await db.query<CatalogLifecycleRow>(
+): Promise<CatalogRecheckRow[]> {
+  const result = await db.query<CatalogRecheckRow>(
     LIST_VERIFIED_CATALOG_SUBMISSIONS_DUE_SQL,
     [olderThan.toISOString()],
   )
-  return result.rows.map((r) => ({ id: r.id, hostname: r.hostname, resource_url: r.resource_url }))
+  return result.rows
+}
+
+/**
+ * The proof is in place (#5262). Fills the hash in once, for a row proven
+ * before migration 137. It does NOT touch the failure streak: only a visit
+ * where the price probe passed too resets that.
+ */
+export const RECORD_CATALOG_SUBMISSION_PROOF_CONFIRMED_SQL = `
+  UPDATE catalog_submissions
+  SET proof_sha256 = COALESCE(proof_sha256, $2), proof_confirmed_at = now(), proof_lost_at = NULL
+  WHERE id = $1 AND status = 'verified_payable'`
+
+/** The proof is gone (#5262). Keeps the first time; the caller counts the failure. */
+export const RECORD_CATALOG_SUBMISSION_PROOF_LOST_SQL = `
+  UPDATE catalog_submissions
+  SET proof_lost_at = COALESCE(proof_lost_at, now())
+  WHERE id = $1 AND status = 'verified_payable'`
+
+export async function recordCatalogSubmissionProofConfirmed(
+  id: string,
+  proofSha256: string,
+  db: Executor = pool,
+): Promise<void> {
+  await db.query(RECORD_CATALOG_SUBMISSION_PROOF_CONFIRMED_SQL, [id, proofSha256])
+}
+
+export async function recordCatalogSubmissionProofLost(id: string, db: Executor = pool): Promise<void> {
+  await db.query(RECORD_CATALOG_SUBMISSION_PROOF_LOST_SQL, [id])
 }
 
 /** True when the row was still `submitted` and moved to `ownership_verified`. */
 export async function markCatalogSubmissionOwnershipVerified(
   id: string,
+  proofSha256: string,
   db: Executor = pool,
 ): Promise<boolean> {
-  const result = await db.query(MARK_CATALOG_SUBMISSION_OWNERSHIP_VERIFIED_SQL, [id])
+  const result = await db.query(MARK_CATALOG_SUBMISSION_OWNERSHIP_VERIFIED_SQL, [id, proofSha256])
   return (result.rowCount ?? 0) > 0
 }
 

@@ -2692,7 +2692,8 @@ that lists test networks.
 
 Haven ran this on 2026-12-23 on its dev address, with this kit on Base Sepolia behind
 a platform address: listed four minutes after the submission, and found and quoted by
-an agent.
+an agent. The next day the address stopped existing, and the listing left the
+catalogue by itself.
 
 ## Reference
 

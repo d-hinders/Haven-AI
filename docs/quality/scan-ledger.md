@@ -4048,3 +4048,183 @@ that moved are three expected `grows` rows and one `count` row that moved back
 to its pin when the prose behind it was deleted; the `invariant` row did not
 move, and the one control that moved (block 6's ls-tree listing, 51 → 52) moved
 with the listing it controls.
+
+## 2026-12-23 — the weekly re-measurement (scoped, partial: blocks 1, 8 and 9 not examined; #5261)
+
+Scoped to the weekly job's table (#4625's table in #5261). This week the table
+flags two rows: `Needs attention: yes — 2 flagged`, `Failed or printed nothing:
+none`, `Controls that failed their expect: none`, `Refused for a missing tool:
+none`. Measured at `8bc8a92febb82cc067f30f50b67abf8fdac72a25` (the SHA the
+issue's table was taken at), in a linked worktree, by the manifest's own runner
+(`node scripts/docs/scan-remeasure.mjs --sha 8bc8a92fe…`), which re-ran every
+row at that SHA rather than copying the table forward and reproduced the issue
+table exactly. A scoped scan: `docs/quality/scan-baselines.json` is not updated
+(skill § Method), so the manifest keeps its `682c5fc3e` pin; the next whole-repo
+scan re-pins it. No doc figure moved, so no doc sentence and no `docFigures` row
+is touched. GitHub read-only; no live Haven, MCP, dev or production call.
+
+**Excluded this run:** every prior finding and candidate, whatever its
+disposition. Neither flagged row re-surfaces one.
+
+**Structural findings:** none. The scope is the manifest's rows, not a sweep.
+
+**Improvement candidate (confirmed, still not filed):** the false-positive class
+recorded on 2026-11-23 (#4922), 2026-11-30 (#5083), 2026-12-08 (#5180) and
+2026-12-20 (#5220) — the `any` and money-verb instruments count English prose
+and string literals. Both additions behind this week's 44 → 46 move are prose
+(below), not casts; the one `as any` cast in the set is still the pre-existing
+`mcp/src/server.ts:155` (recorded at `mcp/src/server.ts:152` in
+earlier entries — the line moved; the cast dates from `0da015ddf`,
+2026-05-25). The remedy (narrow both regexes to code, excluding comments and
+string literals, and re-pin the rows at the newest whole-repo SHA) changes the
+recorded baseline, so it stays an owner decision, not a re-measurement.
+Recorded here so the next scan does not re-derive it.
+
+**Probed clean** (coverage record; the runner re-ran every manifest row at
+`8bc8a92fe`, so each block below is the row's own command → number):
+
+- sizing → examined → `sizing-source-test-lines` (pinned `git ls-tree`/`git
+  show`, 15 packages, `.test.`/`__tests__`/`.spec.` split) → at `8bc8a92fe`:
+  backend 139,301 / 189,864; frontend 94,534 / 106,931; sdk 23,843 / 27,233;
+  core 28,630 / 1,020; qa-agent 21,964 / 19,228; mcp-server 16,332 / 30,338;
+  signer 5,372 / 10,008; connect 12,440 / 15,676; cli 3,199 / 3,617; ops 3,199 /
+  2,266; ui 2,860 / 2,412; mcp 3,407 / 6,936; demo-merchant-mcp 6,771 / 10,371;
+  merchant-payments 3,700 / 2,048; paywall-proxy 11,124 / 14,555. Against the
+  recorded baseline 23 of the 30 figures grew, six are unchanged and one shrank
+  (+1,984 / +3,842 / +2,364 / +5,132 / +2,165 / +2,414 / +71 / 0 / +1,665 /
+  +718 / +1,027 / +2,468 / **−269** / +136 / 0 / 0 / 0 / +6 / 0 / 0 / +11 / +10
+  / +201 / +806 / +184 / +330 / +183 / +297 / +5,435 / +9,499), so the `grows`
+  row is flagged on signer's source figure (below). Against the 2026-12-20
+  entry at `2318e3581` nine packages moved — backend +1,102 / +2,900, frontend
+  +642 / +2,700, sdk +1,291 / +1,208, core −72 / 0, mcp-server +335 / +675,
+  signer −284 / 0, mcp +39 / +268, merchant-payments +11 / +18 and paywall-proxy
+  +1,084 / +3,409 — +4,148 source / +11,178 test in total, which is the 28
+  first-parent landings between the two tips (the #5199 paid-request wave, the
+  #5195 decimal work, the paywall-proxy `owed` and v1-client landings, the
+  plain-HTTP catalogue rows, the staleness audit #5240 and the 0.16.0-alpha.0
+  release #5259 that is the tip). Core's −72 in the window is the release bump
+  trimming `core/src/client-releases.data.ts` (+64 / −148); it is still +71
+  above the pin.
+- block 2 → examined → `block2-covers-miss-loop` **15 / 5 / 7**,
+  `block2-covers-gaps` **123 / 33**, both unchanged; `block2-selector-fixtures`
+  control passed.
+- block 3 → examined → `block3-any` **46** (44 at `2318e3581` and at the pin;
+  flagged, below); `block3-db-mock-gauge` **54 / 270 / 57** and `block3-zod`
+  **0** unchanged; `block3-zod-control` **1,142** (+13 against the pin, +9
+  against `2318e3581`) and `block3-specimen-control` passed;
+  `block3-figure-lines-25-newest` **50 / 1** (20 / 0 at `2318e3581` and at the
+  pin) — the sample is the 25 newest CASP shards, so it is redefined by every
+  head and never compared.
+- block 4 → examined → `block4-retired-vocabulary` **200 / 48 / 152**
+  unchanged; `block4-shard-control` **36** passed.
+- block 5 → examined → `block5-merge-commits` **282** unchanged;
+  `block5-squash-total` **1,760 / 2,045** (1,732 / 2,017 at `2318e3581`;
+  1,642 / 1,927 at `682c5fc3e`). Both figures grew by 28, and
+  `git rev-list --first-parent --merges --count 2318e3581..8bc8a92fe` is 0
+  against 28 first-parent landings, so every landing in the window was a
+  squash and the `invariant` row did not move. `grows`, not flagged.
+- block 6 → examined → `block6-copy-lint` **136 / 16** (131 / 15 at
+  `2318e3581`; 130 / 15 at the pin), `block6-money-perimeter` **34 / 21**,
+  `block6-visual-gate` **16 / 28** and `block6-docs-boundary` **45** unchanged;
+  `block6-ls-tree-control` **55 / 1** (52 / 1 at `2318e3581`; 51 / 1 at the pin)
+  passed.
+- comment archaeology → examined → `comment-archaeology-markers` **0**
+  unchanged; `comment-archaeology-import-control` **2,646** (+83 against the
+  pin, +30 against `2318e3581`) passed.
+- blocks 1, 8, 9, 10, incident clustering, workflow archaeology, cross-package
+  duplication, data-layer coverage, live exercise → not examined → out of this
+  scope (the manifest's rows). Blocks 1, 8 and 9 are why the heading says
+  `partial` (#4757).
+
+**The two flagged rows.**
+
+- `sizing-source-test-lines` — **flagged: shrank (expected to grow)**. The −269
+  is one package pair: **signer**, source 5,641 at `682c5fc3e` → 5,372 at
+  `8bc8a92fe` (its test figure grew 9,872 → 10,008, +136). The lines did not
+  leave the repository. `833cecc84` (#5199, step 2 → PR #5231) moved the
+  sign-in-with-x validator and composer — the SIWX module — out of
+  `signer/src/siwx.ts` into a new shared `sdk/src/siwx.ts`
+  (375 lines at `8bc8a92fe`), "moved there unchanged" per that module's own
+  header, so the SDK's paid request and the signer share one of each; the
+  signer's `siwx.ts` is now a 102-line re-export wrapper over
+  `@haven_ai/sdk/edge` (386 lines at `682c5fc3e`; +29 / −313 in `833cecc84`).
+  The rest of the pair's −269 is `core.ts` 938 → 953 (+15, by `057f1ad8b`,
+  #5208, before the window) and `tools.ts` flat at 1,648. Net signer source
+  numstat across `682c5fc3e..8bc8a92fe`: `siwx.ts` +29 / −313, `core.ts` +16 /
+  −1, `tools.ts` +1 / −1 = +46 / −315 = **−269**, exactly the delta; the new
+  `core-x402-header-funded-network.test.ts` (+136) is the pair's test delta.
+  The code moved to the SDK, whose source grew +2,165 against the pin (+1,291
+  in the window), so the `grows` premise holds for the repository. Verdict: an
+  intentional move to the shared SDK module, not a deletion. No finding.
+- `block3-any` — **flagged: moved (exact)** 44 → 46 (+2; 44 at both `682c5fc3e`
+  and `2318e3581`). Both additions arrived in the `2318e3581..8bc8a92fe` window
+  and neither is a cast:
+  - `sdk/src/merchant-call-failed.ts:88` — `/** #5199 step 2: any of
+    the kit's settled answers, the three that are not a failed call included.
+    */` — a doc comment; the line was added by `833cecc84` (#5199, step 2 → PR
+    #5231) into a file `deabab773` (#5199, part B → PR #5230) added.
+  - `sdk/src/merchant-completion.ts:1267` — `'the same transaction as
+    any settlement hash reported with it. '` — a string literal in a 400
+    `HavenApiError` message; the line was added by `deabab773` (#5199, part B →
+    PR #5230).
+
+  A content-only diff of the instrument's output (file plus line text) between
+  `2318e3581` and `8bc8a92fe` is exactly those two additions; re-run at
+  `2318e3581` the instrument prints the 2026-12-20 entry's 44, so the +2 is the
+  instrument's reading, not a reconstruction. The only `as any` cast in the set
+  is the pre-existing `mcp/src/server.ts:155`. Verdict: prose, not a
+  type-safety regression. No code change.
+
+**The rows that moved.** Eight rows moved against the pin, and none is a
+finding:
+
+- `sizing-source-test-lines` +1,984 source / +3,842 test: 23 figures grew, six
+  are unchanged, signer's source is −269 (disposition above). `grows`.
+- `block3-figure-lines-25-newest` 20 / 0 → 50 / 1 — head sample, redefined by
+  every head, never compared.
+- `block3-any` 44 → 46 — flagged, disposition above. `count`.
+- `block3-zod-control` 1,129 → 1,142 (+13; +9 against `2318e3581`). Control
+  passed.
+- `block5-squash-total` 1,642 / 1,927 → 1,760 / 2,045 (+118 / +118; +28 / +28
+  in the window): the first-parent landings since `682c5fc3e`, with 0 merge
+  commits. `grows`, not flagged.
+- `block6-copy-lint` 130 / 15 → 136 / 16 (+6 / +1; +5 / +1 against
+  `2318e3581`). The listing gained seven files against the pin:
+  `sdk/src/x402-chain.ts` (`057f1ad8b`, #5208) and six in the window — the
+  frontend `lib/budget-figure.ts` (`f63b4cabd`, #5238),
+  `lib/token-amount.ts` (`ac4691880`, #5234) and
+  `lib/merchant-call-failed-copy.ts` (`e7ee90a41`, #5229), and the sdk
+  `src/merchant-call-failed.ts` (`deabab773`, #5230),
+  `src/settled-call-retry.ts` and `src/siwx.ts` (`833cecc84`, #5231). Six are
+  outside `SCAN_FILES`; `merchant-call-failed-copy.ts` is IN `SCAN_FILES` (the
+  gate does scan it), which is why the row's file count reads 136 against the
+  pin's 130. `findCopyIssues` returns hits on one of the six unscanned files —
+  `sdk/src/merchant-call-failed.ts`, two "transaction hash" hits at lines 21
+  and 220 — which is the 15 → 16 hit carrier; the other five return 0.
+  `grows`, not flagged.
+- `block6-ls-tree-control` 51 / 1 → 55 / 1 (+4 / 0): the four new top-level
+  `sdk/src/*.ts` files — `x402-chain.ts`, `merchant-call-failed.ts`,
+  `settled-call-retry.ts`, `siwx.ts`; the frontend top level stays 1. Control
+  passed.
+- `comment-archaeology-import-control` 2,563 → 2,646 (+83; +30 in the window).
+  Control passed.
+
+**Controls.** All six controls passed at `8bc8a92fe`: the front-matter selector
+fixtures, the figure regex's three founding specimens, block 4's CASP-shard
+control (36, unchanged), block 6's ls-tree listing (55 / 1, +4), block 3's
+import control (1,142, +13) and comment archaeology's import control (2,646,
++83).
+
+**Doc figures.** All three measured again at `8bc8a92fe` and unchanged:
+`ds-button-variant-distribution` 243 / 37 / 8 / 4 (recorded @ `44214ab02`),
+`ds-icon-rung-12px` 16 (recorded @ `24cb5e65c`), and
+`frontend-settings-tabs-dark-baseline` 1 (recorded @ `24cb5e65c`). No doc
+sentence moves, so no row is refreshed (#4631).
+
+**Disposition: no finding.** Both flagged rows re-measured at `8bc8a92fe` and
+resolve to explained, non-defect movement: signer's −269 is #5199 step 2 moving
+the SIWX validator/composer to the shared SDK module (`sdk/src/siwx.ts`)
+rather than deleting it, and the block 3 `any` additions are one doc comment
+and one string literal — the same prose false-positive class already recorded.
+The `invariant` row did not move, no control failed, no row was refused, and no
+doc figure moved. No code change; no issue filed.

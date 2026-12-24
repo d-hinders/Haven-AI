@@ -244,7 +244,7 @@ Then:
      docker network connect haven-kit haven-paywall-proxy
      docker run -d --name haven-kit-tunnel --network haven-kit \
        cloudflare/cloudflared:2025.10.0 tunnel --url http://haven-paywall-proxy:8080
-     sleep 10   # the tunnel takes a few seconds to get its name
+     sleep 10   # the tunnel takes a few seconds to get its address
      docker logs haven-kit-tunnel 2>&1 | grep -o 'https://[a-z0-9-]*\.trycloudflare\.com'
      ```
 
@@ -252,9 +252,8 @@ Then:
      last command prints, and `CLIENT_IP_HEADER=CF-Connecting-IP`, then recreate
      the proxy container (`docker stop haven-paywall-proxy && docker rm
      haven-paywall-proxy`, the `docker run` above, then `docker network connect`
-     again). The name can take a few minutes to resolve (about five
-     on 2026-12-23): wait, do not restart the tunnel. The address changes every time
-     the tunnel starts, so update `PUBLIC_BASE_URL` and recreate the proxy each
+     again). A new address can take a few minutes to resolve: wait, do not
+     restart the tunnel. The address changes every time the tunnel starts, so update `PUBLIC_BASE_URL` and recreate the proxy each
      time. The tunnel works only while your machine runs: use it to test, never
      for real traffic. `CLIENT_IP_HEADER` can stay set when you later call the
      proxy on `localhost`: a request that carries no such header is counted
@@ -2690,10 +2689,12 @@ The kit runs on Base Sepolia only, so the listing is a test-network listing. Of
 agents, only those on Base Sepolia find it; people see it in a Haven Marketplace
 that lists test networks.
 
-Haven ran this on 2026-12-23 on its dev address, with this kit on Base Sepolia behind
-a platform address: listed four minutes after the submission, and found and quoted by
-an agent. The next day the address stopped existing, and the listing left the
-catalogue by itself.
+Haven ran this on 2026-12-23 on its dev address, with this kit on Base Sepolia
+behind a Cloudflare quick tunnel: listed four minutes after the submission, and
+found and quoted by an agent. Haven then removed the proof. The next day the
+tunnel was lost too, before Haven's daily look, and the listing left the catalogue
+by itself. A hosted deployment has not been tried, and neither has removing the
+proof while the proxy stays up.
 
 ## Reference
 

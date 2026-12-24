@@ -253,8 +253,8 @@ Then:
      the proxy container (`docker stop haven-paywall-proxy && docker rm
      haven-paywall-proxy`, the `docker run` above, then `docker network connect`
      again). A new address can take a few minutes to resolve: wait, do not
-     restart the tunnel. The address changes every time the tunnel starts, so update `PUBLIC_BASE_URL` and recreate the proxy each
-     time. The tunnel works only while your machine runs: use it to test, never
+     restart the tunnel. The address changes every time the tunnel starts, so
+     update `PUBLIC_BASE_URL` and recreate the proxy each time. The tunnel works only while your machine runs: use it to test, never
      for real traffic. `CLIENT_IP_HEADER` can stay set when you later call the
      proxy on `localhost`: a request that carries no such header is counted
      against the connection's own address.

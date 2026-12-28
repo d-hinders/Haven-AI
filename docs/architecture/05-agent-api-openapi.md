@@ -43,7 +43,7 @@ covers:
   - packages/backend/src/middleware/auth.ts
   - packages/backend/src/middleware/agentAuth.ts
   - packages/frontend/next.config.ts
-last-verified: "2026-11-23"
+last-verified: "2026-12-28"
 ---
 
 # Haven Agent API OpenAPI Contract
@@ -538,7 +538,7 @@ reviewers caught it. Two, as of #2400.
 
 ## Authentication And Authority Boundaries
 
-The contract exposes four authentication schemes:
+The contract exposes five authentication schemes:
 
 - `AgentApiKey` identifies an agent on payment and read surfaces.
 - `DashboardJwt` authenticates the user for account management, setup, and
@@ -572,6 +572,12 @@ The contract exposes four authentication schemes:
 - `SetupToken` is a narrowly scoped, expiring connector pairing credential.
 - `OpsJwt` is the ops console session (#3509): read authority over `/ops/*`
   only, refused by every customer route, never payment authority.
+- `MerchantApiKey` is the receive-only Sales key (#4896, epic #4885):
+  `sk_merchant_*`, authenticating the `/merchant/*` routes and nothing else —
+  it cannot move funds, sign, or change signers, budgets or agents.
+  `/merchant/sales` is its one write (#4897): Haven reads the transaction from
+  the chain itself and stores the sale only against a USDC transfer into the
+  key's own account, which comes from the key and nowhere else.
 
 Authentication does not itself create payment authority. For agent payments,
 the non-custodial boundary is:
@@ -583,10 +589,10 @@ on-chain budget delegation = enforcement
 ```
 
 This restates the `AgentApiKey` security-scheme description, which is attached
-to every agent-authenticated operation — 46 at `2d0713dad`
+to every agent-authenticated operation — 48 at `a9cfa051c`
 (`grep -c "security: \[{ AgentApiKey" packages/backend/src/openapi/spec.ts`;
 five of them also accept `DashboardJwt` or `SetupToken`), the rest being
-`DashboardJwt`, `OpsJwt`, `SetupToken` or public. (Both figures move with every
+`DashboardJwt`, `OpsJwt`, `SetupToken`, `MerchantApiKey` or public. (Both figures move with every
 route added and neither is enforced, so re-run the count rather than trusting
 it.) (The description itself is prose;
 the block above is a three-line paraphrase of its middle sentence.) #2105 moved

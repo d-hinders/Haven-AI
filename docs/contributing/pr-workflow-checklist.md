@@ -11,7 +11,7 @@ covers:
   - .agents/skills/haven-agent-workflow/references/reviewer.md
   - .agents/skills/haven-agent-workflow/references/design-reviewer.md
   - packages/frontend/package.json
-last-verified: "2026-11-17"
+last-verified: "2026-12-28"
 ---
 
 # PR Workflow Checklist

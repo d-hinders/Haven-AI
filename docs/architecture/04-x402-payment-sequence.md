@@ -71,7 +71,7 @@ covers:
 # merge conflicts in one day between PRs that were not otherwise in conflict.
 satisfied-by:
   - docs/regulatory/casp-changelog/**
-last-verified: "2026-11-26"
+last-verified: "2026-12-28"
 ---
 
 # Haven - x402 Payment Execution Sequence

@@ -27,7 +27,7 @@ covers:
   - packages/frontend/src/lib/signer.ts
   - packages/ops/**
   - packages/backend/src/routes/ops.ts
-last-verified: "2026-11-30"
+last-verified: "2026-12-28"
 ---
 
 # Haven — System Context
@@ -289,7 +289,7 @@ flowchart LR
   custody claims re-checked at this head — `middleware/agentAuth.ts` and
   `routes/agents.ts` still store only the public `delegate_address`,
   `config.ts` still resolves `RELAYER_PRIVATE_KEY_<chainId>` over the global
-  fallback (`config.ts:574`), `POST /safe/exec` stays deleted (`index.ts:533`
+  fallback (`config.ts:595`), `POST /safe/exec` stays deleted (`index.ts:582`
   records the #2847 removal) and `lib/safe-tx.ts` is still absent, the
   signer still composes the SIGN-IN-WITH-X header in-package (`siwx.ts`,
   never caller-supplied bytes, #3728), the hosted MCP facade stays keyless,

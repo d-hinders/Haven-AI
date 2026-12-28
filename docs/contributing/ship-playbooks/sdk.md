@@ -7,7 +7,7 @@ covers:
   - packages/mcp/**
   - packages/connect/**
   - packages/cli/**
-last-verified: "2026-11-30"
+last-verified: "2026-12-28"
 ---
 
 # SDK / API / credentials playbook

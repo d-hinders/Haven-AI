@@ -26,7 +26,7 @@ covers:
   - packages/connect/src/server-names.ts
   - packages/signer/src/consent.ts
   - packages/signer/src/cli-args.ts
-last-verified: "2026-11-17"
+last-verified: "2026-12-28"
 ---
 
 # Agent Evals — the model-in-the-loop eval suite (epic #3957)
@@ -500,7 +500,8 @@ throwaway wallet and plays the human's steps in the order the code requires:
 
 1. `POST /auth/signup` — the token carries no `purpose`, so `authMiddleware`
    accepts it on `POST /auth/device/approve`, which refuses an `owner_cli`
-   token (`routes/auth.ts:321`);
+   token (`middleware/auth.ts:67-72`; the route is not on the owner_cli
+   allow-list, `routes/auth.ts:329-332`);
 2. `POST /accounts/hybrid` with `owner_address` — the throwaway wallet is the
    account's owner, exactly as `throwaway-identity.ts` does it;
 3. `POST /agent-connection-setups` — the setup the agent's `agents connect`

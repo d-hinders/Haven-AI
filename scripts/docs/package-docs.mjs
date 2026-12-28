@@ -458,7 +458,13 @@ export const GOVERNED_PACKAGE_DOCS = [
     // routes are not in `OWNER_CLI_ALLOWED_ROUTES`, and the 401 exits 3.
     // `HAVEN_EMAIL` alone switches `haven login` to the password path. The
     // usage block gains `--expires`. Prior: '2026-10-10' (see above).
-    'last-verified': '2026-10-25',
+    // #5269 (weekly staleness audit, 2026-12-28, at dev `a9cfa051c`):
+    // re-verified, no edit. The usage block's commands match `COMMANDS` in
+    // src/commands.ts — `contacts list` is the only contacts verb (#4662 makes
+    // `contacts add`/`remove` refuse with exit 4, errors.ts); #5116 reworded
+    // the printed approval links to name the user's browser, and changed no
+    // documented flag or exit code.
+    'last-verified': '2026-12-28',
   },
   {
     doc: 'packages/mcp-server/README.md',
@@ -519,7 +525,14 @@ export const GOVERNED_PACKAGE_DOCS = [
     // changed the transport, not a claim here; `createHostedHavenClient` still
     // throws on a delegate key; Run's endpoints are as written (POST /v1
     // Bearer-authenticated, GET /healthz unauthenticated, http.ts).
-    'last-verified': '2026-11-30',
+    // #5269 (weekly staleness audit, 2026-12-28, at dev `a9cfa051c`):
+    // re-verified, no edit. The table's 20 rows plus the nine named omissions
+    // still add up to the 29 tools in src/tools-list.snapshot.json. #5199's
+    // `call_failed` outcome and #5241's `ACCEPTED_OUTCOME_IS_CALL_FAILED` /
+    // `ACCEPTED_OUTCOME_NOT_A_DELIVERY` refusals are as the plain-HTTP section
+    // says (tools/plain-http-x402.ts); #5249/#5252/#5256 changed the catalog
+    // quote hand-off, not a claim here.
+    'last-verified': '2026-12-28',
   },
   {
     // The private operations console (#3515). Its README documents the env

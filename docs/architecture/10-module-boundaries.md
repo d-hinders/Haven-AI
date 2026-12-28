@@ -17,7 +17,7 @@ covers:
   - packages/backend/src/modules/fee/**
   - packages/backend/src/infra/**
   - docs/contributing/ship-playbooks/backend.md
-last-verified: "2026-11-23"
+last-verified: "2026-12-28"
 ---
 
 # Module Boundaries
